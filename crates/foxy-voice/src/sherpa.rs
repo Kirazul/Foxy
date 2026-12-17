@@ -1,5 +1,5 @@
-//! A minimal binding to the sherpa-onnx C API (offline recognizer only), loaded at run time from Foxy's voice
-//! folder so foxy.exe itself links nothing heavy and starts fine without it.
+//! A minimal binding to the sherpa-onnx C API (the offline recognizer and the keyword spotter), loaded at run time
+//! from Foxy's voice folder so foxy.exe itself links nothing heavy and starts fine without it.
 //!
 //! The structs mirror `sherpa-onnx/c-api/c-api.h` of [`VERSION`] field for field. The library's version is
 //! checked before use, because a different version may lay the config out differently.
@@ -184,7 +184,62 @@ struct PaddedConfig {
     _tail: [u64; 64],
 }
 
+/// `SherpaOnnxOnlineModelConfig` (streaming models: the keyword spotter's zipformer transducer).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OnlineModelConfig {
+    transducer: TransducerConfig,
+    paraformer: [Ptr; 2],
+    zipformer2_ctc: [Ptr; 1],
+    tokens: Ptr,
+    num_threads: i32,
+    provider: Ptr,
+    debug: i32,
+    model_type: Ptr,
+    modeling_unit: Ptr,
+    bpe_vocab: Ptr,
+    tokens_buf: Ptr,
+    tokens_buf_size: i32,
+    nemo_ctc: [Ptr; 1],
+    t_one_ctc: [Ptr; 1],
+    kaldi: [Ptr; 1],
+}
+
+/// `SherpaOnnxKeywordSpotterConfig`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct KwsConfig {
+    feat_config: FeatureConfig,
+    model_config: OnlineModelConfig,
+    max_active_paths: i32,
+    num_trailing_blanks: i32,
+    keywords_score: f32,
+    keywords_threshold: f32,
+    keywords_file: Ptr,
+    keywords_buf: Ptr,
+    keywords_buf_size: i32,
+}
+
+/// See [`PaddedConfig`].
+#[repr(C)]
+struct PaddedKwsConfig {
+    config: KwsConfig,
+    _tail: [u64; 64],
+}
+
+/// The first field of `SherpaOnnxKeywordResult` (empty when nothing was spotted); the rest is never read.
+#[repr(C)]
+pub(crate) struct KeywordHead {
+    keyword: *const c_char,
+}
+
 type GetVersionStr = unsafe extern "C" fn() -> *const c_char;
+type CreateKws = unsafe extern "C" fn(*const KwsConfig) -> *const c_void;
+type KwsStreamFn = unsafe extern "C" fn(*const c_void, *const c_void);
+type KwsReady = unsafe extern "C" fn(*const c_void, *const c_void) -> i32;
+type GetKeyword = unsafe extern "C" fn(*const c_void, *const c_void) -> *const KeywordHead;
+type DestroyKeyword = unsafe extern "C" fn(*const KeywordHead);
+type OnlineAccept = unsafe extern "C" fn(*const c_void, i32, *const f32, i32);
 type CreateRecognizer = unsafe extern "C" fn(*const RecognizerConfig) -> *const c_void;
 type DestroyRecognizer = unsafe extern "C" fn(*const c_void);
 type CreateStream = unsafe extern "C" fn(*const c_void) -> *const c_void;
@@ -210,6 +265,16 @@ pub(crate) struct Api {
     decode: Decode,
     get_result: GetResult,
     destroy_result: DestroyResult,
+    create_kws: CreateKws,
+    destroy_kws: DestroyRecognizer,
+    create_kws_stream: CreateStream,
+    destroy_online_stream: DestroyStream,
+    online_accept: OnlineAccept,
+    kws_ready: KwsReady,
+    kws_decode: KwsStreamFn,
+    kws_reset: KwsStreamFn,
+    get_keyword: GetKeyword,
+    destroy_keyword: DestroyKeyword,
 }
 
 fn load_dll(path: &Path) -> Result<HMODULE> {
@@ -255,6 +320,16 @@ impl Api {
                 decode: symbol(m, c"SherpaOnnxDecodeOfflineStream")?,
                 get_result: symbol(m, c"SherpaOnnxGetOfflineStreamResult")?,
                 destroy_result: symbol(m, c"SherpaOnnxDestroyOfflineRecognizerResult")?,
+                create_kws: symbol(m, c"SherpaOnnxCreateKeywordSpotter")?,
+                destroy_kws: symbol(m, c"SherpaOnnxDestroyKeywordSpotter")?,
+                create_kws_stream: symbol(m, c"SherpaOnnxCreateKeywordStream")?,
+                destroy_online_stream: symbol(m, c"SherpaOnnxDestroyOnlineStream")?,
+                online_accept: symbol(m, c"SherpaOnnxOnlineStreamAcceptWaveform")?,
+                kws_ready: symbol(m, c"SherpaOnnxIsKeywordStreamReady")?,
+                kws_decode: symbol(m, c"SherpaOnnxDecodeKeywordStream")?,
+                kws_reset: symbol(m, c"SherpaOnnxResetKeywordStream")?,
+                get_keyword: symbol(m, c"SherpaOnnxGetKeywordResult")?,
+                destroy_keyword: symbol(m, c"SherpaOnnxDestroyKeywordResult")?,
             })
         }
     }
@@ -338,9 +413,138 @@ impl Drop for Recognizer {
     }
 }
 
+/// How eager the spotter is. `threshold`: the probability a keyword needs (higher = fewer false alarms);
+/// `score`: the boost its tokens get during the search (higher = easier to spot).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct KwsTuning {
+    pub threshold: f32,
+    pub score: f32,
+    pub trailing_blanks: i32,
+}
+
+/// A loaded keyword spotter with its one stream (the microphone). Not thread-safe: one listener thread owns it.
+pub(crate) struct Spotter {
+    api: &'static Api,
+    ptr: *const c_void,
+    stream: *const c_void,
+}
+
+// SAFETY: heap objects with no thread affinity, used by one thread at a time (the owner moves it to its thread).
+unsafe impl Send for Spotter {}
+
+impl Spotter {
+    /// Load the zipformer transducer in `files` and listen for `keywords` (lines of `tokens @Name`).
+    pub(crate) fn new(api: &'static Api, files: &TransducerFiles, keywords: &str, tuning: KwsTuning) -> Result<Spotter> {
+        let [encoder, decoder, joiner, tokens] = [files.encoder, files.decoder, files.joiner, files.tokens].map(c_path);
+        let (encoder, decoder, joiner, tokens) = (encoder?, decoder?, joiner?, tokens?);
+        let keywords = CString::new(keywords).map_err(|_| anyhow!("keywords have a NUL byte"))?;
+        // SAFETY: an all-zero config is the documented starting point (null pointers and zeros mean "default").
+        let mut padded: PaddedKwsConfig = unsafe { std::mem::zeroed() };
+        let c = &mut padded.config;
+        c.feat_config = FeatureConfig { sample_rate: crate::SAMPLE_RATE as i32, feature_dim: 80 };
+        c.model_config.transducer = TransducerConfig { encoder: encoder.as_ptr(), decoder: decoder.as_ptr(), joiner: joiner.as_ptr() };
+        c.model_config.tokens = tokens.as_ptr();
+        c.model_config.num_threads = 1;
+        c.model_config.provider = c"cpu".as_ptr();
+        c.max_active_paths = 4;
+        c.num_trailing_blanks = tuning.trailing_blanks;
+        c.keywords_score = tuning.score;
+        c.keywords_threshold = tuning.threshold;
+        c.keywords_buf = keywords.as_ptr();
+        c.keywords_buf_size = keywords.as_bytes().len() as i32;
+        // SAFETY: the config and every string it points to live until the call returns; the library copies them.
+        let ptr = unsafe { (api.create_kws)(&padded.config) };
+        if ptr.is_null() {
+            bail!("the wake word model could not be loaded (damaged files? delete its folder to fetch it again)");
+        }
+        // SAFETY: `ptr` is a live spotter.
+        let stream = unsafe { (api.create_kws_stream)(ptr) };
+        if stream.is_null() {
+            // SAFETY: created above, destroyed once.
+            unsafe { (api.destroy_kws)(ptr) };
+            bail!("could not start a wake word stream");
+        }
+        Ok(Spotter { api, ptr, stream })
+    }
+
+    /// Feed 16 kHz mono samples in -1..1 and decode what is ready. Returns the keyword's name when one was just
+    /// spotted (the stream then starts over).
+    pub(crate) fn feed(&mut self, samples: &[f32]) -> Option<String> {
+        let n = i32::try_from(samples.len()).ok()?;
+        // SAFETY: the spotter and stream are alive; `samples` outlives the call that copies them; the result is
+        // destroyed before returning.
+        unsafe {
+            (self.api.online_accept)(self.stream, crate::SAMPLE_RATE as i32, samples.as_ptr(), n);
+            let mut found = None;
+            while (self.api.kws_ready)(self.ptr, self.stream) != 0 {
+                (self.api.kws_decode)(self.ptr, self.stream);
+                let r = (self.api.get_keyword)(self.ptr, self.stream);
+                if r.is_null() {
+                    continue;
+                }
+                let word = (*r).keyword;
+                if !word.is_null() && *word != 0 {
+                    found = Some(CStr::from_ptr(word).to_string_lossy().into_owned());
+                }
+                (self.api.destroy_keyword)(r);
+                if found.is_some() {
+                    (self.api.kws_reset)(self.ptr, self.stream);
+                    break;
+                }
+            }
+            found
+        }
+    }
+
+    /// Forget what was heard so far (after a pause in the audio fed).
+    pub(crate) fn reset(&mut self) {
+        // SAFETY: both alive.
+        unsafe { (self.api.kws_reset)(self.ptr, self.stream) }
+    }
+}
+
+impl Drop for Spotter {
+    fn drop(&mut self) {
+        // SAFETY: created in `new` and destroyed exactly once, the stream first.
+        unsafe {
+            (self.api.destroy_online_stream)(self.stream);
+            (self.api.destroy_kws)(self.ptr);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Offsets computed from c-api.h of VERSION with Python's ctypes, like the recognizer's.
+    #[test]
+    fn keyword_spotter_layout_matches_the_c_header() {
+        use std::mem::offset_of;
+        assert_eq!(size_of::<OnlineModelConfig>(), 144);
+        let m = [
+            offset_of!(OnlineModelConfig, paraformer),
+            offset_of!(OnlineModelConfig, tokens),
+            offset_of!(OnlineModelConfig, num_threads),
+            offset_of!(OnlineModelConfig, provider),
+            offset_of!(OnlineModelConfig, debug),
+            offset_of!(OnlineModelConfig, tokens_buf_size),
+            offset_of!(OnlineModelConfig, kaldi),
+        ];
+        assert_eq!(m, [24, 48, 56, 64, 72, 112, 136]);
+        assert_eq!(size_of::<KwsConfig>(), 192);
+        let k = [
+            offset_of!(KwsConfig, model_config),
+            offset_of!(KwsConfig, max_active_paths),
+            offset_of!(KwsConfig, num_trailing_blanks),
+            offset_of!(KwsConfig, keywords_score),
+            offset_of!(KwsConfig, keywords_threshold),
+            offset_of!(KwsConfig, keywords_file),
+            offset_of!(KwsConfig, keywords_buf),
+            offset_of!(KwsConfig, keywords_buf_size),
+        ];
+        assert_eq!(k, [8, 152, 156, 160, 164, 168, 176, 184]);
+    }
 
     /// Offsets computed from c-api.h of VERSION with Python's ctypes (which follows the C ABI layout rules).
     #[test]

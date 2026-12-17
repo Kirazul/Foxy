@@ -5,8 +5,9 @@
 .DESCRIPTION
   1. cargo build --release -p foxy
   2. cargo test --workspace --lib            (skip with -SkipTests)
-  3. .cache\voice: the offline speech-to-text engine (pinned sherpa-onnx runtime + int8 model, SHA-256 verified,
-     downloaded once and reused; skip with -NoVoice). The installer ships it; the portable exe fetches it on first use.
+  3. .cache\voice: the offline speech-to-text engine and the "Foxy" wake word model (pinned sherpa-onnx runtime +
+     int8 models, SHA-256 verified, downloaded once and reused; skip with -NoVoice). The installer ships them; the
+     portable exe fetches them on first use.
   4. dist\Foxy-<version>-portable.exe
   5. dist\Foxy-<version>-setup.exe           (needs Inno Setup 6.6+ or 7; skipped with a hint if missing)
   6. dist\SHA256SUMS.txt

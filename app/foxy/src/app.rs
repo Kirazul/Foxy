@@ -1,13 +1,18 @@
 //! The normal Foxy app: tray, hotkey, popup, voice, mascot, Settings, and one agent worker.
 //!
 //! Threads: Foxy's face runs its own UI thread; this main thread routes events; one worker thread owns the
-//! screen reader and runs tasks one at a time; voice, model probes and saving run on short-lived threads.
+//! screen reader and runs tasks one at a time; voice (a level watcher per take, then the transcription), model
+//! probes and saving run on short-lived threads; the wake word listener owns its own microphone stream while it
+//! is on. Voice is always offline (`foxy_voice::local`).
+//!
+//! Talking to Foxy while a task runs (the hotkeys, the mic button, "Foxy", or just starting to speak when the
+//! wake word is on) pauses the task; what the user says, or types, reaches it as an interjection.
 //!
 //! The model settings are read when they are used (each task, each transcription), so what the user saves in
 //! Settings applies to the next request without a restart.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,7 +20,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use foxy_brain::{Client, Host};
 use foxy_core::{Pose, Rect};
-use foxy_face::{Face, FaceCmd, FaceEvent, ModelList, Settings};
+use foxy_face::{Face, FaceCmd, FaceEvent, Mic, ModelList, Settings, VoiceEngine};
 use foxy_guard::Takeover;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -30,6 +35,26 @@ struct Shared {
     approvals: Mutex<HashMap<u64, Sender<bool>>>,
     question: Mutex<Option<Sender<String>>>,
     busy: AtomicBool,
+    /// A task is running (not just showing its answer).
+    running: AtomicBool,
+    /// The running task waits while the user talks to Foxy (see [`Host::paused`]).
+    paused: AtomicBool,
+    /// What the user said or typed to the running task, oldest first (see [`Host::interjection`]).
+    interjections: Mutex<VecDeque<String>>,
+    /// A voice take is recording.
+    taking: AtomicBool,
+    /// A voice take is being turned into text (one at a time).
+    transcribing: AtomicBool,
+    /// The wake word listener, while it is on.
+    wake: Mutex<Option<foxy_voice::wake::Listener>>,
+    /// The listener is being started (it may first download its model).
+    wake_starting: AtomicBool,
+    /// What the listener heard just before asking for a take (the audio, and whether plain speech rather than
+    /// "Foxy" started it), for that take.
+    heard: Mutex<Option<(Vec<i16>, bool)>>,
+    /// Takes started by plain speech during this task that heard nothing; after [`FALSE_STARTS`], speech no
+    /// longer pauses it (music or a TV, not the user).
+    false_starts: AtomicU8,
     next_id: AtomicU64,
     memory: Mutex<Memory>,
 }
@@ -78,6 +103,14 @@ impl Host for AppHost {
 
     fn earlier(&self) -> Vec<(String, String)> {
         self.shared.memory.lock().unwrap().recall()
+    }
+
+    fn paused(&self) -> bool {
+        self.shared.paused.load(Ordering::SeqCst)
+    }
+
+    fn interjection(&self) -> Option<String> {
+        self.shared.interjections.lock().unwrap().pop_front()
     }
 
     fn say(&self, text: &str) {
@@ -189,34 +222,44 @@ pub fn run() -> Result<i32> {
 
     let host = AppHost { face: face.clone(), shared: shared.clone(), takeover: takeover.clone(), overlay: AtomicBool::new(false) };
     std::thread::Builder::new().name("foxy-agent".into()).spawn(move || agent_worker(host, tasks_rx))?;
+    face.send(FaceCmd::VoiceEngine(voice_engine()));
 
     greet(&face, &shared);
+    set_wake_word(&face, &shared, &events_tx, config::wake_word());
     route_events(&face, &shared, &takeover, &tasks_tx, &events_tx, events_rx);
     face.join();
     Ok(0)
 }
 
-/// "Tap Ctrl+Alt+F for the quick bar, …", or how to reach Foxy without a hotkey.
-fn gestures(hotkey: &str) -> String {
-    if hotkey.is_empty() {
+/// "Tap Ctrl+Alt+F for the quick bar, …" and the voice shortcut, or how to reach Foxy without a hotkey.
+fn gestures(hotkey: &str, voice: &str) -> String {
+    let mut g = if hotkey.is_empty() {
         "Click my tray icon to chat.".to_string()
     } else {
         format!("Tap {hotkey} for the quick bar, double-tap for the full chat, or hold it to talk.")
+    };
+    if !voice.is_empty() {
+        g.push_str(&format!(" {voice} talks too: hold it, or tap and just speak."));
     }
+    g
+}
+
+/// [`gestures`] for the shortcuts registered now.
+fn face_gestures(face: &Face) -> String {
+    gestures(&face.hotkey(), &face.voice_hotkey())
 }
 
 /// First words: the welcome window on first run; else hello by name, or Settings when no model is set up.
 fn greet(face: &Face, shared: &Arc<Shared>) {
-    let hotkey = face.hotkey();
     let Some(name) = config::user_name() else {
-        face.send(FaceCmd::ShowWelcome(config::current(hotkey)));
+        face.send(FaceCmd::ShowWelcome(config::current(face)));
         return;
     };
     if config::model().is_none() {
         need_model(face, shared, &format!("Hi {name}! "));
         return;
     }
-    announce(face, shared, Pose::Peek, &format!("Hi {name}! {}", gestures(&hotkey)));
+    announce(face, shared, Pose::Peek, &format!("Hi {name}! {}", face_gestures(face)));
 }
 
 /// Foxy pops in, says `text`, and leaves after reading time (unless a task started meanwhile).
@@ -237,11 +280,11 @@ fn announce(face: &Face, shared: &Arc<Shared>, pose: Pose, text: &str) {
 fn need_model(face: &Face, shared: &Arc<Shared>, prefix: &str) {
     face.send(FaceCmd::Log("✗ No model yet: add an API key in Settings.".into()));
     announce(face, shared, Pose::Ask, &format!("{prefix}I need a model to think with — opening Settings."));
-    face.send(FaceCmd::ShowSettings(config::current(face.hotkey())));
+    face.send(FaceCmd::ShowSettings(config::current(face)));
 }
 
 fn open_settings(face: &Face) {
-    face.send(FaceCmd::ShowSettings(config::current(face.hotkey())));
+    face.send(FaceCmd::ShowSettings(config::current(face)));
 }
 
 /// Store what the Settings (or welcome) window sent and apply what can change live. Returns false on failure.
@@ -249,12 +292,12 @@ fn apply_settings(face: &Face, s: &Settings) -> bool {
     match config::save(&config::changes(s)) {
         Ok(()) => {
             foxy_face::set_fox_size(s.fox_size);
-            if config::model().is_some_and(|c| !c.stt_is_local()) {
-                foxy_voice::local::unload(); // voice moved to the cloud: free the offline model now
-            }
             face.send(FaceCmd::Restyle);
             if !s.hotkey.is_empty() && s.hotkey != face.hotkey() {
                 face.send(FaceCmd::SetHotkey(s.hotkey.clone()));
+            }
+            if !s.voice_hotkey.is_empty() && s.voice_hotkey != face.voice_hotkey() {
+                face.send(FaceCmd::SetVoiceHotkey(s.voice_hotkey.clone()));
             }
             true
         }
@@ -275,31 +318,16 @@ fn settings_saved(face: &Face, shared: &Arc<Shared>) {
     announce(face, shared, Pose::Happy, &text);
 }
 
-/// List the models at the endpoints in `s` (typed values over saved ones) and send both lists to the face.
+/// List the models at the endpoint in `s` (typed values over saved ones) and send the list to the face.
 fn probe_models(face: &Face, id: u32, s: &Settings) {
-    let send = |stt: bool, models: Result<Vec<String>, String>, ms: u64| face.send(FaceCmd::Models(ModelList { id, stt, models, ms }));
-    let Some(cfg) = config::model_with(&config::changes(s)) else {
-        send(false, Err("Add an API key first".into()), 0);
-        send(true, Err("Add an API key first".into()), 0);
-        return;
+    let (models, ms) = match config::model_with(&config::changes(s)) {
+        None => (Err("Add an API key first".to_string()), 0),
+        Some(cfg) => match models::list(&cfg.base_url, &cfg.api_key) {
+            Ok((ids, ms)) => (Ok(models::chat_models(&ids, models::kind(&cfg.base_url))), ms),
+            Err(e) => (Err(e), 0),
+        },
     };
-    let chat = models::list(&cfg.base_url, &cfg.api_key);
-    let ms = |r: &Result<(Vec<String>, u64), String>| r.as_ref().map_or(0, |r| r.1);
-    send(false, chat.clone().map(|(ids, _)| models::chat_models(&ids, models::kind(&cfg.base_url))), ms(&chat));
-    if cfg.stt_is_local() {
-        send(true, Ok(vec![foxy_voice::local::MODEL_NAME.to_string()]), 0);
-        return;
-    }
-    let same = cfg.stt_base_url.trim_end_matches('/').eq_ignore_ascii_case(cfg.base_url.trim_end_matches('/')) && cfg.stt_api_key == cfg.api_key;
-    let stt = if same { chat } else { models::list(&cfg.stt_base_url, &cfg.stt_api_key) };
-    let stt_ms = ms(&stt);
-    let stt = match stt {
-        Ok(_) if models::kind(&cfg.stt_base_url) == models::Kind::Claude => {
-            Err("The Claude API has no speech-to-text: pick Local (offline), Groq or OpenAI".to_string())
-        }
-        other => other.map(|(ids, _)| models::speech_models(&ids)),
-    };
-    send(true, stt, stt_ms);
+    face.send(FaceCmd::Models(ModelList { id, models, ms }));
 }
 
 /// The main thread's job: turn UI events into actions.
@@ -311,7 +339,7 @@ fn route_events(
     events_tx: &Sender<FaceEvent>,
     events: Receiver<FaceEvent>,
 ) {
-    let mut recorder: Option<foxy_voice::Recorder> = None;
+    let mut take: Option<Take> = None;
     for ev in events {
         match ev {
             FaceEvent::Submit(text) => {
@@ -327,8 +355,8 @@ fn route_events(
                 } else if let Some(answer) = shared.question.lock().unwrap().take() {
                     face.send(FaceCmd::Log(format!("you: {text}")));
                     let _ = answer.send(text);
-                } else if shared.busy.load(Ordering::SeqCst) {
-                    face.send(FaceCmd::Say("I'm still on the last task. Press Stop first.".into()));
+                } else if shared.running.load(Ordering::SeqCst) {
+                    interject(face, shared, takeover, &text);
                 } else if config::model().is_none() {
                     need_model(face, shared, "");
                 } else {
@@ -341,36 +369,45 @@ fn route_events(
                     let _ = tx.send(allow);
                 }
             }
-            FaceEvent::StopRequested => {
-                takeover.cancel();
-                for (id, tx) in shared.approvals.lock().unwrap().drain() {
-                    face.send(FaceCmd::CancelApproval(id));
-                    let _ = tx.send(false);
+            FaceEvent::StopRequested => stop_task(face, shared, takeover),
+            FaceEvent::VoiceStart { hands_free } => {
+                if take.is_none() {
+                    take = start_take(face, shared, events_tx, hands_free);
                 }
-                shared.question.lock().unwrap().take();
             }
-            FaceEvent::HoldStart => match foxy_voice::Recorder::start() {
-                Ok(r) => {
-                    recorder = Some(r);
-                    face.send(FaceCmd::Listening(true));
-                    // Load the offline model while the user talks, so the text is ready the moment they let go.
-                    if let Some(cfg) = config::model() {
-                        foxy_voice::warm_up(&cfg);
-                    }
+            FaceEvent::VoiceHandsFree => {
+                if let Some(t) = &take {
+                    t.hands_free.store(true, Ordering::SeqCst);
                 }
-                Err(e) => face.send(FaceCmd::Log(format!("Microphone unavailable: {e}"))),
+            }
+            FaceEvent::VoiceStop => match take.take() {
+                Some(t) => {
+                    shared.transcribing.store(true, Ordering::SeqCst);
+                    end_take(shared);
+                    face.send(FaceCmd::Mic(Mic::Transcribing));
+                    let (face, shared, events) = (face.clone(), shared.clone(), events_tx.clone());
+                    std::thread::spawn(move || {
+                        transcribe_and_send(t.rec, &face, &shared);
+                        // A first take may have just installed the voice engine the wake word needs.
+                        set_wake_word(&face, &shared, &events, config::wake_word());
+                    });
+                }
+                None => mic_idle(face, shared),
             },
-            FaceEvent::HoldEnd => {
-                face.send(FaceCmd::Listening(false));
-                if let Some(rec) = recorder.take() {
-                    let (face, shared, events_tx) = (face.clone(), shared.clone(), events_tx.clone());
-                    std::thread::spawn(move || transcribe_and_submit(rec, &face, &shared, &events_tx));
+            FaceEvent::VoiceCancel => {
+                // Dropping the recorder discards the audio.
+                if take.take().is_some_and(|t| t.by_speech) {
+                    shared.false_starts.fetch_add(1, Ordering::SeqCst);
                 }
+                end_take(shared);
+                resume(face, shared);
+                mic_idle(face, shared);
             }
             FaceEvent::HotkeyTap => {}
             FaceEvent::OpenSettings => open_settings(face),
             FaceEvent::SaveSettings(s) => {
                 if apply_settings(face, &s) {
+                    set_wake_word(face, shared, events_tx, s.wake_word);
                     settings_saved(face, shared);
                 }
             }
@@ -380,9 +417,12 @@ fn route_events(
             }
             FaceEvent::Welcome { name, settings } => {
                 let saved = settings.as_ref().is_some_and(|s| apply_settings(face, s));
+                if saved {
+                    set_wake_word(face, shared, events_tx, config::wake_word());
+                }
                 let hello = if name.is_empty() { "Hi!".to_string() } else { format!("Hi {name}!") };
                 let text = if saved || config::model().is_some() {
-                    format!("{hello} {}", gestures(&face.hotkey()))
+                    format!("{hello} {}", face_gestures(face))
                 } else {
                     format!("{hello} Add a model key in Settings whenever you're ready.")
                 };
@@ -396,77 +436,322 @@ fn route_events(
     }
 }
 
-/// Voice: stop recording, turn speech into text, show it briefly so a wrong word can be fixed, then send.
-fn transcribe_and_submit(rec: foxy_voice::Recorder, face: &Face, shared: &Arc<Shared>, events: &Sender<FaceEvent>) {
-    let wav = match rec.stop() {
-        Ok(w) => w,
-        Err(e) if e.downcast_ref::<foxy_voice::NoSpeech>().is_some() => {
-            face.send(FaceCmd::Log("I didn't hear anything.".into()));
-            return;
-        }
-        Err(e) => {
-            face.send(FaceCmd::Log(format!("Recording failed: {e}")));
-            return;
-        }
-    };
-    // The settings as they are now (they may have changed in Settings since startup).
-    let Some(cfg) = config::model() else {
-        need_model(face, shared, "");
-        return;
-    };
-    if models::kind(&cfg.stt_base_url) == models::Kind::Claude {
-        face.send(FaceCmd::Log("✗ The Claude API has no speech-to-text. Pick Local (offline), Groq or OpenAI in Settings → Voice.".into()));
-        face.send(FaceCmd::Say("I can't hear with the Claude API. Pick Local (offline) for voice in Settings: it needs no key.".into()));
-        return;
+/// After this many takes started by plain speech hear nothing, speech stops pausing the task.
+const FALSE_STARTS: u8 = 2;
+
+/// Stop the running task (the Stop button, Esc, or "stop" said to it): cancel it and withdraw what it asked.
+fn stop_task(face: &Face, shared: &Shared, takeover: &Takeover) {
+    takeover.cancel();
+    for (id, tx) in shared.approvals.lock().unwrap().drain() {
+        face.send(FaceCmd::CancelApproval(id));
+        let _ = tx.send(false);
     }
-    if cfg.stt_is_local() && foxy_voice::local::installed().is_none() && !download_voice(face) {
-        return;
-    }
-    // Foxy's name and the open apps help the speech model spell them right.
-    let mut words = vec!["Foxy".to_string(), "Notepad".to_string()];
-    for w in foxy_eyes::list_windows().iter().take(8) {
-        let name = w.process.trim_end_matches(".exe").to_string();
-        if !words.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
-            words.push(name);
-        }
-    }
-    let hint = format!("Foxy, open an app. {}", words.join(", "));
-    match foxy_voice::transcribe(&cfg, &wav, Some(&hint)) {
-        Ok(text) if !text.trim().is_empty() => {
-            face.send(FaceCmd::SetInput(text.trim().to_string()));
-            std::thread::sleep(Duration::from_millis(600));
-            face.send(FaceCmd::SetInput(String::new()));
-            face.send(FaceCmd::HidePopup);
-            let _ = events.send(FaceEvent::Submit(text));
-        }
-        Ok(_) => face.send(FaceCmd::Log("I didn't catch that.".into())),
-        Err(e) => face.send(FaceCmd::Log(format!("Speech-to-text failed: {e}"))),
+    shared.question.lock().unwrap().take();
+    resume(face, shared); // so the task sees it was cancelled
+}
+
+/// The running task goes on (if it was paused).
+fn resume(face: &Face, shared: &Shared) {
+    if shared.paused.swap(false, Ordering::SeqCst) {
+        face.send(FaceCmd::Paused(false));
     }
 }
 
-/// A portable Foxy's first take with offline voice: download the engine once, showing progress. False on failure.
+/// What the user said or typed to the running task.
+#[derive(Debug, PartialEq, Eq)]
+enum Interjection {
+    /// "continue", "go on", "vas-y": just go on.
+    Resume,
+    /// "stop", "arrête": cancel the task.
+    Stop,
+    /// Anything else: the task takes it into account.
+    Say(String),
+}
+
+/// Pure: classify an interjection. Only a short command on its own counts as one ("stop" yes, "stop the music
+/// and open Spotify" no).
+fn interjection(text: &str) -> Interjection {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let filler = ["foxy", "ok", "okay", "please", "yes", "oui", "now", "maintenant", "stp", "svp"];
+    let start = words.iter().position(|w| !filler.contains(w)).unwrap_or(words.len());
+    let end = words.iter().rposition(|w| !filler.contains(w)).map_or(start, |i| i + 1);
+    let core = words[start..end.max(start)].join(" ");
+    const RESUME: &[&str] = &[
+        "continue", "go on", "vas y", "keep going", "carry on", "go ahead", "resume", "you can continue", "continuer",
+        "continuez", "continue vas y", "tu peux continuer", "reprends", "allez",
+    ];
+    const STOP: &[&str] = &["stop", "stop it", "stop that", "stop stop", "cancel", "arrête", "arrete", "arrête toi", "annule", "abort"];
+    if RESUME.contains(&core.as_str()) {
+        Interjection::Resume
+    } else if STOP.contains(&core.as_str()) {
+        Interjection::Stop
+    } else {
+        Interjection::Say(text.trim().to_string())
+    }
+}
+
+/// The user said or typed `text` while a task runs: resume it, stop it, or pass the words on; then it goes on.
+fn interject(face: &Face, shared: &Shared, takeover: &Takeover, text: &str) {
+    face.send(FaceCmd::Log(format!("you: {text}")));
+    match interjection(text) {
+        Interjection::Resume => face.send(FaceCmd::Log("· Going on.".into())),
+        Interjection::Stop => stop_task(face, shared, takeover),
+        Interjection::Say(t) => shared.interjections.lock().unwrap().push_back(t),
+    }
+    resume(face, shared);
+}
+
+/// Turn the wake word listener on or off. Starting it may first download its small model (when the speech engine
+/// is already here); until the speech engine is installed, it waits.
+fn set_wake_word(face: &Face, shared: &Arc<Shared>, events: &Sender<FaceEvent>, on: bool) {
+    if !on {
+        let listener = shared.wake.lock().unwrap().take();
+        drop(listener); // releases the microphone (outside the lock: it waits for the capture thread)
+        return;
+    }
+    if shared.wake.lock().unwrap().is_some() || foxy_voice::local::installed().is_none() || shared.wake_starting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (face, shared, events) = (face.clone(), shared.clone(), events.clone());
+    let _ = std::thread::Builder::new().name("foxy-wake-start".into()).spawn(move || {
+        if let Err(e) = start_wake_word(&face, &shared, events) {
+            face.send(FaceCmd::Log(format!("✗ The wake word couldn't start: {e:#}")));
+        }
+        shared.wake_starting.store(false, Ordering::SeqCst);
+    });
+}
+
+fn start_wake_word(face: &Face, shared: &Arc<Shared>, events: Sender<FaceEvent>) -> Result<()> {
+    if foxy_voice::wake::model_folder().is_none() {
+        let mb = foxy_voice::wake::download_size() as f64 / 1e6;
+        face.send(FaceCmd::Log(format!("· Getting the wake word ready: a one-time {mb:.0} MB download…")));
+        foxy_voice::wake::install(&mut |_, _| {})?;
+    }
+    let (face2, shared2) = (face.clone(), shared.clone());
+    let listener = foxy_voice::wake::Listener::start(move |heard| on_heard(&face2, &shared2, &events, heard))?;
+    // Turned off while it was starting: drop it again.
+    if config::wake_word() {
+        *shared.wake.lock().unwrap() = Some(listener);
+    }
+    Ok(())
+}
+
+/// The listener heard "Foxy" (always a take), or someone starting to talk (a take only while a task runs, to
+/// pause it). Runs on the listener's thread.
+fn on_heard(face: &Face, shared: &Shared, events: &Sender<FaceEvent>, heard: foxy_voice::wake::Heard) {
+    let (audio, by_speech) = match heard {
+        foxy_voice::wake::Heard::Wake(a) => (a, false),
+        foxy_voice::wake::Heard::Speech(a) => (a, true),
+    };
+    let interrupts = shared.running.load(Ordering::SeqCst)
+        && !shared.paused.load(Ordering::SeqCst)
+        && shared.false_starts.load(Ordering::SeqCst) < FALSE_STARTS;
+    if by_speech && !interrupts {
+        return;
+    }
+    *shared.heard.lock().unwrap() = Some((audio, by_speech));
+    face.send(FaceCmd::WakeUp);
+    let _ = events.send(FaceEvent::VoiceStart { hands_free: true });
+}
+
+/// The take is over (stopped or dropped): the wake word listens again.
+fn end_take(shared: &Shared) {
+    shared.taking.store(false, Ordering::SeqCst);
+    if let Some(w) = shared.wake.lock().unwrap().as_ref() {
+        w.mute(false);
+    }
+}
+
+/// A voice take being recorded. `hands_free`: it ends by itself after a pause (see [`watch_take`]).
+/// `by_speech`: plain speech started it, during a task.
+struct Take {
+    rec: foxy_voice::Recorder,
+    hands_free: Arc<AtomicBool>,
+    by_speech: bool,
+}
+
+/// Tell the face the mic is idle: off, or still busy with the last take.
+fn mic_idle(face: &Face, shared: &Shared) {
+    let busy = shared.transcribing.load(Ordering::SeqCst);
+    face.send(FaceCmd::Mic(if busy { Mic::Transcribing } else { Mic::Off }));
+}
+
+/// Open the microphone for a new take (one at a time: none while the last one is still being transcribed).
+/// A take started by plain speech already holds this much of it.
+fn lead_of(by_speech: bool, pre_roll: &[i16]) -> Duration {
+    if by_speech { Duration::from_millis(pre_roll.len() as u64 * 1000 / u64::from(foxy_voice::SAMPLE_RATE)) } else { Duration::ZERO }
+}
+
+/// Open the microphone for a new take (one at a time: none while the last one is still being transcribed). A
+/// take started by the listener begins with what it heard. A running task waits while the user talks.
+fn start_take(face: &Face, shared: &Shared, events: &Sender<FaceEvent>, hands_free: bool) -> Option<Take> {
+    let (pre_roll, by_speech) = shared.heard.lock().unwrap().take().unwrap_or_default();
+    if shared.transcribing.load(Ordering::SeqCst) {
+        mic_idle(face, shared);
+        return None;
+    }
+    let lead = lead_of(by_speech, &pre_roll);
+    let rec = match foxy_voice::Recorder::start_with(pre_roll) {
+        Ok(r) => r,
+        Err(e) => {
+            face.send(FaceCmd::Log(format!("✗ I can't hear you: no microphone is available ({e:#}).")));
+            face.send(FaceCmd::MicNote("No microphone: check Windows Settings › Privacy › Microphone".into()));
+            face.send(FaceCmd::Mic(Mic::Off));
+            return None;
+        }
+    };
+    shared.taking.store(true, Ordering::SeqCst);
+    if let Some(w) = shared.wake.lock().unwrap().as_ref() {
+        w.mute(true);
+    }
+    face.send(FaceCmd::Mic(Mic::Listening));
+    if shared.running.load(Ordering::SeqCst) {
+        if !shared.paused.swap(true, Ordering::SeqCst) {
+            face.send(FaceCmd::Paused(true));
+        }
+    } else if !shared.busy.load(Ordering::SeqCst) {
+        face.send(FaceCmd::Pose(Pose::Curious)); // ears up, if he is on screen
+    }
+    // Load the offline model while the user talks, so the text is ready the moment they stop.
+    foxy_voice::warm_up();
+    let flag = Arc::new(AtomicBool::new(hands_free));
+    let (meter, watch_flag, face, events) = (rec.meter(), flag.clone(), face.clone(), events.clone());
+    let _ = std::thread::Builder::new()
+        .name("foxy-voice-watch".into())
+        .spawn(move || watch_take(&meter, &watch_flag, lead, &face, &events));
+    Some(Take { rec, hands_free: flag, by_speech })
+}
+
+/// While a take records: feed the mic button's level ring and, hands-free, end the take after a pause (or drop
+/// it when nothing was said). Any take ends at [`foxy_voice::MAX_TAKE`].
+/// `lead`: speech the take already holds (it then ends after a pause even if nothing more is said).
+fn watch_take(meter: &foxy_voice::Meter, hands_free: &AtomicBool, lead: Duration, face: &Face, events: &Sender<FaceEvent>) {
+    use foxy_voice::Verdict;
+    let started = Instant::now();
+    let mut end = foxy_voice::EndOfSpeech::new();
+    let step = Duration::from_millis(50);
+    let mut at = Duration::ZERO;
+    while at < lead {
+        end.update(at, 0.1);
+        at += step;
+    }
+    while meter.recording() {
+        let level = meter.level();
+        foxy_face::set_mic_level(level);
+        let verdict = end.update(lead + started.elapsed(), level);
+        let applies = verdict == Verdict::Full || hands_free.load(Ordering::SeqCst);
+        match verdict {
+            Verdict::Done | Verdict::Full if applies => {
+                let _ = events.send(FaceEvent::VoiceStop);
+                break;
+            }
+            Verdict::Nothing if applies => {
+                face.send(FaceCmd::MicNote("I didn't hear anything".into()));
+                let _ = events.send(FaceEvent::VoiceCancel);
+                break;
+            }
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    foxy_face::set_mic_level(0.0);
+}
+
+/// Voice: stop recording, turn speech into text on this PC, show it briefly so a wrong word can be fixed, then
+/// send it like a typed request. The mic is idle again afterwards, whatever happened.
+fn transcribe_and_send(rec: foxy_voice::Recorder, face: &Face, shared: &Shared) {
+    let sent = match transcribe(rec, face) {
+        Ok(text) => {
+            face.send(FaceCmd::SetInput(text));
+            std::thread::sleep(Duration::from_millis(600));
+            face.send(FaceCmd::SendInput);
+            true
+        }
+        Err(note) => {
+            face.send(FaceCmd::MicNote(note.into()));
+            false
+        }
+    };
+    shared.transcribing.store(false, Ordering::SeqCst);
+    face.send(FaceCmd::Mic(Mic::Off));
+    if sent {
+        // The words reach the router as a Submit, which resumes a paused task; never leave it waiting.
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    if !shared.taking.load(Ordering::SeqCst) && !shared.transcribing.load(Ordering::SeqCst) {
+        resume(face, shared);
+    }
+}
+
+/// The take's text, or a short note for the chat (details go to the log).
+fn transcribe(rec: foxy_voice::Recorder, face: &Face) -> Result<String, &'static str> {
+    let wav = match rec.stop() {
+        Ok(w) => w,
+        Err(e) if e.downcast_ref::<foxy_voice::NoSpeech>().is_some() => {
+            face.send(FaceCmd::Log("· I didn't hear anything.".into()));
+            return Err("I didn't hear anything");
+        }
+        Err(e) => {
+            face.send(FaceCmd::Log(format!("✗ Recording failed: {e:#}")));
+            return Err("Recording failed");
+        }
+    };
+    if foxy_voice::local::installed().is_none() && !download_voice(face) {
+        return Err("Voice isn't ready yet: talk again to retry");
+    }
+    // "Foxy, open Spotify." → "Open Spotify."
+    match foxy_voice::transcribe(&wav).map(|t| foxy_voice::wake::strip_wake_word(&t)) {
+        Ok(text) if !text.trim().is_empty() => Ok(text.trim().to_string()),
+        Ok(_) => {
+            face.send(FaceCmd::Log("· I didn't catch that.".into()));
+            Err("I didn't catch that")
+        }
+        Err(e) => {
+            face.send(FaceCmd::Log(format!("✗ Speech recognition failed: {e:#}")));
+            Err("Speech recognition failed")
+        }
+    }
+}
+
+/// Where the offline voice engine stands now.
+fn voice_engine() -> VoiceEngine {
+    match foxy_voice::local::installed() {
+        Some(_) => VoiceEngine::Ready,
+        None => VoiceEngine::NotDownloaded { mb: foxy_voice::local::download_size() / 1_000_000 },
+    }
+}
+
+/// A portable Foxy's first take: download the voice engine once, showing progress. False on failure.
 fn download_voice(face: &Face) -> bool {
     let mb = foxy_voice::local::download_size() / 1_000_000;
-    face.send(FaceCmd::Log(format!("· Getting offline voice ready: a one-time {mb} MB download…")));
+    face.send(FaceCmd::Log(format!("· Getting voice ready: a one-time {mb} MB download…")));
+    face.send(FaceCmd::VoiceEngine(VoiceEngine::Downloading { percent: 0 }));
+    face.send(FaceCmd::MicNote("Getting voice ready…".into()));
     let mut last = 0;
     let result = foxy_voice::local::install(&mut |done, total| {
-        let pct = done * 100 / total.max(1);
-        if pct >= last + 25 && pct < 100 {
-            last = pct - pct % 25;
-            face.send(FaceCmd::Log(format!("· Offline voice: {last}%")));
+        let pct = (done * 100 / total.max(1)).min(99);
+        if pct >= last + 5 {
+            last = pct - pct % 5;
+            face.send(FaceCmd::VoiceEngine(VoiceEngine::Downloading { percent: last as u8 }));
+            face.send(FaceCmd::MicNote(format!("Getting voice ready… {last}%")));
         }
     });
+    face.send(FaceCmd::VoiceEngine(voice_engine()));
     match result {
         Ok(_) => {
-            face.send(FaceCmd::Log("✓ Offline voice is ready. It works without internet from now on.".into()));
+            face.send(FaceCmd::Log("✓ Voice is ready. It works offline from now on.".into()));
+            face.send(FaceCmd::MicNote(TRANSCRIBING_NOTE.into()));
             true
         }
         Err(e) => {
-            face.send(FaceCmd::Log(format!("✗ Couldn't get offline voice: {e:#}. Hold the hotkey to try again, or pick a cloud voice in Settings.")));
+            face.send(FaceCmd::Log(format!("✗ Couldn't get voice ready: {e:#}. Talk again to retry once you're online.")));
             false
         }
     }
 }
+
+/// The chat's status once the download is done and the take itself is being transcribed.
+const TRANSCRIBING_NOTE: &str = "Transcribing…";
 
 /// Owns the screen reader and runs tasks one by one, each with the model settings of that moment.
 fn agent_worker(host: AppHost, tasks: Receiver<String>) {
@@ -486,9 +771,15 @@ fn agent_worker(host: AppHost, tasks: Receiver<String>) {
         };
         let client = Client::new(cfg);
         host.shared.busy.store(true, Ordering::SeqCst);
+        host.shared.interjections.lock().unwrap().clear();
+        host.shared.false_starts.store(0, Ordering::SeqCst);
+        host.shared.running.store(true, Ordering::SeqCst);
         face.send(FaceCmd::Busy(true));
         face.send(FaceCmd::Enter { target: foxy_eyes::target_window().map(|w| w.rect) });
         let mut out = foxy_brain::run_task(&goal, &client, &mut eyes, &host, &host.takeover);
+        host.shared.running.store(false, Ordering::SeqCst);
+        resume(face, &host.shared);
+        host.shared.interjections.lock().unwrap().clear();
         host.takeover.arm(false);
         if host.takeover.taken_over() && !out.success {
             out.summary = format!("{} Say \"continue\" when you want me to pick it up again.", out.summary.trim_end());
@@ -523,10 +814,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gestures_name_all_three() {
-        let g = gestures("Ctrl+Alt+F");
+    fn interjections_resume_stop_or_speak() {
+        use Interjection::*;
+        for t in ["continue", "Continue.", "Go on!", "Vas-y", "vas y", "OK, keep going please", "Foxy, continue", "Tu peux continuer"] {
+            assert_eq!(interjection(t), Resume, "{t}");
+        }
+        for t in ["stop", "Stop!", "Arrête.", "arrete", "Foxy stop", "Cancel", "stop stop"] {
+            assert_eq!(interjection(t), Stop, "{t}");
+        }
+        for t in ["Stop the music and open Spotify", "Use the other window", "continue with the second file", "no, the blue one"] {
+            assert_eq!(interjection(t), Say(t.to_string()), "{t}");
+        }
+        assert_eq!(interjection("  also mute it  "), Say("also mute it".into()));
+    }
+
+    #[test]
+    fn speech_that_started_a_take_counts_as_its_beginning() {
+        assert_eq!(lead_of(true, &vec![0; 16_000]), Duration::from_secs(1));
+        assert_eq!(lead_of(false, &vec![0; 16_000]), Duration::ZERO, "after \"Foxy\" the user still has time to start");
+    }
+
+    #[test]
+    fn gestures_name_all_three_and_the_voice_shortcut() {
+        let g = gestures("Ctrl+Alt+F", "Ctrl+Alt+Space");
         assert!(g.contains("Tap Ctrl+Alt+F") && g.contains("double-tap") && g.contains("hold"));
-        assert!(gestures("").contains("tray"));
+        assert!(g.contains("Ctrl+Alt+Space talks too"), "{g}");
+        assert!(gestures("", "").contains("tray"));
+        assert!(!gestures("Ctrl+Alt+F", "").contains("talks too"));
     }
 
     #[test]

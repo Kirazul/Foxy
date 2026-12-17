@@ -4,7 +4,8 @@
 //! (downloading the engine to %LOCALAPPDATA%\Foxy\voice first if it is not installed).
 //!
 //! `cargo run --release -p foxy-voice --example local_voice -- --fetch <dir>` downloads and verifies the pinned
-//! engine into `<dir>` (scripts\build-release.ps1 uses this to fill the installer's `voice` folder).
+//! engine and the wake word model into `<dir>` (scripts\build-release.ps1 uses this to fill the installer's `voice`
+//! folder).
 
 use std::time::Instant;
 
@@ -36,11 +37,12 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn fetch(dir: &std::path::Path) -> anyhow::Result<()> {
-    if local::is_complete(dir) {
+    if local::is_complete(dir) && foxy_voice::wake::has_model(dir) {
         eprintln!("{} already holds the verified engine", dir.display());
         return Ok(());
     }
-    eprintln!("fetching {:.0} MB into {}", local::download_size() as f64 / 1e6, dir.display());
+    let mb = (local::download_size() + foxy_voice::wake::download_size()) as f64 / 1e6;
+    eprintln!("fetching up to {mb:.0} MB into {}", dir.display());
     local::install_into(dir, &mut progress())?;
     eprintln!("done");
     Ok(())

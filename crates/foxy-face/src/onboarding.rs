@@ -143,7 +143,7 @@ pub fn show(s: Settings) {
 /// Models found (answer to this window's probe).
 pub fn models(list: &ModelList) {
     with(|w| {
-        if !w.visible || list.stt || list.id != w.probe {
+        if !w.visible || list.id != w.probe {
             return;
         }
         w.found = list.models.clone().unwrap_or_default();
@@ -590,11 +590,16 @@ impl Window {
                 let name = self.text(E_NAME);
                 let title = if name.is_empty() { "You're all set!".to_string() } else { format!("You're all set, {name}!") };
                 items.push(Item::Text { r: rect(x0, p(178.0), x1, p(216.0)), s: title, font: F::Hero, color: t.text, align: windows::Win32::Graphics::Gdi::DT_CENTER });
-                let key = hotkey::current_label();
+                let key = hotkey::current_label(hotkey::Which::Main);
+                let voice = hotkey::current_label(hotkey::Which::Voice);
                 let tap = if key.is_empty() { "Click the tray fox".to_string() } else { format!("Tap {key}") };
-                let rows = [(tap.as_str(), "Quick bar: type a request"), ("Double-tap", "Full chat with history"), ("Hold", "Talk; let go to send")];
-                let (top, rh) = (p(232.0), p(50.0));
-                items.push(Item::Panel { r: rect(x0, top, x1, top + rh * 3) });
+                let mut rows = vec![(tap.as_str(), "Quick bar: type a request"), ("Double-tap", "Full chat with history"), ("Hold", "Talk; let go to send")];
+                if !voice.is_empty() {
+                    rows.push((voice.as_str(), "Hold or tap to talk"));
+                }
+                let (top, rh) = (p(232.0), if rows.len() > 3 { p(44.0) } else { p(50.0) });
+                let n = rows.len() as i32;
+                items.push(Item::Panel { r: rect(x0, top, x1, top + rh * n) });
                 for (i, (k, what)) in rows.iter().enumerate() {
                     let y = top + i as i32 * rh;
                     if i > 0 {
@@ -608,7 +613,7 @@ impl Window {
                 } else {
                     "Add a model key whenever you're ready: right-click my tray icon → Settings, or type /settings in the chat."
                 };
-                items.push(Item::Center { r: rect(x0, top + rh * 3 + p(16.0), x1, top + rh * 3 + p(60.0)), s: more.into(), font: F::Small, color: t.muted });
+                items.push(Item::Center { r: rect(x0, top + rh * n + p(16.0), x1, top + rh * n + p(60.0)), s: more.into(), font: F::Small, color: t.muted });
                 items.push(link("Back", Hot::Back));
                 items.push(primary("Done"));
             }

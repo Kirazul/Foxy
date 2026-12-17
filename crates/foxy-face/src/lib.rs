@@ -1,6 +1,6 @@
 //! Foxy's face: the sneaky fox at the screen edges, his speech bubble, the approval card, the chat popup, the
-//! Settings and first-run welcome windows, the tray icon, the global hotkey and the orange cursor. Pure
-//! Win32/GDI/DWM on one UI thread.
+//! Settings and first-run welcome windows, the tray icon, the global hotkeys (Foxy's and the voice shortcut) and
+//! the orange cursor. Pure Win32/GDI/DWM on one UI thread.
 //!
 //! ```no_run
 //! let (tx, rx) = std::sync::mpsc::channel();
@@ -65,10 +65,23 @@ pub enum FaceCmd {
     CancelApproval(u64),
     ShowPopup,
     HidePopup,
-    /// Mic state shown in the popup.
-    Listening(bool),
+    /// What the microphone is doing: the chat's mic button and status follow it. Answers every
+    /// [`FaceEvent::VoiceStart`] and [`FaceEvent::VoiceStop`] (with [`Mic::Off`] when nothing was started).
+    Mic(Mic),
+    /// The wake word (or the user starting to talk) opened the mic: show the quick bar listening, hands-free.
+    /// The app follows with [`FaceCmd::Mic`] as for any take.
+    WakeUp,
+    /// The running task waits while the user talks to Foxy ("Paused — listening…"), or goes on.
+    Paused(bool),
+    /// A short voice status line shown in the chat for a few seconds ("I didn't hear anything"), or the download
+    /// progress while [`Mic::Transcribing`].
+    MicNote(String),
+    /// The offline speech engine's state, for Settings › Voice.
+    VoiceEngine(VoiceEngine),
     /// Put text in the popup input (voice transcript).
     SetInput(String),
+    /// Send what is in the popup input, as if the user pressed Enter (a voice transcript, after a short look).
+    SendInput,
     /// Append a line to the popup's conversation log. The prefix picks the style: `you: ` / `> ` the user's
     /// request, `foxy: ` Foxy talking (serif), `✓ ` / `ok: ` a success, `✗ ` / `error: ` a failure,
     /// `? ` an approval request, anything else (optionally `· `) a step.
@@ -84,6 +97,8 @@ pub enum FaceCmd {
     Models(ModelList),
     /// Register a new global hotkey ("Ctrl+Alt+F"). On failure the old one stays and Settings shows why.
     SetHotkey(String),
+    /// Register a new voice shortcut ("Ctrl+Alt+Space"), the same way.
+    SetVoiceHotkey(String),
     /// The theme setting changed: restyle the open windows now.
     Restyle,
     /// The first-run welcome window: name, model key (skippable), how to use Foxy. Answered with
@@ -108,15 +123,21 @@ pub enum FaceEvent {
     OpenSettings,
     /// The user pressed Save in the Settings window.
     SaveSettings(Settings),
-    /// List the models at the endpoints in `settings` (typed values win over saved ones). Answered with
-    /// [`FaceCmd::Models`] carrying the same `id`, once for chat and once for speech-to-text.
+    /// List the models at the endpoint in `settings` (typed values win over saved ones). Answered with
+    /// [`FaceCmd::Models`] carrying the same `id`.
     ProbeModels { id: u32, settings: Settings },
     /// The welcome window finished: the user's name (already stored), and the model settings unless skipped.
     Welcome { name: String, settings: Option<Settings> },
-    /// The hotkey is being held (push-to-talk starts; the popup shows "Listening…").
-    HoldStart,
-    /// The held hotkey was released.
-    HoldEnd,
+    /// Start listening: Foxy's hotkey or the voice shortcut is held, the voice shortcut was pressed, or the mic
+    /// button was clicked. `hands_free`: the take ends by itself after a pause (see `foxy_voice::EndOfSpeech`).
+    /// Ignored while a take is running.
+    VoiceStart { hands_free: bool },
+    /// The voice shortcut was only tapped: keep the running take going hands-free.
+    VoiceHandsFree,
+    /// Stop listening and send what was said (key released, tapped again, mic button clicked again).
+    VoiceStop,
+    /// Stop listening and drop the take (Esc, or the chat was closed).
+    VoiceCancel,
     /// The face shut down (Quit command or tray Quit).
     Quit,
 }
@@ -135,14 +156,6 @@ pub struct Settings {
     pub new_key: Option<String>,
     /// Thinking effort "low" / "medium" / "high" (FOXY_REASONING); "" is the provider's default.
     pub effort: String,
-    /// Speech-to-text endpoint (FOXY_STT_BASE_URL): "local" (or "") is offline on this PC, else a URL.
-    pub stt_base_url: String,
-    /// Speech-to-text model (FOXY_STT_MODEL).
-    pub stt_model: String,
-    /// A speech-to-text key is saved (FOXY_STT_API_KEY).
-    pub stt_has_key: bool,
-    /// A speech-to-text key typed in the window; `None` keeps the saved one.
-    pub stt_new_key: Option<String>,
     /// Fox size (FOXY_FOX_SIZE).
     pub fox_size: FoxSize,
     /// "system" / "dark" / "light" (FOXY_THEME).
@@ -153,6 +166,10 @@ pub struct Settings {
     pub shared_cursor: bool,
     /// The global hotkey, e.g. "Ctrl+Alt+F" (FOXY_HOTKEY).
     pub hotkey: String,
+    /// The voice shortcut, e.g. "Ctrl+Alt+Space" (FOXY_VOICE_HOTKEY).
+    pub voice_hotkey: String,
+    /// Saying "Foxy" starts listening (FOXY_WAKE_WORD).
+    pub wake_word: bool,
 }
 
 impl std::fmt::Debug for Settings {
@@ -165,15 +182,13 @@ impl std::fmt::Debug for Settings {
             .field("has_key", &self.has_key)
             .field("new_key", &typed(&self.new_key))
             .field("effort", &self.effort)
-            .field("stt_base_url", &self.stt_base_url)
-            .field("stt_model", &self.stt_model)
-            .field("stt_has_key", &self.stt_has_key)
-            .field("stt_new_key", &typed(&self.stt_new_key))
             .field("fox_size", &self.fox_size)
             .field("theme", &self.theme)
             .field("full_access", &self.full_access)
             .field("shared_cursor", &self.shared_cursor)
             .field("hotkey", &self.hotkey)
+            .field("voice_hotkey", &self.voice_hotkey)
+            .field("wake_word", &self.wake_word)
             .finish()
     }
 }
@@ -183,12 +198,41 @@ impl std::fmt::Debug for Settings {
 pub struct ModelList {
     /// The probe's id.
     pub id: u32,
-    /// True for the speech-to-text endpoint, false for chat.
-    pub stt: bool,
-    /// Model ids, best first, filtered to chat (or speech) models; or a short error with no key in it.
+    /// Chat model ids, best first; or a short error with no key in it.
     pub models: Result<Vec<String>, String>,
     /// Round trip in milliseconds.
     pub ms: u64,
+}
+
+/// What the microphone is doing (see [`FaceCmd::Mic`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mic {
+    #[default]
+    Off,
+    /// Recording a take.
+    Listening,
+    /// The take is being turned into text (or the engine is being downloaded first).
+    Transcribing,
+}
+
+/// The offline speech engine (see [`FaceCmd::VoiceEngine`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VoiceEngine {
+    /// Not reported yet.
+    #[default]
+    Unknown,
+    /// On this PC and ready.
+    Ready,
+    /// Downloaded once, the first time the user talks: `mb` megabytes.
+    NotDownloaded { mb: u64 },
+    /// Being downloaded now.
+    Downloading { percent: u8 },
+}
+
+/// The microphone level now (0..1 RMS, as `foxy_voice::Meter::level` reads it), for the mic button's level ring.
+/// Callable from any thread; set it a few times a second while listening.
+pub fn set_mic_level(level: f32) {
+    popup::set_level(level);
 }
 
 struct Inner {
@@ -248,7 +292,13 @@ impl Face {
     /// The global hotkey registered right now (the user's FOXY_HOTKEY, else "Win+Shift+F", else "Ctrl+Alt+F"),
     /// or "" if none. Follows changes made in Settings.
     pub fn hotkey(&self) -> String {
-        hotkey::current_label()
+        hotkey::current_label(hotkey::Which::Main)
+    }
+
+    /// The voice shortcut registered right now (the user's FOXY_VOICE_HOTKEY, else "Ctrl+Alt+Space", else
+    /// "Ctrl+Alt+V"), or "" if none.
+    pub fn voice_hotkey(&self) -> String {
+        hotkey::current_label(hotkey::Which::Voice)
     }
 
     /// Queue a command for the UI thread (never blocks).
@@ -273,7 +323,7 @@ mod tests {
 
     #[test]
     fn settings_debug_hides_typed_keys() {
-        let s = Settings { new_key: Some("sk-secret".into()), stt_new_key: Some("gsk-secret".into()), ..Default::default() };
+        let s = Settings { new_key: Some("sk-secret".into()), ..Default::default() };
         let d = format!("{s:?}");
         assert!(!d.contains("secret"), "{d}");
         assert!(d.contains("[typed]"));

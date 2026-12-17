@@ -375,10 +375,7 @@ mod tests {
         ModelConfig {
             base_url: base_url.into(),
             model: "gpt-5-mini".into(),
-            stt_model: String::new(),
             api_key: "sk-test-not-a-real-key".into(),
-            stt_base_url: String::new(),
-            stt_api_key: String::new(),
             api_style: api_style.into(),
         }
     }

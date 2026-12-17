@@ -147,9 +147,11 @@ fn main() -> anyhow::Result<()> {
     demo.wait(0.5);
     demo.step("ShowPopup while busy (card mode with Stop)", FaceCmd::ShowPopup);
     demo.wait(3.5);
-    demo.step("Listening(true)", FaceCmd::Listening(true));
+    demo.step("Mic(Listening)", FaceCmd::Mic(foxy_face::Mic::Listening));
     demo.wait(3.0);
-    demo.face.send(FaceCmd::Listening(false));
+    demo.step("Mic(Transcribing)", FaceCmd::Mic(foxy_face::Mic::Transcribing));
+    demo.wait(1.5);
+    demo.face.send(FaceCmd::Mic(foxy_face::Mic::Off));
     demo.face.send(FaceCmd::Busy(false));
     demo.wait(2.0);
 
