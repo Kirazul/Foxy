@@ -14,8 +14,10 @@
 Most desktop agents are Python or Electron stacks that re-read the whole screen and call the model once per
 click. Foxy is built the other way round:
 
-- **Native and tiny.** One 6.3 MB Rust exe, no runtime, nothing in the background when idle. Use the
+- **Native and tiny.** One 6.8 MB Rust exe, no runtime, nothing in the background when idle. Use the
   per-user installer (no admin) or just run the portable exe.
+- **Talk to it, offline and free.** Hold the hotkey and speak, in English or French (German and Spanish too).
+  Speech becomes text on your PC with no key and no internet; nothing you say leaves the machine.
 - **Reads the UI, not just pixels.** Windows UI Automation gives the model a compact table of real buttons,
   fields and links, with stable ids. Pixels and OCR are the fallback for canvases and games.
 - **Several actions per model call.** Click a field, type, press Enter, then check the screen once.
@@ -60,7 +62,7 @@ The script builds, runs the tests, and writes the portable exe, the setup exe an
 |---|---|
 | Tap the hotkey | Opens the quick bar where you are. <kbd>Enter</kbd> sends and hides it; Foxy answers in his bubble |
 | Double-tap the hotkey | Opens the full chat: history, settings, suggestions. Drag it anywhere; it remembers where |
-| Hold the hotkey and speak | Records while held, transcribes (Whisper), runs it |
+| Hold the hotkey and speak | Records while held, transcribes on your PC (or a cloud endpoint you pick), runs it |
 | <kbd>↑</kbd> / <kbd>↓</kbd> in the input | Earlier requests. `/clear` empties the log, `/settings` opens Settings |
 | Move the mouse, click or press a key while Foxy works | Stops at once: you took over |
 | A risky step comes up | Foxy asks with an Allow / Deny card (<kbd>Enter</kbd> / <kbd>Esc</kbd>) |
@@ -92,7 +94,7 @@ restart.
 
 - **Model:** provider presets (Anthropic, OpenAI, Groq, OpenRouter, custom URL), the key (stored, never shown
   again), a model list fetched from the endpoint, thinking effort, and Test connection.
-- **Voice:** same as chat, Groq, OpenAI or a custom speech-to-text endpoint, with its own model list.
+- **Voice:** Local (offline, the default), Groq, OpenAI or a custom speech-to-text endpoint, with its own model list.
 - **General:** fox size, dark / light / system theme, your hotkey, full access.
 
 Settings are saved as user environment variables, so scripts and `foxy do` see the same values:
@@ -103,8 +105,9 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_BASE_URL` | `https://api.groq.com/openai/v1` | `https://api.anthropic.com/v1` for Claude, or any OpenAI-compatible endpoint |
 | `FOXY_MODEL` | `openai/gpt-oss-120b` | Agent model, e.g. `claude-haiku-5-5` |
 | `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` |
-| `FOXY_STT_BASE_URL`, `FOXY_STT_API_KEY` | Groq if `GROQ_API_KEY` is set, else the chat endpoint | Speech-to-text endpoint |
-| `FOXY_STT_MODEL` | `whisper-large-v3-turbo` | Speech-to-text model |
+| `FOXY_STT_BASE_URL` | `local` | `local` transcribes offline on this PC (no key); or any OpenAI-compatible endpoint |
+| `FOXY_STT_API_KEY` | the chat key | Key for a cloud speech-to-text endpoint (alone: the chat endpoint) |
+| `FOXY_STT_MODEL` | `whisper-large-v3-turbo` | Cloud speech-to-text model |
 | `FOXY_HOTKEY` | `Win+Shift+F` | Any Ctrl / Alt / Win combo, e.g. `Ctrl+Alt+Space` |
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
@@ -131,7 +134,8 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
                        │         Unicode typing, keys      │
                        │  face   Foxy at the edges, orange │
                        │         cursor, bubble, tray      │
-                       │  voice  push-to-talk → Whisper    │
+                       │  voice  push-to-talk → offline    │
+                       │         FastConformer (or cloud)  │
                        └───────────────────────────────────┘
                          foxy mcp ◄── Claude Code / Codex / Cursor
 ```
@@ -144,7 +148,7 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; takeover detection with low-level hooks |
 | `foxy-brain` | Claude Messages and OpenAI-compatible clients with retries; the agent loop: last two screens, parallel tool calls, settle detection, repeat and no-effect guards; per-app knowledge; screenshot fallback |
 | `foxy-face` | Layered click-through edge lanes, 17 poses, animations, speech bubble, approval card, quick bar and chat, settings, first-run welcome, tray, overlay cursor |
-| `foxy-voice` | Microphone capture with silence trimming; Whisper transcription |
+| `foxy-voice` | Microphone capture with silence trimming; offline transcription (sherpa-onnx, loaded at run time) or any `/audio/transcriptions` endpoint |
 | `foxy-mcp` | MCP server over stdio (rmcp) |
 
 Full design: [docs/superpowers/specs/2026-12-17-foxy-design.md](docs/superpowers/specs/2026-12-17-foxy-design.md).
@@ -157,11 +161,11 @@ claims. **Foxy's benchmark scores are not published yet**; we will not claim a s
 | | Foxy | Windows-MCP | UFO² | Agent S3 | UI-TARS-desktop | Cua Driver | Freefall | Clawd Cursor | Terminator | ok-use | Dictator-win |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Language | Rust | Python | Python | Python | Electron | Rust | — | Node | Rust | Python | Python |
-| Download size | 6.3 MB | pip env | pip env | 227 MB | Electron app | 31 MB | 29 MB MSI | 39 MB | 9 MB | pip env | large bootstrap |
+| Download size | 6.8 MB exe; 99 MB installer with offline voice | pip env | pip env | 227 MB | Electron app | 31 MB | 29 MB MSI | 39 MB | 9 MB | pip env | large bootstrap |
 | Reads the UI tree (not only pixels) | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — | — | ✅ | — | — |
 | Several actions per model call | ✅ | ❌ | ❌ | ❌ | ❌ | — | — | — | — | — | ✅ |
 | Built-in chat UI | ✅ native popup | ❌ | ❌ | ❌ | ✅ | ❌ | — | — | ❌ | ❌ | ❌ |
-| Voice | ✅ push-to-talk | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (670 MB model) | ❌ | ❌ | ❌ | ❌ |
+| Voice | ✅ push-to-talk, offline (115 MB model) | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (670 MB model) | ❌ | ❌ | ❌ | ❌ |
 | Visible cursor and mascot | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | — | — | ❌ | ❌ | ❌ |
 | Instant user takeover | ✅ hooks | ❌ | ❌ | ❌ | ❌ | — | — | waits for 1 s idle | ❌ | — | — |
 | Risk checks in code | ✅ | ❌ | partial | ❌ | ❌ | — | — | — | ❌ | — | — |
@@ -193,13 +197,31 @@ Most of a task's time is the model; Foxy's own look and act steps stay well unde
 | Phase | What | Status |
 |---|---|---|
 | 1 | Eyes, hands, guard, MCP, CLI | ✅ in this build |
-| 2 | Foxy at the edges, chat popup, voice, built-in agent | ✅ in this build (cloud voice) |
+| 2 | Foxy at the edges, chat popup, voice, built-in agent | ✅ in this build |
 | 2.1 | Claude adapter, settings, first-run welcome, per-user installer, app knowledge | ✅ in this build |
-| 2.2 | DirectComposition animations, local voice (sherpa-onnx Parakeet / Moonshine), Responses adapter | next |
+| 2.2 | Local voice (sherpa-onnx, offline) | ✅ in this build |
+| 2.3 | DirectComposition animations, Responses adapter | next |
 | 3 | SYSTEM service: lock screen, sign-in, UAC with your approval | planned |
 | 4 | macOS and Linux backends | planned |
 | 5 | Code signing, winget, public WindowsAgentArena results | planned |
 | 6 | Optional KVM backend (PiKVM / NanoKVM) for other machines | idea |
+
+## Offline voice
+
+Voice is offline by default. Foxy runs NVIDIA's FastConformer (114 M parameters, English, French, German,
+Spanish, with punctuation and casing; CC-BY-4.0) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on
+the CPU. A take of a few seconds is text in about 0.1–0.5 s after you let go.
+
+- **Lightweight by design.** Nothing heavy is linked into foxy.exe: the engine (two DLLs and the int8 model,
+  ~160 MB on disk) is loaded only when you start talking, and freed after 5 idle minutes (about 260 MB of RAM
+  while loaded, ~20 MB after).
+- **Where it lives.** The installer puts it in `voice\` next to foxy.exe. The portable exe downloads it once
+  (115 MB, pinned URLs, SHA-256 checked, resumable) to `%LOCALAPPDATA%\Foxy\voice` on the first take.
+- **Want the cloud instead?** Pick Groq, OpenAI or a custom endpoint in Settings → Voice. `foxy doctor`
+  shows which one is in use and how fast the offline model loads.
+- **Build it.** `scripts\build-release.ps1` fetches the engine into `.cache\voice` (git-ignored) for the
+  installer; `-NoVoice` builds a 7 MB installer without it. Try it on any 16-bit WAV:
+  `cargo run --release -p foxy-voice --example local_voice -- file.wav`.
 
 ## Safety
 
