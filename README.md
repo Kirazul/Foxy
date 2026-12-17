@@ -120,27 +120,82 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 
 ## How it works
 
+### The big picture
+
+```mermaid
+flowchart LR
+    you(["🧑 You"])
+
+    subgraph ask["1 · You ask"]
+        direction TB
+        hot["Hotkey<br/>tap = type · hold = talk"]
+        chat["Chat popup / quick bar"]
+        cli["foxy do &quot;…&quot;<br/>(command line)"]
+        mcp["foxy mcp<br/>(Claude Code, Codex, Cursor)"]
+    end
+
+    subgraph foxy["2 · foxy.exe — one small native process"]
+        direction TB
+        voice["🎙️ voice<br/>offline speech-to-text<br/>(FastConformer, EN/FR/DE/ES)"]
+        brain["🧠 brain<br/>the agent loop<br/>+ app &amp; site knowledge<br/>+ conversation memory"]
+        guard["🛡️ guard<br/>risk rules in code<br/>Safe · Notice · Ask · Blocked"]
+        eyes["👀 eyes<br/>UI Automation table<br/>screenshot · OCR"]
+        hands["✋ hands<br/>UIA actions · mouse<br/>keyboard · launch"]
+        face["🦊 face<br/>fox at the screen edge<br/>bubble · cursor · tray"]
+    end
+
+    model[("☁️ AI model<br/>Claude · OpenAI · any<br/>OpenAI-compatible API")]
+    apps["🪟 Your apps<br/>and websites"]
+
+    you --> hot & chat & cli & mcp
+    hot -- "voice" --> voice --> brain
+    hot & chat & cli & mcp --> brain
+    brain <--> model
+    brain --> eyes --> apps
+    brain --> guard
+    guard -- "risky: Allow / Deny card" --> you
+    guard -- "ok" --> hands --> apps
+    brain -. "status, poses" .-> face -.-> you
 ```
- you ──(hotkey: type or talk)──► chat popup ─┐
-                                             ▼
-                       ┌──────────── foxy.exe ─────────────┐
-                       │  brain   see → think → act loop   │──► Claude or any OpenAI-compatible model
-                       │   │  ▲                            │
-                       │   ▼  │                            │
-                       │  guard  risk decided in code,     │──► Allow / Deny card
-                       │         takeover = instant stop   │
-                       │   │                               │
-                       │  eyes   UI Automation table,      │
-                       │         screenshot + cursor, OCR  │
-                       │  hands  SendInput: human cursor,  │
-                       │         Unicode typing, keys      │
-                       │  face   Foxy at the edges, orange │
-                       │         cursor, bubble, tray      │
-                       │  voice  push-to-talk → offline    │
-                       │         FastConformer (or cloud)  │
-                       └───────────────────────────────────┘
-                         foxy mcp ◄── Claude Code / Codex / Cursor
+
+### One task, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor You
+    participant Brain as 🧠 Brain
+    participant Eyes as 👀 Eyes
+    participant Model as ☁️ AI model
+    participant Guard as 🛡️ Guard
+    participant Hands as ✋ Hands
+
+    You->>Brain: "turn the YouTube volume down to 30%"
+    loop until the task is done (or you press Esc / Stop)
+        Brain->>Eyes: look at the screen
+        Eyes-->>Brain: table of buttons, fields, links (+ screenshot when needed)
+        Brain->>Model: goal + what's on screen + app/site tips + earlier turns
+        Model-->>Brain: next action, e.g. set_value(#42, 30)
+        Brain->>Guard: is this action safe?
+        alt safe
+            Guard-->>Brain: go
+        else risky (send, pay, delete…)
+            Guard->>You: Allow / Deny card
+            You-->>Guard: Allow
+        end
+        Brain->>Hands: do it (UI Automation first, mouse/keyboard if needed)
+        Hands-->>Brain: done — then wait until the screen settles and check it changed
+    end
+    Brain->>You: short answer in the chat and in the fox's bubble
 ```
+
+**In plain words:**
+1. **You ask**: type, talk, or call Foxy from another agent.
+2. **Foxy looks**: Windows UI Automation gives a table of every button, field and link with its name and state. That is faster and more precise than a picture, so a screenshot is only added when the table isn't enough.
+3. **The model decides** the next action using that table, built-in tips for the app or website in front, and your earlier messages.
+4. **The guard checks** every action in code, not in the prompt. Anything that sends, pays, deletes or installs waits for your Allow.
+5. **Foxy acts**: semantic UI Automation actions first (press, set value, toggle, expand). Real mouse and keyboard input only when an app needs it.
+6. **It checks the result**, then repeats until done, and tells you what it did.
 
 | Crate | Job |
 |---|---|
