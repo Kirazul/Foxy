@@ -88,6 +88,14 @@ pub trait Host: Send + Sync {
     fn earlier(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// The user is talking to Foxy (the task should wait, not act) until this turns false. Optional.
+    fn paused(&self) -> bool {
+        false
+    }
+    /// Something the user said or typed while the task runs, oldest first, to take into account now. Optional.
+    fn interjection(&self) -> Option<String> {
+        None
+    }
 }
 
 /// How a task ended.

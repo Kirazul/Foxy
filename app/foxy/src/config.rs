@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use anyhow::{Result, bail};
-use foxy_core::{DEFAULT_BASE_URL, DEFAULT_MODEL, DEFAULT_STT_MODEL, ModelConfig};
-use foxy_face::{FoxSize, Settings};
+use foxy_core::{DEFAULT_BASE_URL, DEFAULT_MODEL, ModelConfig};
+use foxy_face::{Face, FoxSize, Settings};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
@@ -27,7 +27,12 @@ static OVERRIDES: Mutex<BTreeMap<&'static str, Option<String>>> = Mutex::new(BTr
 
 /// Settings read with `std::env::var` by other crates (guard, brain, face). They are also set in this process's
 /// environment on save so they apply at once.
-const PROCESS_ENV: &[&str] = &["FOXY_REASONING", "FOXY_FULL_ACCESS", "FOXY_THEME", "FOXY_FOX_SIZE", "FOXY_HOTKEY"];
+const PROCESS_ENV: &[&str] =
+    &["FOXY_REASONING", "FOXY_FULL_ACCESS", "FOXY_THEME", "FOXY_FOX_SIZE", "FOXY_HOTKEY", "FOXY_VOICE_HOTKEY"];
+
+/// Cloud speech-to-text settings from older versions (voice is offline only now). Saving Settings removes them;
+/// shared keys such as GROQ_API_KEY stay, since other apps may use them.
+const STALE: &[&str] = &["FOXY_STT_BASE_URL", "FOXY_STT_API_KEY", "FOXY_STT_MODEL"];
 
 /// Read a value from `HKCU\<subkey>`.
 fn read_reg(subkey: &str, name: &str) -> Option<String> {
@@ -121,41 +126,52 @@ fn truthy(v: Option<String>) -> bool {
     v.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
-/// What the Settings window shows, from a lookup. Keys are only reported as present, never copied.
-pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize, hotkey: String) -> Settings {
+/// The wake word is on unless turned off. The spotter sleeps behind a noise gate: measured on a quiet PC it
+/// costs well under 1% of one core while idle (about 1.5% while someone talks), so it can be on by default.
+pub const WAKE_WORD_DEFAULT: bool = true;
+
+/// FOXY_WAKE_WORD read from a lookup: "1"/"0" (yes/no, on/off), else [`WAKE_WORD_DEFAULT`].
+fn wake_word_from(v: Option<String>) -> bool {
+    match v.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if matches!(v.as_str(), "1" | "true" | "yes" | "on") => true,
+        Some(v) if matches!(v.as_str(), "0" | "false" | "no" | "off") => false,
+        _ => WAKE_WORD_DEFAULT,
+    }
+}
+
+/// Saying "Foxy" starts listening (Settings › Voice).
+pub fn wake_word() -> bool {
+    wake_word_from(get("FOXY_WAKE_WORD"))
+}
+
+/// What the Settings window shows, from a lookup. Keys are only reported as present, never copied. `hotkey` and
+/// `voice_hotkey` are the shortcuts registered right now.
+pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize, hotkey: String, voice_hotkey: String) -> Settings {
     let get = |k: &str| lookup(k).filter(|v| !v.trim().is_empty());
     let theme = get("FOXY_THEME").map(|t| t.trim().to_ascii_lowercase()).filter(|t| t == "dark" || t == "light");
     let base_url: String = get("FOXY_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.into()).trim_end_matches('/').into();
-    // As ModelConfig reads it: a voice key without an endpoint means the chat endpoint; nothing at all is local.
-    let stt_base_url = match get("FOXY_STT_BASE_URL") {
-        Some(u) => u.trim().trim_end_matches('/').to_string(),
-        None if get("FOXY_STT_API_KEY").is_some() => base_url.clone(),
-        None => foxy_core::LOCAL_STT.into(),
-    };
     Settings {
         base_url,
         model: get("FOXY_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
         has_key: ["FOXY_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY"].iter().any(|k| get(k).is_some()),
         new_key: None,
         effort: get("FOXY_REASONING").map(|e| e.trim().to_ascii_lowercase()).unwrap_or_default(),
-        stt_base_url,
-        stt_model: get("FOXY_STT_MODEL").unwrap_or_else(|| DEFAULT_STT_MODEL.into()),
-        stt_has_key: get("FOXY_STT_API_KEY").is_some(),
-        stt_new_key: None,
         fox_size,
         theme: theme.unwrap_or_else(|| "system".into()),
         full_access: truthy(get("FOXY_FULL_ACCESS")),
         hotkey,
+        voice_hotkey,
+        wake_word: wake_word_from(get("FOXY_WAKE_WORD")),
     }
 }
 
-/// The settings now (`hotkey` is the one registered, from `Face::hotkey`).
-pub fn current(hotkey: String) -> Settings {
-    settings_from(get, foxy_face::fox_size(), hotkey)
+/// The settings now, with the shortcuts `face` has registered.
+pub fn current(face: &Face) -> Settings {
+    settings_from(get, foxy_face::fox_size(), face.hotkey(), face.voice_hotkey())
 }
 
-/// What to store for `s`. A key is only written when one was typed; choosing "same as chat" for voice removes the
-/// voice endpoint and key.
+/// What to store for `s`. A key is only written when one was typed. Cloud voice settings left by older versions
+/// are removed.
 pub fn changes(s: &Settings) -> Vec<Change> {
     let opt = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
     let url = |v: &str| opt(v.trim().trim_end_matches('/'));
@@ -163,21 +179,18 @@ pub fn changes(s: &Settings) -> Vec<Change> {
         ("FOXY_BASE_URL", url(&s.base_url)),
         ("FOXY_MODEL", opt(&s.model)),
         ("FOXY_REASONING", opt(&s.effort.to_ascii_lowercase())),
-        ("FOXY_STT_BASE_URL", url(&s.stt_base_url)),
-        ("FOXY_STT_MODEL", opt(&s.stt_model)),
         ("FOXY_FOX_SIZE", Some(s.fox_size.label().to_string())),
         ("FOXY_THEME", opt(&s.theme).filter(|t| t != "system")),
         ("FOXY_FULL_ACCESS", s.full_access.then(|| "1".to_string())),
         ("FOXY_HOTKEY", opt(&s.hotkey)),
+        ("FOXY_VOICE_HOTKEY", opt(&s.voice_hotkey)),
+        // Stored only when it differs from the default, so a later default still reaches untouched installs.
+        ("FOXY_WAKE_WORD", (s.wake_word != WAKE_WORD_DEFAULT).then(|| if s.wake_word { "1" } else { "0" }.to_string())),
     ];
     if let Some(k) = s.new_key.as_deref().and_then(opt) {
         out.push(("FOXY_API_KEY", Some(k)));
     }
-    if s.stt_base_url.trim().is_empty() {
-        out.push(("FOXY_STT_API_KEY", None));
-    } else if let Some(k) = s.stt_new_key.as_deref().and_then(opt) {
-        out.push(("FOXY_STT_API_KEY", Some(k)));
-    }
+    out.extend(STALE.iter().map(|&name| (name, None)));
     out
 }
 
@@ -242,6 +255,7 @@ const SETTINGS: &[&str] = &[
     "FOXY_SHOW_IN_CAPTURE",
     "FOXY_THEME",
     "FOXY_HOTKEY",
+    "FOXY_VOICE_HOTKEY",
     "FOXY_FOX_SIZE",
     "FOXY_REASONING",
     "FOXY_LANGUAGE",
@@ -280,18 +294,16 @@ mod tests {
 
     #[test]
     fn settings_never_carry_a_key() {
-        let s = settings_from(env(&[("GROQ_API_KEY", "gsk-secret"), ("FOXY_STT_API_KEY", "sk-x")]), FoxSize::Large, "Ctrl+Alt+F".into());
-        assert!(s.has_key && s.stt_has_key);
-        assert_eq!((&s.new_key, &s.stt_new_key), (&None, &None));
+        let s = settings_from(env(&[("GROQ_API_KEY", "gsk-secret")]), FoxSize::Large, "Ctrl+Alt+F".into(), "Ctrl+Alt+Space".into());
+        assert!(s.has_key);
+        assert_eq!(s.new_key, None);
         assert!(!format!("{s:?}").contains("secret"));
         assert_eq!(s.base_url, DEFAULT_BASE_URL);
         assert_eq!(s.model, DEFAULT_MODEL);
-        assert_eq!(s.stt_model, DEFAULT_STT_MODEL);
-        assert_eq!(s.stt_base_url, DEFAULT_BASE_URL, "a voice key alone means the chat endpoint, as ModelConfig reads it");
-        assert_eq!(settings_from(env(&[]), FoxSize::Medium, String::new()).stt_base_url, "local");
+        assert_eq!((s.hotkey.as_str(), s.voice_hotkey.as_str()), ("Ctrl+Alt+F", "Ctrl+Alt+Space"));
         assert_eq!(s.theme, "system");
         assert!(!s.full_access);
-        assert!(!settings_from(env(&[]), FoxSize::Medium, String::new()).has_key);
+        assert!(!settings_from(env(&[]), FoxSize::Medium, String::new(), String::new()).has_key);
     }
 
     #[test]
@@ -303,46 +315,70 @@ mod tests {
             ("FOXY_REASONING", "High"),
             ("FOXY_THEME", "dark"),
             ("FOXY_FULL_ACCESS", "yes"),
-            ("FOXY_STT_BASE_URL", "https://api.groq.com/openai/v1"),
-            ("FOXY_STT_MODEL", "whisper-large-v3-turbo"),
         ]);
-        let s = settings_from(&saved, FoxSize::Small, "Win+Shift+F".into());
+        let s = settings_from(&saved, FoxSize::Small, "Win+Shift+F".into(), "Ctrl+Alt+V".into());
         assert_eq!(s.base_url, "https://api.anthropic.com/v1");
         assert_eq!(s.effort, "high");
         assert!(s.full_access);
         let ch = changes(&s);
         let get = |k: &str| ch.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
         assert_eq!(get("FOXY_API_KEY"), None, "no key typed: the saved key is left alone");
-        assert_eq!(get("FOXY_STT_API_KEY"), None, "voice key untouched when none typed");
         assert_eq!(get("FOXY_BASE_URL"), Some(Some("https://api.anthropic.com/v1".into())));
         assert_eq!(get("FOXY_REASONING"), Some(Some("high".into())));
         assert_eq!(get("FOXY_THEME"), Some(Some("dark".into())));
         assert_eq!(get("FOXY_FULL_ACCESS"), Some(Some("1".into())));
         assert_eq!(get("FOXY_FOX_SIZE"), Some(Some("small".into())));
         assert_eq!(get("FOXY_HOTKEY"), Some(Some("Win+Shift+F".into())));
+        assert_eq!(get("FOXY_VOICE_HOTKEY"), Some(Some("Ctrl+Alt+V".into())));
         // Applying the changes over the saved values gives the same Settings back.
-        let after = settings_from(|k| lookup_with(&ch, k, &saved), FoxSize::Small, "Win+Shift+F".into());
+        let after = settings_from(|k| lookup_with(&ch, k, &saved), FoxSize::Small, "Win+Shift+F".into(), "Ctrl+Alt+V".into());
         assert_eq!(after, s);
     }
 
     #[test]
-    fn changes_write_typed_keys_and_clear_voice_when_same_as_chat() {
-        let s = Settings {
-            new_key: Some("  sk-new ".into()),
-            stt_base_url: String::new(),
-            stt_new_key: Some("ignored".into()),
-            theme: "system".into(),
-            full_access: false,
-            ..Default::default()
-        };
+    fn changes_write_typed_keys() {
+        let s = Settings { new_key: Some("  sk-new ".into()), theme: "system".into(), full_access: false, ..Default::default() };
         let ch = changes(&s);
         assert!(ch.contains(&("FOXY_API_KEY", Some("sk-new".into()))));
-        assert!(ch.contains(&("FOXY_STT_API_KEY", None)));
-        assert!(ch.contains(&("FOXY_STT_BASE_URL", None)));
         assert!(ch.contains(&("FOXY_THEME", None)));
         assert!(ch.contains(&("FOXY_FULL_ACCESS", None)));
-        let voice = Settings { stt_base_url: "https://api.openai.com/v1".into(), stt_new_key: Some("sk-v".into()), ..s };
-        assert!(changes(&voice).contains(&("FOXY_STT_API_KEY", Some("sk-v".into()))));
+        assert!(ch.contains(&("FOXY_VOICE_HOTKEY", None)), "no voice shortcut: the default is used");
+    }
+
+    #[test]
+    fn the_wake_word_follows_its_default_unless_set() {
+        let s = settings_from(env(&[]), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(s.wake_word, WAKE_WORD_DEFAULT);
+        let ch = changes(&s);
+        assert!(ch.contains(&("FOXY_WAKE_WORD", None)), "the default is not written down");
+        let flipped = Settings { wake_word: !WAKE_WORD_DEFAULT, ..s };
+        let ch = changes(&flipped);
+        let stored = if WAKE_WORD_DEFAULT { "0" } else { "1" };
+        assert!(ch.contains(&("FOXY_WAKE_WORD", Some(stored.into()))));
+        let back = settings_from(|k| lookup_with(&ch, k, env(&[])), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(back.wake_word, !WAKE_WORD_DEFAULT);
+        for (v, on) in [("off", false), ("no", false), ("0", false), ("1", true), ("On", true), ("maybe", WAKE_WORD_DEFAULT)] {
+            assert_eq!(wake_word_from(Some(v.into())), on, "{v}");
+        }
+    }
+
+    #[test]
+    fn saving_removes_old_cloud_voice_settings_but_keeps_shared_keys() {
+        let saved = env(&[
+            ("GROQ_API_KEY", "gsk-1"),
+            ("OPENAI_API_KEY", "sk-2"),
+            ("FOXY_STT_BASE_URL", "https://api.groq.com/openai/v1"),
+            ("FOXY_STT_API_KEY", "gsk-voice"),
+            ("FOXY_STT_MODEL", "whisper-large-v3-turbo"),
+        ]);
+        let ch = changes(&settings_from(&saved, FoxSize::Medium, String::new(), String::new()));
+        for name in ["FOXY_STT_BASE_URL", "FOXY_STT_API_KEY", "FOXY_STT_MODEL"] {
+            assert!(ch.contains(&(name, None)), "{name} is removed");
+        }
+        assert!(!ch.iter().any(|(n, _)| *n == "GROQ_API_KEY" || *n == "OPENAI_API_KEY"), "shared keys are never touched");
+        let after = |k: &str| lookup_with(&ch, k, &saved);
+        assert_eq!(after("FOXY_STT_API_KEY"), None);
+        assert_eq!(after("GROQ_API_KEY").as_deref(), Some("gsk-1"));
     }
 
     #[test]
@@ -352,17 +388,5 @@ mod tests {
         let cfg = ModelConfig::from_lookup(|k| lookup_with(&ch, k, &saved)).unwrap();
         assert_eq!(cfg.base_url, "https://api.openai.com/v1");
         assert_eq!(cfg.api_key, "sk-2");
-        assert!(cfg.stt_is_local(), "voice is offline unless a voice endpoint or key is set");
-    }
-
-    #[test]
-    fn local_voice_round_trips_and_keeps_a_saved_cloud_key() {
-        let saved = env(&[("FOXY_API_KEY", "sk-1"), ("FOXY_STT_API_KEY", "gsk-voice")]);
-        let s = Settings { stt_base_url: foxy_core::LOCAL_STT.into(), ..settings_from(&saved, FoxSize::Medium, String::new()) };
-        let ch = changes(&s);
-        assert!(ch.contains(&("FOXY_STT_BASE_URL", Some("local".into()))));
-        assert!(!ch.iter().any(|(n, _)| *n == "FOXY_STT_API_KEY"), "switching to local leaves the cloud voice key for later");
-        let cfg = ModelConfig::from_lookup(|k| lookup_with(&ch, k, &saved)).unwrap();
-        assert!(cfg.stt_is_local());
     }
 }

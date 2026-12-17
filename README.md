@@ -16,7 +16,8 @@ click. Foxy is built the other way round:
 
 - **Native and tiny.** One 6.8 MB Rust exe, no runtime, nothing in the background when idle. Use the
   per-user installer (no admin) or just run the portable exe.
-- **Talk to it, offline and free.** Hold the hotkey and speak, in English or French (German and Spanish too).
+- **Talk to it, offline and free.** Hold the hotkey, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> or click
+  the mic, and speak in English or French (German and Spanish too).
   Speech becomes text on your PC with no key and no internet; nothing you say leaves the machine.
 - **Reads the UI, not just pixels.** Windows UI Automation gives the model a compact table of real buttons,
   fields and links, with stable ids. Pixels and OCR are the fallback for canvases and games.
@@ -62,7 +63,11 @@ The script builds, runs the tests, and writes the portable exe, the setup exe an
 |---|---|
 | Tap the hotkey | Opens the quick bar where you are. <kbd>Enter</kbd> sends and hides it; Foxy answers in his bubble |
 | Double-tap the hotkey | Opens the full chat: history, settings, suggestions. Drag it anywhere; it remembers where |
-| Hold the hotkey and speak | Records while held, transcribes on your PC (or a cloud endpoint you pick), runs it |
+| Hold the hotkey and speak | Records while held, transcribes on your PC, runs it |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> (voice shortcut) | Hold to talk and let go to send; or tap it and just speak: a pause (or a second tap) sends |
+| The mic button next to Send | Click and speak; click again (or pause) to send. <kbd>Esc</kbd> cancels |
+| Say "Foxy" | He listens, hands-free: "Foxy, open Spotify" works in one breath |
+| Talk while he works | The task pauses and your words reach it; "continue" / "vas-y" goes on, "stop" / "arrête" cancels. Typing in the chat works the same way |
 | <kbd>↑</kbd> / <kbd>↓</kbd> in the input | Earlier requests. `/clear` empties the log, `/settings` opens Settings |
 | Move the mouse, click or press a key while Foxy works | Stops at once: you took over |
 | A risky step comes up | Foxy asks with an Allow / Deny card (<kbd>Enter</kbd> / <kbd>Esc</kbd>) |
@@ -96,7 +101,7 @@ restart.
 
 - **Model:** provider presets (Anthropic, OpenAI, Groq, OpenRouter, custom URL), the key (stored, never shown
   again), a model list fetched from the endpoint, thinking effort, and Test connection.
-- **Voice:** Local (offline, the default), Groq, OpenAI or a custom speech-to-text endpoint, with its own model list.
+- **Voice:** whether the offline speech engine is installed, your voice shortcut, and the "Foxy" wake word.
 - **General:** fox size, dark / light / system theme, your hotkey, full access.
 
 Settings are saved as user environment variables, so scripts and `foxy do` see the same values:
@@ -108,10 +113,9 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_API_STYLE` | from the endpoint | `responses` (OpenAI's Responses API; the default on `api.openai.com`), `chat` (Chat Completions), `anthropic` (Claude's Messages API) |
 | `FOXY_MODEL` | `openai/gpt-oss-120b` | Agent model, e.g. `claude-haiku-5-5` |
 | `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` (the Responses API also takes `none`, `minimal`, `xhigh`) |
-| `FOXY_STT_BASE_URL` | `local` | `local` transcribes offline on this PC (no key); or any OpenAI-compatible endpoint |
-| `FOXY_STT_API_KEY` | the chat key | Key for a cloud speech-to-text endpoint (alone: the chat endpoint) |
-| `FOXY_STT_MODEL` | `whisper-large-v3-turbo` | Cloud speech-to-text model |
-| `FOXY_HOTKEY` | `Win+Shift+F` | Any Ctrl / Alt / Win combo, e.g. `Ctrl+Alt+Space` |
+| `FOXY_HOTKEY` | `Win+Shift+F` | Any Ctrl / Alt / Win combo, e.g. `Ctrl+Alt+F` |
+| `FOXY_VOICE_HOTKEY` | `Ctrl+Alt+Space` | The voice shortcut (`Ctrl+Alt+V` if Space is taken) |
+| `FOXY_WAKE_WORD` | on | `0` to stop listening for "Foxy" (the microphone is then released) |
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
 | `FOXY_VISION` | auto | `always` or `off`: screenshots for the model |
@@ -207,7 +211,7 @@ sequenceDiagram
 | `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; takeover detection with low-level hooks |
 | `foxy-brain` | Claude Messages and OpenAI-compatible clients with retries; the agent loop: last two screens, parallel tool calls, settle detection, repeat and no-effect guards; per-app knowledge; screenshot fallback |
 | `foxy-face` | Layered click-through edge lanes, 17 poses, animations, speech bubble, approval card, quick bar and chat, settings, first-run welcome, tray, overlay cursor |
-| `foxy-voice` | Microphone capture with silence trimming; offline transcription (sherpa-onnx, loaded at run time) or any `/audio/transcriptions` endpoint |
+| `foxy-voice` | Microphone capture with silence trimming and end-of-speech detection; offline transcription and the "Foxy" keyword spotter (sherpa-onnx, loaded at run time) |
 | `foxy-mcp` | MCP server over stdio (rmcp) |
 
 Full design: [docs/superpowers/specs/2026-12-17-foxy-design.md](docs/superpowers/specs/2026-12-17-foxy-design.md).
@@ -267,17 +271,21 @@ Most of a task's time is the model; Foxy's own look and act steps stay well unde
 
 ## Offline voice
 
-Voice is offline by default. Foxy runs NVIDIA's FastConformer (114 M parameters, English, French, German,
-Spanish, with punctuation and casing; CC-BY-4.0) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on
-the CPU. A take of a few seconds is text in about 0.1–0.5 s after you let go.
+Voice is always offline: no key, no account, nothing you say leaves the PC. Foxy runs NVIDIA's FastConformer
+(114 M parameters, English, French, German, Spanish, detected automatically, with punctuation and casing;
+CC-BY-4.0) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on the CPU. A take of a few seconds is text in about 0.1–0.5 s after you let go.
 
 - **Lightweight by design.** Nothing heavy is linked into foxy.exe: the engine (two DLLs and the int8 model,
   ~160 MB on disk) is loaded only when you start talking, and freed after 5 idle minutes (about 260 MB of RAM
   while loaded, ~20 MB after).
 - **Where it lives.** The installer puts it in `voice\` next to foxy.exe. The portable exe downloads it once
   (115 MB, pinned URLs, SHA-256 checked, resumable) to `%LOCALAPPDATA%\Foxy\voice` on the first take.
-- **Want the cloud instead?** Pick Groq, OpenAI or a custom endpoint in Settings → Voice. `foxy doctor`
-  shows which one is in use and how fast the offline model loads.
+- **Three ways to talk.** Hold Foxy's hotkey; use the voice shortcut (hold, or tap for hands-free: it stops
+  after a 2 s pause, or at 60 s); or click the mic next to Send. `foxy doctor` shows how fast the model loads.
+- **"Foxy", the wake word.** A 3.3 M-parameter streaming zipformer (sherpa-onnx keyword spotter, 5 MB int8,
+  17.6 MB download) listens on its own microphone stream behind a noise gate, so it only runs while something
+  louder than the room is heard: 0.4% of one core idle, about 1.5% while someone talks, ~40 MB of RAM. Speaking
+  while a task runs pauses it. Turn it off in Settings → Voice (`FOXY_WAKE_WORD=0`) and the mic is released.
 - **Build it.** `scripts\build-release.ps1` fetches the engine into `.cache\voice` (git-ignored) for the
   installer; `-NoVoice` builds a 7 MB installer without it. Try it on any 16-bit WAV:
   `cargo run --release -p foxy-voice --example local_voice -- file.wav`.

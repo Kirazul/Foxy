@@ -1,4 +1,5 @@
-//! Microphone capture with waveIn: 16 kHz mono 16-bit, ~100 ms buffers, on a dedicated thread.
+//! Microphone capture with waveIn: 16 kHz mono 16-bit, ~100 ms buffers, on a dedicated thread. A [`Recorder`]
+//! keeps one take; [`stream`] hands every buffer to a callback (the wake word listener).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -32,33 +33,39 @@ pub struct Recorder {
 impl Recorder {
     /// Start recording the default microphone. Fails at once if no microphone can be opened.
     pub fn start() -> Result<Recorder> {
+        Recorder::start_with(Vec::new())
+    }
+
+    /// Start recording, with `pre_roll` (16 kHz samples heard just before, e.g. the wake word and what followed
+    /// it) at the start of the take.
+    pub fn start_with(mut pre_roll: Vec<i16>) -> Result<Recorder> {
+        pre_roll.truncate(MAX_SAMPLES / 2);
         let stop = Arc::new(AtomicBool::new(false));
         let level = Arc::new(AtomicU32::new(0));
-        let samples = Arc::new(Mutex::new(Vec::with_capacity(SAMPLE_RATE as usize * 10)));
-        let (ready_tx, ready_rx) = mpsc::channel();
-        let thread = {
-            let (stop, level, samples) = (stop.clone(), level.clone(), samples.clone());
-            std::thread::Builder::new()
-                .name("foxy-voice-capture".into())
-                .spawn(move || capture_thread(&stop, &level, &samples, ready_tx))
-                .context("spawn the capture thread")?
-        };
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Recorder { stop, level, samples, thread: Some(thread) }),
-            Ok(Err(e)) => {
-                let _ = thread.join();
-                Err(e)
+        let room = MAX_SAMPLES - pre_roll.len();
+        pre_roll.reserve(SAMPLE_RATE as usize * 10);
+        let samples = Arc::new(Mutex::new(pre_roll));
+        let sink = {
+            let (level, samples) = (level.clone(), samples.clone());
+            move |chunk: &[i16]| {
+                if let Ok(mut s) = samples.lock() {
+                    s.extend_from_slice(chunk);
+                }
+                level.store(wav::rms(chunk).to_bits(), Ordering::Relaxed);
             }
-            Err(_) => match thread.join() {
-                Ok(Err(e)) => Err(e),
-                _ => Err(anyhow!("the capture thread stopped unexpectedly")),
-            },
-        }
+        };
+        let thread = spawn(stop.clone(), room, Box::new(sink))?;
+        Ok(Recorder { stop, level, samples, thread: Some(thread) })
     }
 
     /// RMS of the most recent ~100 ms, 0..1 (speech is typically 0.02–0.3). For a level meter.
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// A view of this take's level that another thread can watch (a level meter, the end-of-speech check).
+    pub fn meter(&self) -> Meter {
+        Meter { level: self.level.clone(), stop: self.stop.clone() }
     }
 
     /// Stop and return the take as WAV bytes with leading and trailing silence trimmed (200 ms kept).
@@ -72,16 +79,65 @@ impl Recorder {
 
     fn finish(&mut self) -> Result<()> {
         self.stop.store(true, Ordering::SeqCst);
-        match self.thread.take() {
+        let result = match self.thread.take() {
             Some(t) => t.join().map_err(|_| anyhow!("the capture thread panicked"))?,
             None => Ok(()),
-        }
+        };
+        self.level.store(0f32.to_bits(), Ordering::Relaxed);
+        result
     }
 }
 
 impl Drop for Recorder {
     fn drop(&mut self) {
         let _ = self.finish();
+    }
+}
+
+/// The live level of a [`Recorder`], readable from any thread. It outlives the take and reads 0 once it ends.
+#[derive(Clone)]
+pub struct Meter {
+    level: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Meter {
+    /// See [`Recorder::level`].
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// The take is still being recorded (false once it was stopped or dropped).
+    pub fn recording(&self) -> bool {
+        !self.stop.load(Ordering::SeqCst)
+    }
+}
+
+/// A callback that gets every buffer of microphone audio, on the capture thread.
+pub(crate) type Sink = Box<dyn FnMut(&[i16]) + Send>;
+
+/// Stream the default microphone into `sink` until `stop` is set (or `max` samples went by), on a new thread.
+/// Fails at once if no microphone can be opened.
+pub(crate) fn stream(stop: Arc<AtomicBool>, sink: Sink) -> Result<JoinHandle<Result<()>>> {
+    spawn(stop, usize::MAX, sink)
+}
+
+fn spawn(stop: Arc<AtomicBool>, max: usize, mut sink: Sink) -> Result<JoinHandle<Result<()>>> {
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let thread = std::thread::Builder::new()
+        .name("foxy-voice-capture".into())
+        .spawn(move || capture_thread(&stop, max, &mut *sink, ready_tx))
+        .context("spawn the capture thread")?;
+    match ready_rx.recv() {
+        Ok(Ok(())) => Ok(thread),
+        Ok(Err(e)) => {
+            let _ = thread.join();
+            Err(e)
+        }
+        Err(_) => match thread.join() {
+            Ok(Err(e)) => Err(e),
+            _ => Err(anyhow!("the capture thread stopped unexpectedly")),
+        },
     }
 }
 
@@ -94,13 +150,8 @@ fn check(code: u32, what: &str) -> Result<()> {
     if code == 0 { Ok(()) } else { bail!("{what} failed (MMSYSERR {code})") }
 }
 
-/// Opens the device, reports readiness, then cycles buffers until told to stop or the take is full.
-fn capture_thread(
-    stop: &AtomicBool,
-    level: &AtomicU32,
-    samples: &Mutex<Vec<i16>>,
-    ready: mpsc::Sender<Result<()>>,
-) -> Result<()> {
+/// Opens the device, reports readiness, then cycles buffers into `sink` until told to stop or `max` samples went by.
+fn capture_thread(stop: &AtomicBool, max: usize, sink: &mut dyn FnMut(&[i16]), ready: mpsc::Sender<Result<()>>) -> Result<()> {
     let format = WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_PCM as u16,
         nChannels: 1,
@@ -134,13 +185,9 @@ fn capture_thread(
     // function's whole run; volatile because the driver changes the fields behind our back.
     let flags = |h: *mut WAVEHDR| unsafe { (&raw const (*h).dwFlags).read_volatile() };
     let recorded = |h: *mut WAVEHDR| unsafe { (&raw const (*h).dwBytesRecorded).read_volatile() } as usize / 2;
-    let take = |k: usize, n: usize| {
+    let mut take = |k: usize, n: usize| {
         // SAFETY: the buffer was handed back by the driver (WHDR_DONE) and holds at least `n` samples.
-        let chunk = unsafe { std::slice::from_raw_parts(bufs[k], n) };
-        if let Ok(mut s) = samples.lock() {
-            s.extend_from_slice(chunk);
-        }
-        wav::rms(chunk)
+        sink(unsafe { std::slice::from_raw_parts(bufs[k], n) });
     };
 
     let result = (|| -> Result<()> {
@@ -158,14 +205,14 @@ fn capture_thread(
         started = true;
         let _ = ready.send(Ok(()));
 
-        while !stop.load(Ordering::SeqCst) && total < MAX_SAMPLES {
+        while !stop.load(Ordering::SeqCst) && total < max {
             let h = hdrs[next];
             if flags(h) & WHDR_DONE == 0 {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
-            let n = recorded(h).min(BUF_SAMPLES).min(MAX_SAMPLES - total);
-            level.store(take(next, n).to_bits(), Ordering::Relaxed);
+            let n = recorded(h).min(BUF_SAMPLES).min(max - total);
+            take(next, n);
             total += n;
             // SAFETY: the buffer is back with us and still prepared; clear its state and requeue it.
             unsafe {
@@ -191,7 +238,7 @@ fn capture_thread(
         // Keep the tail that was still in the driver's buffers, in order.
         for i in 0..BUF_COUNT {
             let k = (next + i) % BUF_COUNT;
-            let n = recorded(hdrs[k]).min(BUF_SAMPLES).min(MAX_SAMPLES - total);
+            let n = recorded(hdrs[k]).min(BUF_SAMPLES).min(max - total);
             if flags(hdrs[k]) & WHDR_DONE == 0 || n == 0 {
                 break;
             }
@@ -208,6 +255,5 @@ fn capture_thread(
     }
     drop(headers);
     drop(data);
-    level.store(0f32.to_bits(), Ordering::Relaxed);
     result
 }

@@ -460,7 +460,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "foxy-core",
- "serde_json",
  "sha2",
  "ureq",
  "windows",

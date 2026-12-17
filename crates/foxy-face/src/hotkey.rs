@@ -1,10 +1,16 @@
-//! The global hotkey: tap to type, hold to talk.
+//! The global hotkeys: Foxy's (tap to type, hold to talk) and the voice shortcut (hold to talk, tap for
+//! hands-free).
 //!
-//! `RegisterHotKey(Win+Shift+F)` (falls back to Ctrl+Alt+F if taken). On `WM_HOTKEY` the key is polled every
-//! 25 ms: released before 350 ms is a tap (quick bar; a second tap soon after opens the full chat; a later tap
-//! closes it); held longer starts push-to-talk.
+//! Each is a `RegisterHotKey` with its own id. On `WM_HOTKEY` its key is polled every 25 ms until released:
+//!
+//! - **Foxy's hotkey** (FOXY_HOTKEY, else Win+Shift+F, else Ctrl+Alt+F): released before 350 ms is a tap (quick
+//!   bar; a second tap soon after opens the full chat; a later tap closes it); held longer is push-to-talk.
+//! - **Voice shortcut** (FOXY_VOICE_HOTKEY, else Ctrl+Alt+Space, else Ctrl+Alt+V): listening starts at once, so
+//!   no word is lost. Held longer than 350 ms, letting go sends (push-to-talk); a quick tap keeps listening
+//!   hands-free until a pause or the next tap. A press while listening stops and sends.
 
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::sync::Mutex;
 use std::time::Instant;
 
 use windows::Win32::Foundation::HWND;
@@ -14,18 +20,89 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
-use crate::{FaceEvent, popup, ui};
+use crate::{FaceEvent, Mic, popup, ui};
 
-const ID: i32 = 0xF0C5;
 const HOLD_MS: u128 = 350;
 const POLL_MS: u32 = 25;
 
+/// Which of the two shortcuts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    Main,
+    Voice,
+}
+
+impl Which {
+    pub const ALL: [Which; 2] = [Which::Main, Which::Voice];
+
+    /// The `RegisterHotKey` id (WM_HOTKEY's wParam).
+    pub fn id(self) -> i32 {
+        match self {
+            Which::Main => 0xF0C5,
+            Which::Voice => 0xF0C6,
+        }
+    }
+
+    /// The id's shortcut, if it is one of ours.
+    pub fn from_id(id: usize) -> Option<Which> {
+        Which::ALL.into_iter().find(|w| w.id() as usize == id)
+    }
+
+    /// The timer that polls the key while it is down.
+    pub fn timer(self) -> usize {
+        match self {
+            Which::Main => ui::TIMER_HOTKEY,
+            Which::Voice => ui::TIMER_VOICE_KEY,
+        }
+    }
+
+    /// The setting that names the user's choice.
+    fn env(self) -> &'static str {
+        match self {
+            Which::Main => "FOXY_HOTKEY",
+            Which::Voice => "FOXY_VOICE_HOTKEY",
+        }
+    }
+
+    /// Tried in order when the user's choice is unset or taken.
+    fn defaults(self) -> [(HOT_KEY_MODIFIERS, u32); 2] {
+        match self {
+            Which::Main => [(MOD_WIN | MOD_SHIFT, b'F' as u32), (MOD_CONTROL | MOD_ALT, b'F' as u32)],
+            Which::Voice => [(MOD_CONTROL | MOD_ALT, 0x20), (MOD_CONTROL | MOD_ALT, b'V' as u32)],
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// One registration and its key-watching state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Slot {
+    /// The registered combination (None: nothing registered).
+    combo: Option<(HOT_KEY_MODIFIERS, u32)>,
+    /// When the key went down, while it is being watched.
+    down_at: Option<Instant>,
+    /// Held past [`HOLD_MS`] (push-to-talk).
+    holding: bool,
+    /// This press already did its job (it stopped a take); its release does nothing more.
+    spent: bool,
+}
+
 thread_local! {
-    static DOWN_AT: Cell<Option<Instant>> = const { Cell::new(None) };
-    static HOLDING: Cell<bool> = const { Cell::new(false) };
-    static REGISTERED: Cell<bool> = const { Cell::new(false) };
-    /// The virtual key of the registered hotkey (polled to tell a tap from a hold).
-    static KEY: Cell<u32> = const { Cell::new(b'F' as u32) };
+    static SLOTS: RefCell<[Slot; 2]> = const { RefCell::new([Slot { combo: None, down_at: None, holding: false, spent: false }; 2]) };
+}
+
+/// Labels of the registered shortcuts ("" if none), readable from any thread.
+static LABELS: Mutex<[String; 2]> = Mutex::new([String::new(), String::new()]);
+
+fn slot(which: Which) -> Slot {
+    SLOTS.with(|s| s.borrow()[which.index()])
+}
+
+fn update(which: Which, f: impl FnOnce(&mut Slot)) {
+    SLOTS.with(|s| f(&mut s.borrow_mut()[which.index()]));
 }
 
 /// Parse a shortcut such as "Ctrl+Alt+F", "Win+Shift+Space" or "ctrl + alt + f1". At least one of Ctrl, Alt
@@ -97,106 +174,189 @@ pub fn label(mods: HOT_KEY_MODIFIERS, key: u32) -> String {
     parts.join("+")
 }
 
-static LABEL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-
-/// The label of the hotkey registered right now ("" if none), readable from any thread.
-pub fn current_label() -> String {
-    LABEL.lock().map(|l| l.clone()).unwrap_or_default()
+/// True when two shortcut specs name the same combination ("ctrl+alt+space" and "Ctrl+Alt+Space").
+pub fn same(a: &str, b: &str) -> bool {
+    matches!((parse(a), parse(b)), (Some(x), Some(y)) if x == y)
 }
 
-fn try_register(hwnd: HWND, mods: HOT_KEY_MODIFIERS, key: u32) -> bool {
+/// The label of the shortcut registered right now ("" if none), readable from any thread.
+pub fn current_label(which: Which) -> String {
+    LABELS.lock().map(|l| l[which.index()].clone()).unwrap_or_default()
+}
+
+fn set_label(which: Which, s: String) {
+    if let Ok(mut l) = LABELS.lock() {
+        l[which.index()] = s;
+    }
+}
+
+fn try_register(hwnd: HWND, which: Which, mods: HOT_KEY_MODIFIERS, key: u32) -> bool {
     // SAFETY: registering a hotkey for our own window.
-    let ok = unsafe { RegisterHotKey(Some(hwnd), ID, mods | MOD_NOREPEAT, key) }.is_ok();
+    let ok = unsafe { RegisterHotKey(Some(hwnd), which.id(), mods | MOD_NOREPEAT, key) }.is_ok();
     if ok {
-        REGISTERED.with(|r| r.set(true));
-        KEY.with(|k| k.set(key));
-        if let Ok(mut l) = LABEL.lock() {
-            *l = label(mods, key);
-        }
+        update(which, |s| s.combo = Some((mods, key)));
+        set_label(which, label(mods, key));
     }
     ok
 }
 
-/// Change the hotkey at run time (Settings). On failure the previous hotkey stays registered.
-pub fn set(hwnd: HWND, spec: &str) -> Result<String, String> {
+/// Change a shortcut at run time (Settings). On failure the previous one stays registered.
+pub fn set(hwnd: HWND, which: Which, spec: &str) -> Result<String, String> {
     let (mods, key) = parse(spec).ok_or_else(|| format!("\"{spec}\" is not a valid shortcut (use Ctrl, Alt or Win + a key)"))?;
-    let old = KEY.with(Cell::get);
-    let had = REGISTERED.with(Cell::get);
-    unregister(hwnd);
-    if try_register(hwnd, mods, key) {
-        Ok(label(mods, key))
-    } else {
-        // Put the old one back (its modifiers are re-read from the saved spec or the defaults).
-        if had {
-            let _ = register_saved_or_default(hwnd, old);
-        }
-        Err(format!("{} is already used by another app", label(mods, key)))
+    let other = match which {
+        Which::Main => Which::Voice,
+        Which::Voice => Which::Main,
+    };
+    if slot(other).combo == Some((mods, key)) {
+        return Err(format!("{} is already your {} shortcut", label(mods, key), if other == Which::Main { "Foxy" } else { "voice" }));
     }
+    let old = slot(which).combo;
+    if old == Some((mods, key)) {
+        return Ok(label(mods, key));
+    }
+    unregister(hwnd, which);
+    if try_register(hwnd, which, mods, key) {
+        return Ok(label(mods, key));
+    }
+    if let Some((m, k)) = old {
+        try_register(hwnd, which, m, k);
+    }
+    Err(format!("{} is already used by another app", label(mods, key)))
 }
 
-fn register_saved_or_default(hwnd: HWND, _old: u32) -> String {
-    register(hwnd)
+/// Register both shortcuts on `hwnd` (Foxy's first). Each tries the user's setting if set and free, then its
+/// defaults. Returns the labels ("" for one that could not be registered).
+pub fn register_all(hwnd: HWND) -> [String; 2] {
+    Which::ALL.map(|w| register(hwnd, w))
 }
 
-/// Register the hotkey on `hwnd`: the user's FOXY_HOTKEY if set and free, else Win+Shift+F, else Ctrl+Alt+F.
-/// Returns its label, or "" if none could be registered.
-pub fn register(hwnd: HWND) -> String {
-    let saved = std::env::var("FOXY_HOTKEY").ok().and_then(|s| parse(&s));
-    let tries = saved.into_iter().chain([(MOD_WIN | MOD_SHIFT, b'F' as u32), (MOD_CONTROL | MOD_ALT, b'F' as u32)]);
-    for (mods, key) in tries {
-        if try_register(hwnd, mods, key) {
+fn register(hwnd: HWND, which: Which) -> String {
+    let saved = std::env::var(which.env()).ok().and_then(|s| parse(&s));
+    for (mods, key) in saved.into_iter().chain(which.defaults()) {
+        if try_register(hwnd, which, mods, key) {
             return label(mods, key);
         }
     }
-    eprintln!("foxy-face: could not register a hotkey (the saved one, Win+Shift+F and Ctrl+Alt+F are taken)");
+    eprintln!("foxy-face: could not register the {which:?} shortcut (the saved one and the defaults are taken)");
     String::new()
 }
 
-pub fn unregister(hwnd: HWND) {
-    if REGISTERED.with(|r| r.replace(false)) {
+fn unregister(hwnd: HWND, which: Which) {
+    if slot(which).combo.is_some() {
+        update(which, |s| s.combo = None);
+        set_label(which, String::new());
         // SAFETY: our own registration.
-        let _ = unsafe { UnregisterHotKey(Some(hwnd), ID) };
+        let _ = unsafe { UnregisterHotKey(Some(hwnd), which.id()) };
+    }
+}
+
+/// Release both shortcuts (quitting).
+pub fn unregister_all(hwnd: HWND) {
+    for w in Which::ALL {
+        unregister(hwnd, w);
     }
 }
 
 /// WM_HOTKEY: start watching the key.
-pub fn pressed(hwnd: HWND) {
-    if DOWN_AT.with(Cell::get).is_some() {
+pub fn pressed(hwnd: HWND, which: Which) {
+    if slot(which).down_at.is_some() {
         return;
     }
-    DOWN_AT.with(|d| d.set(Some(Instant::now())));
-    HOLDING.with(|h| h.set(false));
+    // The voice shortcut acts on the press: stop a running take, or start listening right away.
+    let spent = which == Which::Voice && voice_press();
+    update(which, |s| {
+        s.down_at = Some(Instant::now());
+        s.holding = false;
+        s.spent = spent;
+    });
     // SAFETY: timer on our own window.
-    unsafe { SetTimer(Some(hwnd), ui::TIMER_HOTKEY, POLL_MS, None) };
+    unsafe { SetTimer(Some(hwnd), which.timer(), POLL_MS, None) };
 }
 
-/// Timer tick while the key is down.
-pub fn poll(hwnd: HWND) {
-    let Some(t0) = DOWN_AT.with(Cell::get) else {
+/// The voice shortcut went down. Returns true when the press stopped a take (its release then does nothing).
+fn voice_press() -> bool {
+    match popup::mic() {
+        Mic::Listening => {
+            ui::emit(FaceEvent::VoiceStop);
+            popup::set_mic(Mic::Transcribing);
+            true
+        }
+        // Still turning the last take into text: one take at a time.
+        Mic::Transcribing => true,
+        Mic::Off => {
+            ui::emit(FaceEvent::VoiceStart { hands_free: false });
+            popup::listen();
+            false
+        }
+    }
+}
+
+/// What a key release (or the hold threshold) means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gesture {
+    /// Still down, not yet a hold.
+    Wait,
+    /// Just crossed the hold threshold.
+    HoldStart,
+    /// Released after a hold.
+    HoldEnd,
+    /// Released quickly.
+    Tap,
+    /// Released, nothing to do (the press already acted).
+    Done,
+}
+
+/// Pure: the gesture for a key that is `down` (or not) after `held` ms.
+fn gesture(s: &Slot, down: bool, held: u128) -> Gesture {
+    match (down, s.holding) {
+        _ if s.spent && !down => Gesture::Done,
+        _ if s.spent => Gesture::Wait,
+        (true, false) if held >= HOLD_MS => Gesture::HoldStart,
+        (true, _) => Gesture::Wait,
+        (false, true) => Gesture::HoldEnd,
+        (false, false) => Gesture::Tap,
+    }
+}
+
+/// Timer tick while a key is down.
+pub fn poll(hwnd: HWND, which: Which) {
+    let s = slot(which);
+    let (Some(t0), Some((_, key))) = (s.down_at, s.combo) else {
+        update(which, |s| s.down_at = None);
         // SAFETY: our own timer.
-        let _ = unsafe { KillTimer(Some(hwnd), ui::TIMER_HOTKEY) };
+        let _ = unsafe { KillTimer(Some(hwnd), which.timer()) };
         return;
     };
     // SAFETY: plain key-state query.
-    let down = unsafe { GetAsyncKeyState(KEY.with(Cell::get) as i32) } < 0;
-    let held = t0.elapsed().as_millis();
-    let holding = HOLDING.with(Cell::get);
-    if down && !holding && held >= HOLD_MS {
-        HOLDING.with(|h| h.set(true));
-        ui::emit(FaceEvent::HoldStart);
-        popup::show(true);
-        return;
-    }
+    let down = unsafe { GetAsyncKeyState(key as i32) } < 0;
+    let g = gesture(&s, down, t0.elapsed().as_millis());
     if !down {
-        DOWN_AT.with(|d| d.set(None));
+        update(which, |s| s.down_at = None);
         // SAFETY: our own timer.
-        let _ = unsafe { KillTimer(Some(hwnd), ui::TIMER_HOTKEY) };
-        if holding {
-            ui::emit(FaceEvent::HoldEnd);
-            popup::set_listening(false);
-        } else {
+        let _ = unsafe { KillTimer(Some(hwnd), which.timer()) };
+    }
+    match (which, g) {
+        (_, Gesture::Wait | Gesture::Done) => {}
+        (_, Gesture::HoldStart) => {
+            update(which, |s| s.holding = true);
+            // (The voice shortcut is already listening since its press; one take at a time.)
+            if which == Which::Main && popup::mic() != Mic::Transcribing {
+                ui::emit(FaceEvent::VoiceStart { hands_free: false });
+                popup::listen();
+            }
+            popup::until(popup::UNTIL_RELEASE);
+        }
+        (_, Gesture::HoldEnd) => {
+            ui::emit(FaceEvent::VoiceStop);
+            popup::set_mic(Mic::Transcribing);
+        }
+        (Which::Main, Gesture::Tap) => {
             ui::emit(FaceEvent::HotkeyTap);
             popup::on_tap();
+        }
+        (Which::Voice, Gesture::Tap) => {
+            ui::emit(FaceEvent::VoiceHandsFree);
+            popup::until(popup::UNTIL_TAP);
         }
     }
 }
@@ -216,5 +376,52 @@ mod tests {
         assert!(parse("F").is_none());
         assert!(parse("Ctrl+Alt+Nope").is_none());
         assert!(parse("Ctrl+A+B").is_none());
+    }
+
+    #[test]
+    fn two_shortcuts_with_their_own_ids_settings_and_defaults() {
+        assert_ne!(Which::Main.id(), Which::Voice.id());
+        assert_ne!(Which::Main.timer(), Which::Voice.timer());
+        for w in Which::ALL {
+            assert_eq!(Which::from_id(w.id() as usize), Some(w));
+        }
+        assert_eq!(Which::from_id(1), None);
+        assert_eq!((Which::Main.env(), Which::Voice.env()), ("FOXY_HOTKEY", "FOXY_VOICE_HOTKEY"));
+        let labels = |w: Which| w.defaults().map(|(m, k)| label(m, k));
+        assert_eq!(labels(Which::Main), ["Shift+Win+F", "Ctrl+Alt+F"]);
+        assert_eq!(labels(Which::Voice), ["Ctrl+Alt+Space", "Ctrl+Alt+V"]);
+        for (m, k) in Which::ALL.iter().flat_map(|w| w.defaults()) {
+            assert_eq!(parse(&label(m, k)), Some((m, k)), "defaults round-trip through their labels");
+        }
+    }
+
+    #[test]
+    fn same_compares_combinations_not_spelling() {
+        assert!(same("ctrl+alt+space", "Ctrl+Alt+Space"));
+        assert!(same("Alt+Ctrl+V", "Ctrl+Alt+V"));
+        assert!(!same("Ctrl+Alt+V", "Ctrl+Alt+F"));
+        assert!(!same("", ""), "nothing is not a clash");
+    }
+
+    #[test]
+    fn taps_holds_and_spent_presses() {
+        let fresh = Slot::default();
+        assert_eq!(gesture(&fresh, true, 100), Gesture::Wait);
+        assert_eq!(gesture(&fresh, true, 350), Gesture::HoldStart);
+        assert_eq!(gesture(&fresh, false, 120), Gesture::Tap);
+        let held = Slot { holding: true, ..fresh };
+        assert_eq!(gesture(&held, true, 900), Gesture::Wait);
+        assert_eq!(gesture(&held, false, 900), Gesture::HoldEnd);
+        let spent = Slot { spent: true, ..fresh };
+        assert_eq!(gesture(&spent, true, 900), Gesture::Wait, "a press that stopped a take never starts a hold");
+        assert_eq!(gesture(&spent, false, 900), Gesture::Done);
+    }
+
+    #[test]
+    fn slots_are_independent() {
+        update(Which::Voice, |s| s.holding = true);
+        assert!(slot(Which::Voice).holding);
+        assert!(!slot(Which::Main).holding);
+        update(Which::Voice, |s| s.holding = false);
     }
 }
