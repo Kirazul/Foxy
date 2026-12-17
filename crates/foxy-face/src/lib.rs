@@ -131,7 +131,7 @@ pub struct Settings {
     pub new_key: Option<String>,
     /// Thinking effort "low" / "medium" / "high" (FOXY_REASONING); "" is the provider's default.
     pub effort: String,
-    /// Speech-to-text endpoint; "" means the same as chat (FOXY_STT_BASE_URL).
+    /// Speech-to-text endpoint (FOXY_STT_BASE_URL): "local" (or "") is offline on this PC, else a URL.
     pub stt_base_url: String,
     /// Speech-to-text model (FOXY_STT_MODEL).
     pub stt_model: String,

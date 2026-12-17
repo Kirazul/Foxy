@@ -9,8 +9,10 @@ pub const INPUT_TAG: usize = 0xF0C5_F0C5;
 pub const DEFAULT_BASE_URL: &str = "https://api.groq.com/openai/v1";
 /// Default agent model. Override with FOXY_MODEL.
 pub const DEFAULT_MODEL: &str = "openai/gpt-oss-120b";
-/// Default speech-to-text model. Override with FOXY_STT_MODEL.
+/// Default speech-to-text model for cloud endpoints. Override with FOXY_STT_MODEL.
 pub const DEFAULT_STT_MODEL: &str = "whisper-large-v3-turbo";
+/// `FOXY_STT_BASE_URL` value for Foxy's offline speech-to-text (the default when no voice endpoint or key is set).
+pub const LOCAL_STT: &str = "local";
 
 /// Where Foxy talks to a model. Read from the environment; the key is never stored by Foxy itself.
 #[derive(Clone)]
@@ -19,8 +21,8 @@ pub struct ModelConfig {
     pub model: String,
     pub stt_model: String,
     pub api_key: String,
-    /// Speech-to-text endpoint and key. Many chat providers have no transcription API, so voice can use another
-    /// provider (Groq by default whenever GROQ_API_KEY is set).
+    /// Speech-to-text endpoint and key. [`LOCAL_STT`] (the default) transcribes on this PC with no key; otherwise
+    /// any OpenAI-compatible `/audio/transcriptions` endpoint.
     pub stt_base_url: String,
     pub stt_api_key: String,
 }
@@ -54,15 +56,11 @@ impl ModelConfig {
         let api_key = get("FOXY_API_KEY").or_else(|| get("GROQ_API_KEY")).or_else(|| get("OPENAI_API_KEY"))?;
         let base_url: String =
             get("FOXY_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.into()).trim_end_matches('/').into();
-        // Voice: an explicit FOXY_STT_* setting wins; else Groq when a Groq key exists; else the chat provider.
-        let groq = get("GROQ_API_KEY");
+        // Voice: an explicit endpoint wins; a voice key alone means the chat endpoint; else offline on this PC.
         let (stt_base_url, stt_api_key) = match (get("FOXY_STT_BASE_URL"), get("FOXY_STT_API_KEY")) {
-            (Some(url), key) => (url.trim_end_matches('/').to_string(), key.unwrap_or_else(|| api_key.clone())),
+            (Some(url), key) => (url.trim().trim_end_matches('/').to_string(), key.unwrap_or_else(|| api_key.clone())),
             (None, Some(key)) => (base_url.clone(), key),
-            (None, None) => match groq {
-                Some(g) => (DEFAULT_BASE_URL.to_string(), g),
-                None => (base_url.clone(), api_key.clone()),
-            },
+            (None, None) => (LOCAL_STT.to_string(), String::new()),
         };
         Some(ModelConfig {
             base_url,
@@ -73,6 +71,16 @@ impl ModelConfig {
             stt_api_key: stt_api_key.trim().into(),
         })
     }
+
+    /// Voice is transcribed on this PC (no endpoint, no key).
+    pub fn stt_is_local(&self) -> bool {
+        is_local_stt(&self.stt_base_url)
+    }
+}
+
+/// `FOXY_STT_BASE_URL` names Foxy's offline speech-to-text.
+pub fn is_local_stt(stt_base_url: &str) -> bool {
+    stt_base_url.trim().eq_ignore_ascii_case(LOCAL_STT)
 }
 
 /// A rectangle in physical screen pixels (virtual-desktop coordinates).
@@ -422,19 +430,30 @@ mod tests {
         assert_ne!(a.fingerprint(), c.fingerprint(), "a toggle flipping is a change");
     }
 
+    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string())
+    }
+
     #[test]
-    fn stt_uses_groq_when_chat_is_elsewhere() {
-        let env = |k: &str| match k {
-            "FOXY_API_KEY" => Some("aqua".to_string()),
-            "FOXY_BASE_URL" => Some("https://api.example.com/v1/".to_string()),
-            "GROQ_API_KEY" => Some("groq".to_string()),
-            _ => None,
-        };
-        let c = ModelConfig::from_lookup(env).unwrap();
+    fn stt_is_local_unless_a_voice_endpoint_or_key_is_set() {
+        let chat = [("FOXY_API_KEY", "aqua"), ("FOXY_BASE_URL", "https://api.example.com/v1/"), ("GROQ_API_KEY", "groq")];
+        let c = ModelConfig::from_lookup(lookup(&chat)).unwrap();
         assert_eq!(c.base_url, "https://api.example.com/v1");
         assert_eq!(c.api_key, "aqua");
-        assert_eq!(c.stt_base_url, DEFAULT_BASE_URL);
-        assert_eq!(c.stt_api_key, "groq");
+        assert!(c.stt_is_local(), "no voice setting: offline, even with a Groq key around");
+        assert_eq!(c.stt_api_key, "", "no key goes anywhere for local voice");
         assert!(!format!("{c:?}").contains("aqua") && !format!("{c:?}").contains("groq\""));
+
+        let groq = [("GROQ_API_KEY", "groq"), ("FOXY_STT_BASE_URL", "https://api.groq.com/openai/v1/")];
+        let c = ModelConfig::from_lookup(lookup(&groq)).unwrap();
+        assert_eq!((c.stt_base_url.as_str(), c.stt_api_key.as_str()), ("https://api.groq.com/openai/v1", "groq"));
+        assert!(!c.stt_is_local());
+
+        let key_only = [("FOXY_API_KEY", "aqua"), ("FOXY_STT_API_KEY", "voice")];
+        let c = ModelConfig::from_lookup(lookup(&key_only)).unwrap();
+        assert_eq!((c.stt_base_url.as_str(), c.stt_api_key.as_str()), (DEFAULT_BASE_URL, "voice"));
+
+        let local = [("FOXY_API_KEY", "aqua"), ("FOXY_STT_BASE_URL", " Local ")];
+        assert!(ModelConfig::from_lookup(lookup(&local)).unwrap().stt_is_local());
     }
 }
