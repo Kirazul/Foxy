@@ -145,9 +145,9 @@ fn open_file(app: &App, path: &str) -> Result<Dispatch> {
     opened
 }
 
-/// A workbook by name ("Budget.xlsx") or full path among the open ones, opening the path if needed; the active
-/// workbook when `which` is None. With `create`, a new workbook is added when none is open.
-fn workbook(app: &App, which: Option<&str>, create: bool) -> Result<Dispatch> {
+/// A workbook by name ("Budget.xlsx") or full path among the open ones, opening the path if needed (and
+/// `open_files`); the active workbook when `which` is None. With `create`, a new workbook is added when none is open.
+fn workbook(app: &App, which: Option<&str>, open_files: bool, create: bool) -> Result<Dispatch> {
     let books = app.obj.obj("Workbooks")?;
     match which.map(str::trim).filter(|w| !w.is_empty()) {
         Some(w) => {
@@ -157,7 +157,7 @@ fn workbook(app: &App, which: Option<&str>, create: bool) -> Result<Dispatch> {
                     return Ok(book);
                 }
             }
-            if Path::new(w).is_absolute() {
+            if open_files && Path::new(w).is_absolute() {
                 return open_file(app, w);
             }
             bail!("no open workbook is called {w}");
@@ -194,7 +194,7 @@ fn size(range: &Dispatch) -> Result<(usize, usize)> {
 
 /// Resolve workbook, sheet and range ("A1:C3", "Sheet2!B2", or None for the used range).
 fn locate(app: &App, book: Option<&str>, sheet_name: Option<&str>, range: Option<&str>) -> Result<(Dispatch, Dispatch)> {
-    let book = workbook(app, book, false)?;
+    let book = workbook(app, book, true, false)?;
     let (from_range, cells) = range.map(split_sheet).unwrap_or((None, String::new()));
     let ws = sheet(&book, from_range.as_deref().or(sheet_name))?;
     let r = if cells.is_empty() { ws.obj("UsedRange")? } else { ws.obj_with("Range", vec![Var::str(&cells)])? };
@@ -226,24 +226,42 @@ fn block(ws: &Dispatch, start: &str, values: &[Vec<Input>]) -> Result<Dispatch> 
     corner.obj_with("Resize", vec![Var::int(values.len() as i32), Var::int(cols as i32)])
 }
 
-/// How many cells that a write would cover already hold something (to ask before overwriting them).
+fn filled(range: &Dispatch) -> Result<usize> {
+    Ok(range.get("Value")?.rows()?.iter().flatten().filter(|v| !v.is_empty()).count())
+}
+
+/// How many cells that a write would cover already hold something (to ask before overwriting them). Only looks at
+/// workbooks already open: it never opens a file.
 pub fn occupied(app: &App, book: Option<&str>, sheet_name: Option<&str>, start: &str, values: &[Vec<Input>]) -> Result<usize> {
-    let book = workbook(app, book, false)?;
+    let book = workbook(app, book, false, false)?;
     let (from_range, cell) = split_sheet(start);
     let ws = sheet(&book, from_range.as_deref().or(sheet_name))?;
-    let target = block(&ws, &cell, values)?;
-    Ok(target.get("Value")?.rows()?.iter().flatten().filter(|v| !v.is_empty()).count())
+    filled(&block(&ws, &cell, values)?)
 }
 
 /// Write values and formulas from the cell `start` ("B2", "Sheet2!A1") right and down, then read them back.
-pub fn write_range(app: &App, book: Option<&str>, sheet_name: Option<&str>, start: &str, values: &[Vec<Input>]) -> Result<Outcome> {
+/// Cells that already hold something are only replaced with `overwrite`.
+pub fn write_range(
+    app: &App,
+    book: Option<&str>,
+    sheet_name: Option<&str>,
+    start: &str,
+    values: &[Vec<Input>],
+    overwrite: bool,
+) -> Result<Outcome> {
     if values.is_empty() || values.iter().all(Vec::is_empty) {
         bail!("no values to write");
     }
-    let book = workbook(app, book, true)?;
+    let book = workbook(app, book, true, true)?;
     let (from_range, cell) = split_sheet(start);
     let ws = sheet(&book, from_range.as_deref().or(sheet_name))?;
     let target = block(&ws, &cell, values)?;
+    if !overwrite {
+        let busy = filled(&target)?;
+        if busy > 0 {
+            bail!("{busy} of those cells are not empty; Foxy won't overwrite them without asking");
+        }
+    }
     let grid: Vec<Vec<Var>> = values.iter().map(|row| row.iter().map(Input::var).collect()).collect();
     // Formula takes constants too, and reads formulas in English whatever the Windows language.
     target.put("Formula", Var::grid(&grid)?)?;
@@ -270,7 +288,7 @@ pub fn write_range(app: &App, book: Option<&str>, sheet_name: Option<&str>, star
 /// The open workbook (by name or path, opening the file if needed; the active one when None): its sheets and the
 /// used range of the active sheet.
 pub fn workbook_info(app: &App, which: Option<&str>) -> Result<Outcome> {
-    let book = workbook(app, which, false)?;
+    let book = workbook(app, which, true, false)?;
     let ws = book.obj("ActiveSheet")?;
     let used = ws.obj("UsedRange")?;
     let (rows, cols) = size(&used)?;
@@ -291,7 +309,7 @@ pub fn add_sheet(app: &App, book: Option<&str>, name: &str) -> Result<Outcome> {
     if name.is_empty() || name.chars().count() > 31 || name.contains([':', '\\', '/', '?', '*', '[', ']']) {
         bail!("\"{name}\" is not a valid sheet name (max 31 characters, none of : \\ / ? * [ ])");
     }
-    let book = workbook(app, book, true)?;
+    let book = workbook(app, book, true, true)?;
     if sheet_names(&book)?.iter().any(|n| n.eq_ignore_ascii_case(name)) {
         bail!("a sheet called \"{name}\" already exists");
     }
@@ -327,7 +345,7 @@ pub fn save_would_overwrite(path: Option<&str>) -> bool {
 
 /// Save the workbook, or save it as `path`. An existing file is only replaced with `overwrite`.
 pub fn save(app: &App, book: Option<&str>, path: Option<&str>, overwrite: bool) -> Result<Outcome> {
-    let book = workbook(app, book, false)?;
+    let book = workbook(app, book, true, false)?;
     match path.map(str::trim).filter(|p| !p.is_empty()) {
         None => {
             if book.text("Path")?.is_empty() {
@@ -413,9 +431,11 @@ mod tests {
             let name = book.text("Name")?;
             let values = inputs_from_json(&json!([["Fox", "Age"], ["Ann", 3], ["Total", "=SUM(B2:B2)"]]))?;
             assert_eq!(occupied(&app, Some(&name), None, "A1", &values)?, 0);
-            let wrote = write_range(&app, Some(&name), None, "A1", &values)?;
+            let wrote = write_range(&app, Some(&name), None, "A1", &values, false)?;
             assert!(wrote.check.contains("all 6 cells match"), "{}", wrote.check);
             assert_eq!(occupied(&app, Some(&name), None, "A1", &values)?, 6);
+            assert!(write_range(&app, Some(&name), None, "A1", &values, false).is_err(), "no silent overwrite");
+            write_range(&app, Some(&name), None, "A1", &values, true)?;
             let table = read_range(&app, Some(&name), None, Some("A1:B3"))?;
             assert_eq!(table.rows[2][1], Value::Number(3.0));
             add_sheet(&app, Some(&name), "Résumé")?;

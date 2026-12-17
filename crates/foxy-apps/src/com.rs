@@ -473,6 +473,11 @@ pub struct App {
 }
 
 impl App {
+    /// True when Foxy started this instance (the user had none open).
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
     /// The user's running instance, else (with [`Start::Visible`]) a new visible one.
     pub(crate) fn connect(office: Office, start: Start) -> Result<App> {
         let id = clsid(office.progid).ok_or_else(|| anyhow!("{} is not installed", office.name))?;

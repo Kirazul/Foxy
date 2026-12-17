@@ -8,7 +8,7 @@ use anyhow::{Result, anyhow, bail};
 use foxy_core::Risk;
 use serde_json::{Value as Json, json};
 
-use crate::com::{App, EXCEL, OUTLOOK, Office, POWERPOINT, Start, WORD, installed};
+use crate::com::{EXCEL, OUTLOOK, Office, POWERPOINT, Start, WORD, installed};
 use crate::{Outcome, excel, files, outlook, powerpoint, word};
 
 /// One tool: its name, the app it needs (None: always available), its risk hint and its JSON schema.
@@ -283,10 +283,7 @@ pub fn call(name: &str, args: &Json, permit: Permit) -> Result<Outcome> {
             let values = excel::inputs_from_json(a.get("values").ok_or_else(|| anyhow!("missing \"values\""))?)?;
             let app = excel::connect(Start::Visible)?;
             let (book, sheet, start) = (doc_arg(a, "workbook")?, arg(a, "sheet"), need(a, "start")?);
-            if !ow && !app_is_new(&app) && excel::occupied(&app, book.as_deref(), sheet, start, &values).unwrap_or(0) > 0 {
-                bail!("those cells are not empty; Foxy won't overwrite them without asking");
-            }
-            excel::write_range(&app, book.as_deref(), sheet, start, &values)
+            excel::write_range(&app, book.as_deref(), sheet, start, &values, ow)
         }
         "excel_add_sheet" => excel::add_sheet(&excel::connect(Start::Visible)?, doc_arg(a, "workbook")?.as_deref(), need(a, "name")?),
         "excel_save" => excel::save(&excel::connect(Start::Never)?, doc_arg(a, "workbook")?.as_deref(), path_arg(a, "path")?.as_deref(), ow),
@@ -334,11 +331,6 @@ pub fn call(name: &str, args: &Json, permit: Permit) -> Result<Outcome> {
         "files_delete" => files::delete(need(a, "path")?),
         other => bail!("unknown app tool {other}"),
     }
-}
-
-/// An instance Foxy just started holds no user data yet.
-fn app_is_new(app: &App) -> bool {
-    app.started
 }
 
 #[cfg(test)]
