@@ -34,6 +34,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (Suggest2, "Not Defteri'ni açıp kısa bir yapılacaklar listesi yaz"),
     (Suggest3, "Gece ışığını aç"),
     (Suggest4, "Tarayıcımda YouTube'u aç"),
+    (Copy, "Kopyala"),
+    (CopyMessage, "Mesajı kopyala"),
+    (CopyAll, "Tümünü kopyala"),
+    (CopyLink, "Bağlantıyı kopyala"),
+    (Copied, "Kopyalandı"),
+    (NewMessages, "Yeni mesajlar"),
     // --- Fox bubble and approval card ----------------------------------------------------------------------------
     (OneMoment, "Bir saniye…"),
     (CardTitle, "Foxy onayınızı bekliyor"),

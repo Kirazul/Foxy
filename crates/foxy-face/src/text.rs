@@ -2,7 +2,7 @@
 
 use windows::Win32::Foundation::{RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    DRAW_TEXT_FORMAT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DrawTextW, GetTextExtentPoint32W, GetTextMetricsW, HDC,
+    DRAW_TEXT_FORMAT, DT_END_ELLIPSIS, DT_NOCLIP, DT_NOPREFIX, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DrawTextW, GetTextExtentExPointW, GetTextExtentPoint32W, GetTextMetricsW, HDC,
     HFONT, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 
@@ -179,6 +179,55 @@ pub fn draw_line(dc: HDC, font: HFONT, s: &str, r: RECT, color: u32, extra: wind
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, rgb(color));
         DrawTextW(dc, &mut w, &mut r, DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | direction(s) | extra);
+    }
+}
+
+/// Width of a run of characters in the DC's current font.
+pub fn width_chars(dc: HDC, chars: &[char]) -> i32 {
+    let s: String = chars.iter().collect();
+    width(dc, &s)
+}
+
+/// The x of every character boundary of `chars` in the DC's current font: `len + 1` values, the first 0.
+pub fn stops(dc: HDC, chars: &[char]) -> Vec<i32> {
+    let mut out = Vec::with_capacity(chars.len() + 1);
+    out.push(0);
+    if chars.is_empty() {
+        return out;
+    }
+    let s: String = chars.iter().collect();
+    let w = utf16(&s);
+    let mut fit = 0i32;
+    let mut dx = vec![0i32; w.len()];
+    let mut sz = SIZE::default();
+    // SAFETY: dx has one slot per UTF-16 unit of w; the out-pointers are valid locals.
+    let ok = unsafe { GetTextExtentExPointW(dc, windows::core::PCWSTR(w.as_ptr()), w.len() as i32, i32::MAX, Some(&mut fit), Some(dx.as_mut_ptr()), &mut sz) }.as_bool();
+    if !ok {
+        // Fall back to measuring each prefix.
+        for k in 1..=chars.len() {
+            out.push(width_chars(dc, &chars[..k]));
+        }
+        return out;
+    }
+    // dx[i] is the extent after UTF-16 unit i: a character ends at its last unit.
+    let mut unit = 0;
+    for c in chars {
+        unit += c.len_utf16();
+        out.push(dx[unit - 1]);
+    }
+    out
+}
+
+/// Draw `s` with its top-left at (x, y) in a line `h` high, in the DC's current colours (no clipping).
+pub fn draw_run(dc: HDC, font: HFONT, s: &str, x: i32, y: i32, h: i32, color: u32) {
+    let _sel = Select::font(dc, font);
+    let mut w = utf16(s);
+    let mut r = RECT { left: x, top: y, right: x + 10_000, bottom: y + h };
+    // SAFETY: plain GDI calls on a live DC with local buffers.
+    unsafe {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, rgb(color));
+        DrawTextW(dc, &mut w, &mut r, DT_NOPREFIX | DT_SINGLELINE | DT_NOCLIP | direction(s));
     }
 }
 

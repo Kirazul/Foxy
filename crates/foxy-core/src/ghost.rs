@@ -94,6 +94,11 @@ pub fn frame() -> Option<Frame> {
     })
 }
 
+/// Where the pointer is going (or rests): the point of the next action. None when hidden.
+pub fn target() -> Option<(i32, i32)> {
+    with(|s| s.as_ref().map(|s| s.at))
+}
+
 /// Glides the pointer from where it is now to `to` and returns how long the glide takes (zero when hidden or
 /// already there). The caller waits that long before acting, so the action happens where the arrow arrives.
 pub fn glide_to(to: (i32, i32)) -> Duration {

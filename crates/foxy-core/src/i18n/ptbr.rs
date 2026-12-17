@@ -34,6 +34,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (Suggest2, "Abra o Bloco de Notas e escreva uma lista curta de tarefas"),
     (Suggest3, "Ative a luz noturna"),
     (Suggest4, "Abra o YouTube no meu navegador"),
+    (Copy, "Copiar"),
+    (CopyMessage, "Copiar mensagem"),
+    (CopyAll, "Copiar tudo"),
+    (CopyLink, "Copiar link"),
+    (Copied, "Copiado"),
+    (NewMessages, "Novas mensagens"),
     // --- Fox bubble and approval card ----------------------------------------------------------------------------
     (OneMoment, "Só um momento…"),
     (CardTitle, "O Foxy precisa do seu OK"),

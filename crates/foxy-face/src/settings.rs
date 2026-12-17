@@ -520,6 +520,7 @@ impl Chrome {
                 let _ = SetWindowPos(c.hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
             }
         };
+        crate::guard::showing(self.hwnd);
         place(self, SWP_SHOWWINDOW);
         // Moving to another monitor may change the DPI under us: fix fonts and size once more.
         // SAFETY: plain query on our own window.
@@ -686,9 +687,9 @@ impl Chrome {
         pressed: Option<H>,
         focus: Option<usize>,
         images: &[Image],
-    ) {
+    ) -> bool {
         let (w, h) = self.client();
-        let (Some(fonts), Some(mut dib)) = (self.fonts.as_ref(), Dib::new(w, h)) else { return };
+        let (Some(fonts), Some(mut dib)) = (self.fonts.as_ref(), Dib::new(w, h)) else { return false };
         let t = self.theme;
         let p = |d: f64| self.px(d) as f32;
         gfx::clear(dib.px(), t.surface);
@@ -908,9 +909,7 @@ impl Chrome {
             }
         }
         // SAFETY: copy the finished frame to the window.
-        unsafe {
-            let _ = BitBlt(dc, 0, 0, w, h, Some(dib.dc), 0, 0, SRCCOPY);
-        }
+        unsafe { BitBlt(dc, 0, 0, w, h, Some(dib.dc), 0, 0, SRCCOPY) }.is_ok()
     }
 
     fn paint_glyph(&self, dib: &mut Dib, g: Glyph, r: RECT, color: u32, fonts: &Fonts) {
@@ -1239,6 +1238,9 @@ fn with<R>(f: impl FnOnce(&mut Window) -> R) -> Option<R> {
 
 pub fn init() -> anyhow::Result<()> {
     let c = Chrome::new("FoxyFaceSettings", t(Msg::SettingsTitle), Some(settings_proc), &PASSWORDS, &COLORS)?;
+    crate::guard::register(c.hwnd, "Settings window", crate::guard::Kind::Painted, || with(|w| w.visible), || {
+        close();
+    });
     STATE.with(|s| {
         *s.borrow_mut() = Some(Window {
             c,
@@ -1937,11 +1939,12 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
             // SAFETY: standard paint cycle on our own window.
             let dc = unsafe { windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps) };
-            with(|w| w.c.paint(dc, &w.items, w.hover, w.pressed, w.c.focused(), &[]));
+            let done = with(|w| w.c.paint(dc, &w.items, w.hover, w.pressed, w.c.focused(), &[])).unwrap_or(false);
             // SAFETY: matches BeginPaint.
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
             }
+            crate::guard::report_paint(hwnd, done);
             LRESULT(0)
         }
         WM_NCHITTEST => {

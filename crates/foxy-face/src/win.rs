@@ -224,6 +224,10 @@ pub fn foreground() -> HWND {
     unsafe { GetForegroundWindow() }
 }
 
+/// Tests and demos driven from a background shell: never inject the Alt tap below (it would reach whatever window
+/// the user is in).
+pub static NO_INJECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Bring `hwnd` to the foreground and focus `focus`, working around the foreground lock when the request
 /// did not come from user input (e.g. the app opened the popup).
 pub fn force_foreground(hwnd: HWND, focus: Option<HWND>) {
@@ -234,13 +238,15 @@ pub fn force_foreground(hwnd: HWND, focus: Option<HWND>) {
             let fg = GetForegroundWindow();
             let fg_thread = GetWindowThreadProcessId(fg, None);
             let me = GetCurrentThreadId();
-            let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
+            // Never share input with a hung app (a frozen game): our own thread would wait on it.
+            let hung = !fg.0.is_null() && windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow(fg).as_bool();
+            let attached = !hung && fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
             let _ = BringWindowToTop(hwnd);
             let _ = SetForegroundWindow(hwnd);
             if attached {
                 let _ = AttachThreadInput(me, fg_thread, false);
             }
-            if GetForegroundWindow() != hwnd {
+            if GetForegroundWindow() != hwnd && !NO_INJECT.load(std::sync::atomic::Ordering::Relaxed) {
                 // Last resort: Windows lets the process that sent the latest input take the foreground. A tap of
                 // Alt (tagged as Foxy's, so the take-over watch ignores it; Alt alone types nothing) unlocks it.
                 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -534,13 +540,20 @@ pub fn openable(url: &str) -> bool {
     no_space && (u.starts_with("https://") || (u.starts_with("http://") && foxy_core::providers::is_local(u)))
 }
 
-/// Open `url` in the default browser.
+/// Open `url` in the default browser. The shell call runs on a thread of its own: it may run a nested message
+/// loop (COM, DDE), and a window whose state is busy would then get its paints while it cannot draw them.
+/// Returns false for a page Foxy doesn't open (see [`openable`]).
 pub fn open_url(url: &str) -> bool {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     if !openable(url) {
         return false;
     }
+    let url = url.trim().to_string();
+    std::thread::Builder::new().name("foxy-open-url".into()).spawn(move || shell_open(&url)).is_ok()
+}
+
+fn shell_open(url: &str) -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
     let (verb, target) = (wide("open"), wide(url.trim()));
     // SAFETY: ShellExecute wants COM on the calling thread (undone only if this call set it up); the strings are
@@ -572,6 +585,50 @@ pub fn listen_clipboard(hwnd: HWND, on: bool) {
     // SAFETY: our own window; removing a listener that isn't there just fails.
     unsafe {
         let _ = if on { AddClipboardFormatListener(hwnd) } else { RemoveClipboardFormatListener(hwnd) };
+    }
+}
+
+/// Put `text` on the clipboard (as Unicode text). False if the clipboard was busy.
+pub fn set_clipboard_text(hwnd: HWND, text: &str) -> bool {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    let w = wide(text);
+    // SAFETY: the clipboard is opened and closed here; the global block is sized for w, filled while locked, and
+    // owned by the clipboard once SetClipboardData succeeds (freed here otherwise).
+    unsafe {
+        // Another app may hold the clipboard for a moment.
+        let mut opened = false;
+        for _ in 0..5 {
+            if OpenClipboard(Some(hwnd)).is_ok() {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !opened {
+            return false;
+        }
+        let ok = (|| -> Option<()> {
+            EmptyClipboard().ok()?;
+            let g: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2).ok()?;
+            let p = GlobalLock(g) as *mut u16;
+            if p.is_null() {
+                let _ = GlobalFree(Some(g));
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+            let _ = GlobalUnlock(g);
+            if SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(g.0))).is_err() {
+                let _ = GlobalFree(Some(g));
+                return None;
+            }
+            Some(())
+        })()
+        .is_some();
+        let _ = CloseClipboard();
+        ok
     }
 }
 
