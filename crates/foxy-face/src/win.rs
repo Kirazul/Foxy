@@ -518,11 +518,29 @@ pub fn open_url(url: &str) -> bool {
     if !openable(url) {
         return false;
     }
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
     let (verb, target) = (wide("open"), wide(url.trim()));
-    // SAFETY: null-terminated strings valid for the call; no parent window.
-    let h = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-    // ShellExecute reports success with a value above 32.
-    h.0 as isize > 32
+    // SAFETY: ShellExecute wants COM on the calling thread (undone only if this call set it up); the strings are
+    // null-terminated and valid for the call; no parent window.
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let h = ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        if com {
+            CoUninitialize();
+        }
+        // ShellExecute reports success with a value above 32.
+        h.0 as isize > 32
+    }
+}
+
+/// Keep `hwnd` above other windows (true), or let the browser come in front of it while the user signs in or
+/// fetches a key (false).
+pub fn set_topmost(hwnd: HWND, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+    // SAFETY: our own window; only its z-order changes.
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 /// Get WM_CLIPBOARDUPDATE on `hwnd` (true) or stop (false).

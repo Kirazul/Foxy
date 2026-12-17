@@ -375,12 +375,15 @@ impl Connect {
         }
         // SAFETY: a timer on our own window, killed in `stop_wait`.
         unsafe { SetTimer(Some(c.hwnd), TIMER, 1000, None) };
+        // The browser has to come in front of this (normally topmost) window.
+        win::set_topmost(c.hwnd, false);
         self.wait = Some(Wait { what, until: Instant::now() + for_ });
     }
 
     /// Stop waiting (Cancel, a key arrived, the window closed).
     pub fn stop_wait(&mut self, c: &Chrome) {
         let Some(w) = self.wait.take() else { return };
+        win::set_topmost(c.hwnd, true);
         match w.what {
             Waiting::Clipboard => win::listen_clipboard(c.hwnd, false),
             Waiting::Browser(id) => ui::emit(FaceEvent::CancelSignIn(id)),
@@ -410,6 +413,7 @@ impl Connect {
         }
         // The app already stopped listening; don't ask it to cancel.
         self.wait = None;
+        win::set_topmost(c.hwnd, true);
         // SAFETY: our own timer.
         unsafe {
             let _ = KillTimer(Some(c.hwnd), TIMER);
