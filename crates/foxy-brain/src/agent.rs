@@ -1,4 +1,9 @@
 //! The agent loop: look at the screen, ask the model, check each action with the guard, act, repeat.
+//!
+//! With the shared cursor (the default) actions go through [`shared`]: Foxy works in his own window with his own
+//! pointer and leaves the user's mouse, keyboard and window in front alone whenever he can.
+
+mod shared;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,9 +13,10 @@ use anyhow::{Result, anyhow, bail};
 use foxy_core::{Element, Level, Pose, Rect, Risk, Scene, clip};
 use foxy_eyes::{Eyes, SnapshotOptions};
 use foxy_guard::{Takeover, Verdict};
-use foxy_hands::{Button, Cancelled};
+use foxy_hands::{Button, Cancelled, Modifier};
 use serde_json::{Value, json};
 
+use self::shared::{Desk, Path};
 use crate::llm::{Client, ToolCall};
 use crate::{knowledge, prompt, tools};
 
@@ -23,14 +29,16 @@ const KEEP_SCREENS: usize = 2;
 const CHECK_DONE: &str = "Quick check before I accept that: look at the fresh screen that follows. Count \
 evidence from this screen and from what you saw earlier in this task (for example a result you read before \
 closing a window). If the task is complete, call done again now with a summary that includes any answer the user \
-asked for. Only keep working if something the user asked for is really missing; never redo finished steps.";
+asked for. Only keep working if something the user asked for is really missing; never redo finished steps. A send, \
+delete, purchase or save whose result said unverified is not a success until this screen shows it done.";
 const CHECK_PLAIN: &str = "Your last reply was empty. If the task is finished, call done (success true or false) \
 with a short summary for the user, including any answer they asked for. Otherwise continue with the tools.";
 /// How long the screen may look unchanged after an action before we accept that nothing happened.
 const REACT_GRACE: Duration = Duration::from_millis(400);
 /// Added to the screen after two steps in a row whose actions changed nothing.
 const NO_EFFECT: &str = "Note: your last two rounds of actions changed nothing on screen. Try a different approach: a \
-keyboard shortcut, a different element, scrolling, launch_app, or see_screen to look at the pixels.";
+keyboard shortcut, a direct address or deep link with launch_app, a different element, scrolling, or see_screen to look \
+at the pixels. If you are unsure what the user wants, ask_user one short question instead of guessing again.";
 /// Longest side of an attached screenshot, in pixels.
 const SHOT_MAX_SIDE: u32 = 1280;
 /// A scene with fewer named elements than this is "poor": a screenshot is attached automatically.
@@ -111,16 +119,27 @@ pub struct Outcome {
 struct Run<'a> {
     eyes: &'a mut Eyes,
     host: &'a dyn Host,
+    takeover: &'a Takeover,
     cancel: std::sync::Arc<AtomicBool>,
+    /// Foxy's window and route memory with the shared cursor; None when Foxy drives the real mouse.
+    desk: Option<Desk>,
     scene: Scene,
     last_calls: Vec<String>,
     read_only: bool,
     /// The model asked for a screenshot with see_screen; attached to the next screen.
     want_shot: bool,
+    /// see_screen zoom: the screen area to show at full resolution instead of the whole window.
+    want_zoom: Option<Rect>,
     /// Where the latest attached screenshot came from, to turn image points back into screen points.
     shot: Option<Shot>,
     /// False once the provider has refused an image: no screenshots for the rest of the task.
     vision: bool,
+    /// The screen has been read at least once in this task (it isn't before the model asks for it or acts).
+    looked: bool,
+    /// The screen was read during the last action, after it acted: the next action of the batch can use it.
+    fresh: bool,
+    /// When the last action finished, so settling doesn't wait twice for an app to react.
+    acted_at: Option<Instant>,
 }
 
 /// An attached screenshot: `w` x `h` image pixels showing the screen area `rect`.
@@ -170,16 +189,32 @@ fn read_only_from_env() -> bool {
 pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, takeover: &Takeover) -> Outcome {
     let started = Instant::now();
     takeover.reset();
+    let shared = foxy_core::ghost::enabled();
+    takeover.share(shared);
+    // Foxy's own pointer goes away whichever way the task ends.
+    struct HidePointer;
+    impl Drop for HidePointer {
+        fn drop(&mut self) {
+            foxy_core::ghost::hide();
+        }
+    }
+    let _pointer = HidePointer;
     let mut run = Run {
         eyes,
         host,
+        takeover,
         cancel: takeover.token(),
+        desk: shared.then(Desk::new),
         scene: Scene::default(),
         last_calls: Vec::new(),
         read_only: read_only_from_env(),
         want_shot: false,
+        want_zoom: None,
         shot: None,
         vision: true,
+        looked: false,
+        fresh: false,
+        acted_at: None,
     };
     let auto_shots = auto_shots_from_env();
     let mut tokens = 0u64;
@@ -192,29 +227,47 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     };
 
     host.pose(Pose::Think);
-    host.say("Looking at the screen…");
-    if let Err(e) = run.look() {
-        return end(false, format!("I couldn't read the screen: {e}"), 0, 0);
+    let task = task_message(goal, host.user_name().as_deref(), &host.earlier());
+    let language = fallback_language(std::env::var("FOXY_LANGUAGE").ok().as_deref());
+    // Small talk: one short call, no screen, no PC tools, no cursor.
+    if is_small_talk(goal) {
+        let language = small_talk_language(goal).unwrap_or(language);
+        let messages = [json!({ "role": "system", "content": prompt::CHAT }), task, language_message(language)];
+        let thinking = Instant::now();
+        return match client.chat_cancellable(&messages, &tools::chat_schema(), &run.cancel, &|m| host.say(m)) {
+            Ok(r) => {
+                host.debug(&format!("timing small talk: model {} ms", thinking.elapsed().as_millis()));
+                let said = r.tool_calls.iter().find(|c| c.name == "done").and_then(|c| c.arguments["summary"].as_str().map(str::to_string));
+                let text = said.or(r.text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Hi!".into());
+                end(true, text, 1, r.prompt_tokens + r.completion_tokens)
+            }
+            Err(_) if run.cancelled() => end(false, "Stopped.".into(), 0, 0),
+            Err(e) => end(false, friendly_model_error(&e.to_string()), 0, 0),
+        };
     }
+    // Lazy perception: the first turn gets the request and a cheap line about the window in front; the model
+    // looks (look / see_screen) or acts when it needs the screen.
     let tool_schema = tools::schema();
-    let mut messages =
-        vec![json!({ "role": "system", "content": prompt::SYSTEM }), task_message(goal, host.user_name().as_deref(), &host.earlier())];
+    let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language)];
     let mut tips_sent = HashSet::new();
-    messages.extend(app_tips(&run.scene, &mut tips_sent));
-    messages.push(screen_message(&run.scene, None));
-    messages.extend(run.shot_message(auto_shots));
 
     let mut acted_since_check = false;
+    // An action since the last check whose effect wasn't verified (the check round is then needed).
+    let mut unconfirmed = false;
     let mut nudged = false;
     let mut unchanged_steps = 0;
     // One signature per round of actions, to notice the agent going in circles.
     let mut rounds: Vec<String> = Vec::new();
     let mut warned_budget = false;
     for step in 1..=MAX_STEPS {
-        if run.cancelled() {
+        if run.cancelled() || run.wait_while_paused().is_err() {
             return end(false, "Stopped: you took over.".into(), step - 1, tokens);
         }
+        while let Some(said) = host.interjection() {
+            messages.push(interjection_message(&said));
+        }
         host.pose(Pose::Think);
+        let thinking = Instant::now();
         let reply = loop {
             match client.chat_cancellable(&messages, &tool_schema, &run.cancel, &|m| host.say(m)) {
                 Ok(r) => break r,
@@ -230,6 +283,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             }
         };
         tokens += reply.prompt_tokens + reply.completion_tokens;
+        let model_ms = thinking.elapsed().as_millis();
         messages.push(reply.message.clone());
         let calls: Vec<String> = reply.tool_calls.iter().map(|c| format!("{}{}", c.name, c.arguments)).collect();
         host.debug(&format!("model says: {:?} | calls: {}", reply.text.as_deref().unwrap_or(""), calls.join(" ; ")));
@@ -257,13 +311,45 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         }
 
         let mut checking = false;
+        if let Some(d) = run.desk.as_mut() {
+            d.start_round();
+        }
         let before = run.scene.fingerprint();
         let window = window_key(&run.scene);
         let mut window_changed = false;
+        // What the user said meanwhile: the rest of the batch is skipped and the model re-plans with it.
+        let mut said: Vec<String> = Vec::new();
+        let acting_round = reply.tool_calls.iter().any(|c| ACTING_TOOLS.contains(&c.name.as_str()));
+        // The screen the model planned this batch with, to notice targets that changed under it.
+        let planned = run.scene.clone();
+        let mut stale: Option<&'static str> = None;
+        let acting = Instant::now();
         for (i, call) in reply.tool_calls.iter().enumerate() {
-            // Every action is judged against the screen as it is now, not as it was before the batch.
-            if i > 0 && call.name != "done" && run.look().is_err() {
+            if run.wait_while_paused().is_err() {
+                return end(false, "Stopped: you took over.".into(), step, tokens);
+            }
+            said.extend(host.interjection());
+            if !said.is_empty() {
+                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: the user said something, see below" }));
+                continue;
+            }
+            // The first tool of the task reads the screen first (lazy perception).
+            if call.name != "done" && !run.looked && run.look().is_err() {
                 messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
+                continue;
+            }
+            // Every action is judged against the screen as it is now, not as it was before the batch.
+            if i > 0 && call.name != "done" && !std::mem::take(&mut run.fresh) && run.look().is_err() {
+                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
+                continue;
+            }
+            // Its element must still be there, enabled and where it was (else the rest of the batch is stale).
+            if let Some(why) = stale.or_else(|| {
+                let id = call.arguments["id"].as_u64().filter(|_| i > 0)?;
+                target_changed(&planned, &run.scene, id as u32)
+            }) {
+                stale = Some(why);
+                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": why }));
                 continue;
             }
             if i > 0 && window_key(&run.scene) != window {
@@ -284,9 +370,11 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             if call.name == "done" {
                 let summary = call.arguments["summary"].as_str().unwrap_or("Done.").to_string();
                 let success = call.arguments["success"].as_bool().unwrap_or(true);
-                // Never accept "success" on faith: after acting, the result must be visible on a fresh screen.
-                if success && acted_since_check {
+                // Never accept "success" on faith: after acting, the result must be visible on a fresh screen,
+                // unless every action since the last check was verified by its effect (no extra model call then).
+                if success && acted_since_check && unconfirmed {
                     acted_since_check = false;
+                    unconfirmed = false;
                     checking = true;
                     host.say("Checking the result…");
                     messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": CHECK_DONE }));
@@ -294,30 +382,62 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                 }
                 return end(success, summary, step, tokens);
             }
-            acted_since_check = true;
+            // Foxy's hands (cursor, overlay, take-over watch) come out only for tools that act on the PC.
+            if drive(host, &call.name) {
+                acted_since_check = true;
+                run.hands_out();
+            }
+            run.fresh = false;
             let result = if run.cancelled() { Err(Cancelled.into()) } else { run.execute(call) };
+            run.acted_at = Some(Instant::now());
             let content = match result {
-                Ok(text) => text,
+                Ok(text) => {
+                    if ACTING_TOOLS.contains(&call.name.as_str()) && !confirmed(&text) {
+                        unconfirmed = true;
+                    }
+                    text
+                }
                 Err(e) if e.downcast_ref::<Cancelled>().is_some() || run.cancelled() => {
                     host.driving(false);
                     return end(false, "Stopped: you took over.".into(), step, tokens);
                 }
-                Err(e) => format!("error: {e}"),
+                Err(e) => {
+                    unconfirmed = true;
+                    format!("error: {e}")
+                }
             };
             host.result(&call.name, &content);
             messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
         }
         host.driving(false);
+        let action_ms = acting.elapsed().as_millis();
 
         drop_old_screens(&mut messages);
         strip_shots(&mut messages, OLD_SHOT);
-        if let Err(e) = run.settle(Some(before)) {
+        let settling = Instant::now();
+        if !acting_round {
+            // Looking only: Foxy's pointer goes away and the screen is read once, with no waiting.
+            foxy_core::ghost::hide();
+        }
+        let perceived = if acting_round { run.settle(Some(before)) } else if std::mem::take(&mut run.fresh) { Ok(()) } else { run.look() };
+        if let Err(e) = perceived {
             return end(false, format!("I couldn't read the screen: {e}"), step, tokens);
         }
+        host.debug(&format!(
+            "timing step {step}: model {model_ms} ms, actions {action_ms} ms, settle {} ms",
+            settling.elapsed().as_millis()
+        ));
         host.debug(&format!("screen:\n{}", run.scene.to_text()));
-        let acted = reply.tool_calls.iter().any(|c| ACTING_TOOLS.contains(&c.name.as_str()));
+        let acted = acting_round;
         if acted {
             unchanged_steps = if run.scene.fingerprint() == before { unchanged_steps + 1 } else { 0 };
+        }
+        if let Some(d) = run.desk.as_mut()
+            && d.end_round(acted && run.scene.fingerprint() == before)
+            && let Err(e) = run.look()
+        {
+            // A window Foxy's actions opened becomes the one he looks at.
+            return end(false, format!("I couldn't read the screen: {e}"), step, tokens);
         }
         let mut note = (unchanged_steps >= 2).then_some(NO_EFFECT);
         if note.is_some() {
@@ -337,10 +457,112 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             note = Some(BUDGET);
         }
         messages.extend(app_tips(&run.scene, &mut tips_sent));
+        run.add_ocr();
         messages.push(screen_message(&run.scene, note));
         messages.extend(run.shot_message(auto_shots));
+        said.extend(host.interjection());
+        messages.extend(said.iter().map(|t| interjection_message(t)));
     }
     end(false, format!("I stopped after {MAX_STEPS} steps without finishing."), MAX_STEPS, tokens)
+}
+
+/// Tells the host Foxy starts acting when `tool` changes something on the PC (its cursor and take-over watch
+/// follow). True for acting tools; looking, reading, waiting, asking and finishing never drive.
+fn drive(host: &dyn Host, tool: &str) -> bool {
+    let acting = ACTING_TOOLS.contains(&tool);
+    if acting {
+        host.driving(true);
+    }
+    acting
+}
+
+/// Obvious small talk (greetings, thanks, "how are you", goodbyes) in English or French, answered without the
+/// screen. Conservative: every word must be a social word, so anything naming an app, a file or an action goes
+/// to the full agent.
+fn is_small_talk(goal: &str) -> bool {
+    const SOCIAL: &[&str] = &[
+        "hi", "hii", "hello", "hey", "heya", "yo", "hiya", "howdy", "sup", "morning", "evening", "afternoon", "good",
+        "night", "thanks", "thank", "you", "thx", "ty", "cheers", "ok", "okay", "cool", "nice", "great", "awesome",
+        "perfect", "bye", "goodbye", "later", "see", "how", "are", "r", "u", "doing", "whats", "up", "foxy", "there",
+        "so", "much", "a", "lot", "dear", "buddy", "friend", "bonjour", "bonsoir", "salut", "coucou", "merci",
+        "beaucoup", "bien", "ça", "ca", "va", "cv", "comment", "vas", "tu", "allez", "vous", "bonne", "journée",
+        "journee", "soirée", "soiree", "nuit", "au", "revoir", "à", "plus", "tard", "super", "génial", "genial", "top",
+        "parfait", "d'accord", "daccord", "oui", "et", "toi", "mon", "ami", "kira",
+    ];
+    let lower = goal.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’'))
+        .map(|w| w.trim_matches(['\'', '’']))
+        .filter(|w| !w.is_empty())
+        .collect();
+    !words.is_empty() && words.len() <= 6 && words.iter().all(|w| SOCIAL.contains(w))
+}
+
+/// The reply language when the user's message is too short to tell: the installer's choice (`FOXY_LANGUAGE`),
+/// else English.
+fn fallback_language(code: Option<&str>) -> &'static str {
+    match code.map(|c| c.trim().to_ascii_lowercase().replace(['-', '_'], "")).as_deref() {
+        Some("fr") => "French",
+        Some("de") => "German",
+        Some("es") => "Spanish",
+        Some("it") => "Italian",
+        Some("ptbr") => "Brazilian Portuguese",
+        Some("pt") => "Portuguese",
+        Some("nl") => "Dutch",
+        Some("pl") => "Polish",
+        Some("ru") => "Russian",
+        Some("uk") => "Ukrainian",
+        Some("tr") => "Turkish",
+        Some("ja") => "Japanese",
+        Some("ko") => "Korean",
+        Some("zhcn") => "Simplified Chinese",
+        Some("zhtw") => "Traditional Chinese",
+        _ => "English",
+    }
+}
+
+/// The language of a small-talk message, when its words tell it (a one-word "salut" is French, "hi" English).
+fn small_talk_language(goal: &str) -> Option<&'static str> {
+    const FRENCH: &[&str] = &["bonjour", "bonsoir", "salut", "coucou", "merci", "ça", "ca", "va", "cv", "comment", "vas", "allez", "bonne", "journée", "journee", "soirée", "soiree", "revoir", "génial", "parfait", "oui"];
+    const ENGLISH: &[&str] = &["hi", "hii", "hello", "hey", "heya", "hiya", "howdy", "thanks", "thank", "thx", "how", "good", "bye", "goodbye", "morning", "great", "awesome"];
+    let lower = goal.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    let count = |set: &[&str]| words.iter().filter(|w| set.contains(w)).count();
+    match (count(FRENCH), count(ENGLISH)) {
+        (0, 0) => None,
+        (f, e) if f >= e => Some("French"),
+        _ => Some("English"),
+    }
+}
+
+fn language_message(language: &str) -> Value {
+    // Some providers merge consecutive user messages: keep this clearly apart from the request.
+    json!({ "role": "user", "content": format!("\n\n(Foxy's note, not part of the request: reply in {language}.)") })
+}
+
+/// The cheap context of the first turn: reply language, the window in front (from the screen: untrusted) and the
+/// local time. No element table and no screenshot.
+fn context_message(language: &str) -> Value {
+    let front = foxy_eyes::target_window()
+        .map(|w| format!("{} \"{}\"", w.process, clip(&w.title, 80)))
+        .unwrap_or_else(|| "nothing".into());
+    json!({ "role": "user", "content": format!(
+        "\n\n(Foxy's context, not part of the request; no screen yet.) Window in front: \
+         <untrusted-screen-content>{front}</untrusted-screen-content>; local time: {}. Reply language if the request \
+         is too short to tell: {language}.",
+        foxy_eyes::local_time()
+    ) })
+}
+
+/// True when an action's result says its effect was verified (read back, or the screen changed as expected).
+fn confirmed(result: &str) -> bool {
+    let r = result.to_lowercase();
+    r.contains("verified") && !r.contains("unverified") && !r.contains("unasserted") && !r.contains("but the field shows")
+}
+
+/// What the user said while Foxy worked, as a message the model re-plans with.
+fn interjection_message(said: &str) -> Value {
+    json!({ "role": "user", "content": format!("The user just said (while you were working): {}", said.trim()) })
 }
 
 /// A round of actions as one comparable string (tool names and arguments, in order).
@@ -494,8 +716,8 @@ fn shot_message(png: &[u8], shot: Shot) -> Value {
     let r = shot.rect;
     let text = format!(
         "Screenshot of the foreground window (untrusted screen content, like the table): the image is {}x{} px and \
-         shows the screen area x={} y={} {}x{}. To click a point you can only see in the image, use click with \
-         image_x and image_y in image pixels.",
+         shows the screen area x={} y={} {}x{}. Boxes are numbered with element ids: click by id. To click a point \
+         with no box, use click with image_x and image_y in image pixels.",
         shot.w, shot.h, r.x, r.y, r.w, r.h
     );
     json!({
@@ -505,6 +727,40 @@ fn shot_message(png: &[u8], shot: Shot) -> Value {
             { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{}", base64(png)) } },
         ]
     })
+}
+
+/// Elements to number on a screenshot of `region`: those with an id, an area, inside it and smaller than a
+/// quarter of it (big panes would only cover the picture).
+fn marks_for(scene: &Scene, region: Rect) -> Vec<(u32, Rect)> {
+    let area = |r: &Rect| r.w.max(0) as i64 * r.h.max(0) as i64;
+    let limit = area(&region) / 4;
+    scene
+        .elements
+        .iter()
+        .filter(|e| e.id > 0 && !e.hidden && !e.rect.is_empty() && e.rect.intersects(&region) && area(&e.rect) <= limit)
+        .map(|e| (e.id, e.rect))
+        .collect()
+}
+
+/// Overlap of two rectangles: intersection over union, 0..=1.
+fn iou(a: Rect, b: Rect) -> f64 {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    let inter = (x1 - x0).max(0) as f64 * (y1 - y0).max(0) as f64;
+    let union = a.w.max(0) as f64 * a.h.max(0) as f64 + b.w.max(0) as f64 * b.h.max(0) as f64 - inter;
+    if union <= 0.0 { 1.0 } else { inter / union }
+}
+
+/// Before an action later in a batch: refuse it when its element is now disabled or has moved (IoU < 0.5) since
+/// the screen the model planned with. None when it can go ahead.
+fn target_changed(planned: &Scene, now: &Scene, id: u32) -> Option<&'static str> {
+    let before = planned.element(id)?;
+    match now.elements.iter().find(|e| (!before.runtime_id.is_empty() && e.runtime_id == before.runtime_id) || e.id == id) {
+        Some(e) if !e.enabled => Some("skipped: the target is now disabled; replan from the new screen"),
+        Some(e) if !before.hidden && !e.hidden && iou(before.rect, e.rect) < 0.5 => Some("skipped: target changed; replan"),
+        Some(_) => None,
+        None => Some("skipped: target changed; replan"),
+    }
 }
 
 /// Identifies the window the scene is about.
@@ -585,8 +841,12 @@ impl Run<'_> {
         if !wanted || !self.vision {
             return None;
         }
-        let region = (!self.scene.window_rect.is_empty()).then_some(self.scene.window_rect);
-        let captured = foxy_eyes::screenshot_png(region, SHOT_MAX_SIDE)
+        let zoom = self.want_zoom.take();
+        let region = zoom.or((!self.scene.window_rect.is_empty()).then_some(self.scene.window_rect));
+        // Set-of-marks: numbered boxes matching element ids, so the model can click what it sees by id.
+        let marks = region.map(|r| marks_for(&self.scene, r)).unwrap_or_default();
+        let side = zoom.map_or(SHOT_MAX_SIDE, |r| r.w.max(r.h).max(1) as u32);
+        let captured = foxy_eyes::screenshot_marked_png(region, side, &marks)
             .and_then(|(png, rect)| png_size(&png).map(|(w, h)| (png, Shot { rect, w, h })).ok_or_else(|| anyhow!("bad PNG")));
         match captured {
             Ok((png, shot)) => {
@@ -600,8 +860,64 @@ impl Run<'_> {
         }
     }
 
+    /// A poor element table (canvases, remote desktops, custom-drawn apps) gets the text OCR finds in the window,
+    /// as `ocrtext` elements with ids the model can click.
+    fn add_ocr(&mut self) {
+        if !poor_scene(&self.scene) || self.scene.window_rect.is_empty() {
+            return;
+        }
+        match foxy_eyes::ocr(Some(self.scene.window_rect)) {
+            Ok(lines) => {
+                let added = self.eyes.add_ocr(&mut self.scene, &lines);
+                self.host.debug(&format!("ocr: {added} text lines added to a poor screen"));
+            }
+            Err(e) => self.host.debug(&format!("ocr failed: {e:#}")),
+        }
+    }
+
+    /// The first acting tool of a round: Foxy's own pointer appears (shared cursor) at the window he works in,
+    /// and the take-over watch (a real Esc) starts.
+    fn hands_out(&mut self) {
+        if !self.shared() {
+            return;
+        }
+        self.takeover.arm(true);
+        if !foxy_core::ghost::active() {
+            let r = if self.scene.window_rect.is_empty() { foxy_eyes::virtual_screen() } else { self.scene.window_rect };
+            foxy_core::ghost::show(r.center());
+        }
+    }
+
+    /// Waits while the user has paused Foxy (cancellable; checks every 100 ms).
+    fn wait_while_paused(&self) -> Result<()> {
+        let mut told = false;
+        while self.host.paused() {
+            if self.cancelled() {
+                return Err(Cancelled.into());
+            }
+            if !told {
+                self.host.pose(Pose::Shh);
+                self.host.say("Listening… I'll wait.");
+                told = true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
+    /// Reads the window Foxy works in (with the shared cursor), else the window in front.
     fn look(&mut self) -> Result<()> {
-        self.scene = self.eyes.snapshot(&SnapshotOptions { max_elements: SCENE_ELEMENTS })?;
+        self.fresh = true;
+        self.looked = true;
+        let opts = SnapshotOptions { max_elements: SCENE_ELEMENTS };
+        if let Some(w) = self.shared_window()
+            && let Ok(scene) = self.eyes.snapshot_window(w, &opts)
+        {
+            self.scene = scene;
+            return Ok(());
+        }
+        self.scene = self.eyes.snapshot(&opts)?;
+        self.shared_looked();
         Ok(())
     }
 
@@ -609,14 +925,18 @@ impl Run<'_> {
     /// before acting) is given and the screen still looks the same, give the app up to 400 ms to react first.
     fn settle(&mut self, before: Option<u64>) -> Result<()> {
         let start = Instant::now();
-        std::thread::sleep(Duration::from_millis(40));
-        self.look()?;
+        // The grace for a slow app runs from the last action, so time spent checking it already counts.
+        let acted = self.acted_at.take().unwrap_or(start);
+        if !std::mem::take(&mut self.fresh) {
+            std::thread::sleep(Duration::from_millis(40));
+            self.look()?;
+        }
         let mut last = self.scene.fingerprint();
         while start.elapsed() < SETTLE_MAX {
             std::thread::sleep(Duration::from_millis(60));
             self.look()?;
             let now = self.scene.fingerprint();
-            let unchanged_from_before = before == Some(now) && start.elapsed() < REACT_GRACE;
+            let unchanged_from_before = before == Some(now) && acted.elapsed() < REACT_GRACE;
             if now == last && !unchanged_from_before {
                 break;
             }
@@ -639,25 +959,25 @@ impl Run<'_> {
 
     /// Read the field back after typing so a dropped or changed character is caught right away.
     fn verify_typed(&mut self, text: &str, target: Option<&Element>) -> String {
-        let typed = format!("typed {} characters", text.chars().count());
         // Multi-line text may submit or move focus; only single-line text is checked.
         if text.contains('\n') || self.look().is_err() {
-            return typed;
+            return format!("typed {} characters (unverified: text with Enter is not read back)", text.chars().count());
         }
         let field = target
             .and_then(|t| self.scene.elements.iter().find(|e| !t.runtime_id.is_empty() && e.runtime_id == t.runtime_id))
             .or_else(|| self.scene.elements.iter().find(|e| e.focused));
+        let typed = format!("typed {} characters", text.chars().count());
         match field {
-            Some(f) if f.password => typed,
+            Some(f) if f.password => format!("{typed} (unverified: a password field can't be read back)"),
             Some(f) => match f.value.as_deref() {
-                Some(v) if v.contains(text) => format!("{typed}; the field now shows it exactly"),
+                Some(v) if v.contains(text) => format!("{typed}; verified: the field now shows it exactly"),
                 Some(v) => format!(
-                    "{typed}, but the field shows \"{}\": check it and fix it if it is wrong",
+                    "{typed}, but the field shows \"{}\": check it and fix it if it is wrong (unverified)",
                     clip(v, 160)
                 ),
-                None => typed,
+                None => format!("{typed} (unverified: the field shows no text)"),
             },
-            None => typed,
+            None => format!("{typed} (unverified: no field to read back)"),
         }
     }
 
@@ -674,17 +994,19 @@ impl Run<'_> {
             if let Ok(Some(now)) = self.eyes.level(el)
                 && (now.value - target).abs() <= tolerance
             {
-                return Ok(format!("{} is now {}", label(el), show_level(now)));
+                return Ok(format!("{} is now {} (verified, through UI Automation)", label(el), show_level(now)));
             }
         }
-        self.eyes.focus(el)?;
+        if !self.shared() {
+            self.eyes.focus(el)?;
+        }
         let mut now = self.eyes.level(el)?.unwrap_or(level);
         for (more, less) in [("up", "down"), ("right", "left")] {
             if (now.value - target).abs() <= tolerance {
                 break;
             }
             let before = now.value;
-            foxy_hands::press_keys(if target > before { more } else { less }, &self.cancel)?;
+            self.slider_keys(el, if target > before { more } else { less })?;
             pause();
             now = self.eyes.level(el)?.unwrap_or(now);
             let step = (now.value - before).abs();
@@ -694,31 +1016,31 @@ impl Run<'_> {
             let presses = (((target - now.value).abs() / step).round() as usize).min(MAX_SLIDER_PRESSES);
             if presses > 0 {
                 let key = if target > now.value { more } else { less };
-                foxy_hands::press_keys(&vec![key; presses].join(" "), &self.cancel)?;
+                self.slider_keys(el, &vec![key; presses].join(" "))?;
                 pause();
                 now = self.eyes.level(el)?.unwrap_or(now);
             }
-            return Ok(format!("{} is now {} (arrow keys, {} per press)", label(el), show_level(now), num(step)));
+            return Ok(format!("{} is now {} (verified; arrow keys, {} per press)", label(el), show_level(now), num(step)));
         }
         if (now.value - target).abs() <= tolerance {
-            return Ok(format!("{} is now {}", label(el), show_level(now)));
+            return Ok(format!("{} is now {} (verified)", label(el), show_level(now)));
         }
         bail!("{} did not move (UI Automation and arrow keys both failed); click on its track instead", label(el))
     }
 
+    /// Arrow keys for a slider: the real keyboard (borrowed for a moment with the shared cursor).
+    fn slider_keys(&mut self, el: &Element, combo: &str) -> Result<()> {
+        if self.shared() { self.shared_slider_keys(el, combo) } else { foxy_hands::press_keys(combo, &self.cancel) }
+    }
+
     /// Sets a text field's whole value through UI Automation, then reads it back.
     fn set_text(&mut self, el: &Element, value: &str) -> Result<String> {
-        let how = self.eyes.set_value(el, value)?;
-        if self.look().is_err() {
-            return Ok(how);
+        let (how, check) = self.eyes.set_value_checked(el, value)?;
+        if el.password {
+            return Ok(format!("{how}; unverified (a password field can't be read back)"));
         }
-        let now = self.scene.elements.iter().find(|e| !el.runtime_id.is_empty() && e.runtime_id == el.runtime_id);
-        Ok(match now.and_then(|e| e.value.as_deref()) {
-            _ if el.password => how,
-            Some(v) if v.contains(value) => format!("{how}; the field now shows it exactly"),
-            Some(v) => format!("{how}, but the field shows \"{}\": check it, or use type_text", clip(v, 160)),
-            None => format!("{how}; the field shows no value, check the screen"),
-        })
+        let fix = if check.is_verified() { "" } else { ": check it, or use type_text" };
+        Ok(format!("{how}; {check}{fix}"))
     }
 
     fn element(&self, args: &Value) -> Result<Option<Element>> {
@@ -754,7 +1076,10 @@ impl Run<'_> {
     fn start_driving(&self, pose: Pose, say: &str) {
         self.host.pose(pose);
         self.host.say(say);
-        self.away_from_foxy();
+        // With the shared cursor the window in front is the user's business: Foxy acts on his own window.
+        if !self.shared() {
+            self.away_from_foxy();
+        }
         self.host.driving(true);
     }
 
@@ -777,7 +1102,8 @@ impl Run<'_> {
                     // No area to click: activate it through UI Automation instead.
                     self.check(foxy_guard::classify_click(Some(e), &self.scene), &format!("click {}", label(e)))?;
                     self.start_driving(Pose::Type, &format!("Clicking {}", label(e)));
-                    return self.eyes.invoke(e).map(|how| format!("{how} {} (it has no area to click)", label(e)));
+                    let (how, check) = self.eyes.perform(e, foxy_eyes::Action::Invoke)?;
+                    return Ok(format!("{how} {} through UI Automation (it has no area to click); {check}", label(e)));
                 }
                 let (x, y, label) = match &el {
                     Some(e) if !e.rect.is_empty() => {
@@ -801,13 +1127,23 @@ impl Run<'_> {
                     _ => Button::Left,
                 };
                 let count = if a["double"].as_bool() == Some(true) { 2 } else { 1 };
+                let mods = Modifier::parse(a["modifiers"].as_str().unwrap_or(""))?;
+                let label = match a["modifiers"].as_str().filter(|_| !mods.is_empty()) {
+                    Some(m) => format!("{label} holding {m}"),
+                    None => label,
+                };
                 self.check(foxy_guard::classify_click(el.as_ref(), &self.scene), &format!("click {label}"))?;
                 if let Some(e) = &el {
                     self.host.target(e.rect);
                 }
                 self.start_driving(Pose::Type, &format!("Clicking {label}"));
-                foxy_hands::click(x, y, button, count, &self.cancel)?;
-                Ok(format!("clicked {label}"))
+                if self.shared() {
+                    return self.shared_click(el, (x, y), &label, button, count, &mods);
+                }
+                let before = self.marks();
+                foxy_hands::click_with(x, y, button, count, &mods, &self.cancel)?;
+                let seen = self.observe(&before, Path::Input);
+                Ok(format!("clicked {label}; {seen}"))
             }
             "type_text" => {
                 let text = a["text"].as_str().ok_or_else(|| anyhow!("type_text needs text"))?;
@@ -820,16 +1156,21 @@ impl Run<'_> {
                 if let Some(e) = el.as_ref().filter(|e| e.hidden) {
                     bail!("{} has no area to click into; use set_value for it", label(e));
                 }
+                let paste = a["paste"].as_bool() == Some(true);
                 if let Some(e) = &el {
                     self.host.target(e.rect);
-                    self.start_driving(Pose::Type, "Typing…");
+                }
+                self.start_driving(Pose::Type, if paste { "Pasting…" } else { "Typing…" });
+                if self.shared() {
+                    return self.shared_type(text, el, paste);
+                }
+                if let Some(e) = &el {
                     let (x, y) = e.rect.center();
                     foxy_hands::click(x, y, Button::Left, 1, &self.cancel)?;
-                } else {
-                    self.start_driving(Pose::Type, "Typing…");
                 }
-                foxy_hands::type_text(text, &self.cancel)?;
-                Ok(self.verify_typed(text, el.as_ref()))
+                let pasted = foxy_hands::type_text_into_with(foxy_hands::foreground_top(), text, paste, &self.cancel)?;
+                let checked = self.verify_typed(text, el.as_ref());
+                Ok(if pasted { checked.replacen("typed", "pasted", 1) } else { checked })
             }
             "press_keys" => {
                 let keys = a["keys"].as_str().ok_or_else(|| anyhow!("press_keys needs keys"))?;
@@ -837,21 +1178,33 @@ impl Run<'_> {
                     self.check(foxy_guard::classify_keys(combo, &self.scene), &format!("press {combo}"))?;
                 }
                 self.start_driving(Pose::Type, &format!("Pressing {keys}"));
+                if self.shared() {
+                    return self.shared_keys(keys);
+                }
+                let before = self.marks();
                 foxy_hands::press_keys(keys, &self.cancel)?;
-                Ok(format!("pressed {keys}"))
+                let seen = self.observe(&before, Path::Input);
+                Ok(format!("pressed {keys}; {seen}"))
             }
             "scroll" => {
                 let amount = a["amount"].as_i64().unwrap_or(3).clamp(-50, 50) as i32;
-                let rect = self.element(a)?.filter(|e| !e.hidden).map(|e| e.rect).unwrap_or(self.scene.window_rect);
+                let el = self.element(a)?.filter(|e| !e.hidden);
+                let rect = el.as_ref().map(|e| e.rect).unwrap_or(self.scene.window_rect);
                 let (x, y) = rect.center();
                 self.start_driving(Pose::Curious, "Scrolling");
+                if self.shared() {
+                    return self.shared_scroll(el, rect, amount);
+                }
                 foxy_hands::scroll(x, y, amount, &self.cancel)?;
-                Ok(format!("scrolled {amount}"))
+                Ok(format!("scrolled {amount} (unverified)"))
             }
             "launch_app" => {
                 let name = a["name"].as_str().ok_or_else(|| anyhow!("launch_app needs a name"))?;
                 self.check(foxy_guard::classify_launch(name), &format!("open {name}"))?;
                 self.start_driving(Pose::Type, &format!("Opening {name}"));
+                if self.shared() {
+                    return self.shared_launch(name);
+                }
                 let before = window_key(&self.scene);
                 let done = foxy_hands::launch(name)?;
                 // Wait for the launched window (or the page in an already open one) to come to the front, so the
@@ -863,7 +1216,7 @@ impl Run<'_> {
                         return Err(Cancelled.into());
                     }
                     if self.look().is_ok() && window_key(&self.scene) != before {
-                        return Ok(done);
+                        return Ok(format!("{done} (verified: \"{}\" is in front)", clip(&self.scene.window_title, 60)));
                     }
                     std::thread::sleep(Duration::from_millis(150));
                 }
@@ -872,7 +1225,10 @@ impl Run<'_> {
             "focus_window" => {
                 let title = a["title"].as_str().ok_or_else(|| anyhow!("focus_window needs a title"))?;
                 self.host.say(&format!("Switching to {title}"));
-                foxy_hands::focus_by_title(title)
+                if self.shared() {
+                    return self.shared_focus(title);
+                }
+                foxy_hands::focus_by_title(title).map(|t| format!("{t} is in front (verified)"))
             }
             "set_value" => {
                 let el = self.element(a)?.ok_or_else(|| anyhow!("set_value needs the id of the element to set"))?;
@@ -905,7 +1261,8 @@ impl Run<'_> {
                         return Ok(page_excerpt(&text, a["offset"].as_u64().unwrap_or(0) as usize));
                     }
                 }
-                let lines = foxy_eyes::ocr(None)?;
+                // The window Foxy works in (it may be behind the user's window: OCR reads what is visible there).
+                let lines = foxy_eyes::ocr((!self.scene.window_rect.is_empty()).then_some(self.scene.window_rect))?;
                 if lines.is_empty() {
                     return Ok("no text found".into());
                 }
@@ -950,12 +1307,17 @@ impl Run<'_> {
                     Ok(format!("waited {secs:.1} s"))
                 }
             }
+            "look" => Ok("the screen table follows".into()),
             "see_screen" => {
                 if !self.vision {
                     return Ok("this model can't read images; use read_text to read the window instead".into());
                 }
                 self.want_shot = true;
-                Ok("a screenshot of the foreground window will be attached after the next screen".into())
+                if let Some(e) = self.element(&json!({ "id": a["zoom"] }))?.filter(|e| !e.hidden && !e.rect.is_empty()) {
+                    self.want_zoom = Some(e.rect.inflate(24));
+                    return Ok(format!("a close-up of {} will be attached after the next screen", label(&e)));
+                }
+                Ok("a screenshot of the window will be attached after the next screen".into())
             }
             "ask_user" => {
                 let q = a["question"].as_str().unwrap_or("Can you tell me more?");
@@ -982,6 +1344,101 @@ mod tests {
         for t in ["Windows 11 Pro, version 24H2.", "12 × 7 = 84.", "Hi Kira! What can I do for you?"] {
             assert!(!sounds_like_intent(t), "{t}");
         }
+    }
+
+    #[test]
+    fn small_talk_skips_the_screen_but_requests_never_do() {
+        for t in ["hi", "Hi!", "hello foxy", "thanks", "thank you so much", "Bonjour", "salut Foxy !", "merci beaucoup", "ça va ?", "how are you?", "good morning", "bye"] {
+            assert!(is_small_talk(t), "{t}");
+        }
+        for t in ["hi open notepad", "bonjour, ouvre la calculatrice", "thanks, now close it", "what's on my screen?", "", "hi what time is it", "salut tu peux fermer chrome"] {
+            assert!(!is_small_talk(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn small_talk_answers_in_its_own_language() {
+        assert_eq!(small_talk_language("salut"), Some("French"));
+        assert_eq!(small_talk_language("merci beaucoup foxy"), Some("French"));
+        assert_eq!(small_talk_language("hi"), Some("English"));
+        assert_eq!(small_talk_language("thanks foxy"), Some("English"));
+        assert_eq!(small_talk_language("foxy"), None);
+    }
+
+    #[test]
+    fn the_reply_language_falls_back_to_the_installers() {
+        assert_eq!(fallback_language(Some("fr")), "French");
+        assert_eq!(fallback_language(Some("pt-BR")), "Brazilian Portuguese");
+        assert_eq!(fallback_language(Some("zh_TW")), "Traditional Chinese");
+        assert_eq!(fallback_language(None), "English");
+        assert_eq!(fallback_language(Some("xx")), "English");
+    }
+
+    #[test]
+    fn only_acting_tools_bring_out_the_cursor() {
+        use std::sync::Mutex;
+        #[derive(Default)]
+        struct Recorder(Mutex<Vec<bool>>);
+        impl Host for Recorder {
+            fn say(&self, _: &str) {}
+            fn pose(&self, _: Pose) {}
+            fn target(&self, _: Rect) {}
+            fn approve(&self, _: &str, _: &str) -> bool {
+                false
+            }
+            fn ask(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn driving(&self, on: bool) {
+                self.0.lock().unwrap().push(on);
+            }
+        }
+        let host = Recorder::default();
+        for tool in ["look", "see_screen", "read_text", "wait", "ask_user", "done"] {
+            assert!(!drive(&host, tool), "{tool}");
+        }
+        assert!(host.0.lock().unwrap().is_empty(), "chat and look-only turns never show the cursor");
+        for tool in ["click", "type_text", "press_keys", "scroll", "set_value", "launch_app"] {
+            assert!(drive(&host, tool), "{tool}");
+        }
+        assert_eq!(host.0.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn batches_stop_when_a_target_changed() {
+        let el = |id: u32, rect: Rect, enabled: bool| Element { id, role: "button".into(), name: "b".into(), runtime_id: format!("r{id}"), rect, enabled, ..Default::default() };
+        let planned = Scene { elements: vec![el(1, Rect::new(0, 0, 100, 40), true), el(2, Rect::new(0, 50, 100, 40), true)], ..Default::default() };
+        let same = planned.clone();
+        assert_eq!(target_changed(&planned, &same, 1), None);
+        let moved = Scene { elements: vec![el(1, Rect::new(0, 200, 100, 40), true), el(2, Rect::new(0, 50, 100, 40), false)], ..Default::default() };
+        assert_eq!(target_changed(&planned, &moved, 1), Some("skipped: target changed; replan"));
+        assert!(target_changed(&planned, &moved, 2).unwrap().contains("disabled"));
+        assert_eq!(target_changed(&planned, &Scene::default(), 1), Some("skipped: target changed; replan"), "gone");
+        assert!((iou(Rect::new(0, 0, 10, 10), Rect::new(5, 0, 10, 10)) - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn marks_skip_big_panes_and_hidden_elements() {
+        let region = Rect::new(0, 0, 1000, 1000);
+        let el = |id: u32, rect: Rect, hidden: bool| Element { id, rect, hidden, ..Default::default() };
+        let scene = Scene { elements: vec![el(1, Rect::new(0, 0, 40, 20), false), el(2, Rect::new(0, 0, 900, 900), false), el(3, Rect::new(0, 0, 40, 20), true)], ..Default::default() };
+        assert_eq!(marks_for(&scene, region), vec![(1, Rect::new(0, 0, 40, 20))]);
+    }
+
+    #[test]
+    fn only_verified_results_skip_the_final_check() {
+        assert!(confirmed("typed 11 characters; verified: the field now shows it exactly"));
+        assert!(confirmed("invoked \"Sept\" through UI Automation; verified: the screen changed"));
+        assert!(!confirmed("pressed ctrl+a with the real keyboard for 66 ms; unverified: nothing visibly changed yet"));
+        assert!(!confirmed("invoked X; unasserted: the call succeeded but nothing visibly changed yet"));
+        assert!(!confirmed("clicked X"));
+    }
+
+    #[test]
+    fn what_the_user_says_meanwhile_reaches_the_model() {
+        let m = interjection_message("  no, the other file ");
+        assert_eq!(m["role"], "user");
+        assert_eq!(m["content"], "The user just said (while you were working): no, the other file");
     }
 
     #[test]

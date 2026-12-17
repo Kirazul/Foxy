@@ -254,6 +254,18 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
+/// The local date and time in words, e.g. "Thursday 17 December 2026, 14:05".
+pub fn local_time() -> String {
+    // SAFETY: no preconditions; fills a plain struct.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const MONTHS: [&str; 12] =
+        ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let day = DAYS.get(usize::from(t.wDayOfWeek)).unwrap_or(&"");
+    let month = MONTHS.get(usize::from(t.wMonth).saturating_sub(1)).unwrap_or(&"");
+    format!("{day} {} {month} {}, {:02}:{:02}", t.wDay, t.wYear, t.wHour, t.wMinute)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

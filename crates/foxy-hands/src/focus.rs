@@ -7,10 +7,11 @@ use anyhow::{Result, anyhow, bail};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SW_RESTORE,
-    SetForegroundWindow, ShowWindow, WS_EX_TOOLWINDOW,
+    BringWindowToTop, EnumWindows, GA_ROOT, GW_ENABLEDPOPUP, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow,
+    GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, SW_RESTORE, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow, WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
 
@@ -66,17 +67,71 @@ pub fn focus_window(hwnd: isize) -> Result<()> {
 /// Focuses the first visible window (front to back) whose title contains `substr`, ignoring case, and returns
 /// its full title.
 pub fn focus_by_title(substr: &str) -> Result<String> {
+    let (h, full) = find_window(substr)?;
+    focus_window(h)?;
+    Ok(full)
+}
+
+/// The first visible window (front to back) of another process whose title contains `substr`, ignoring case:
+/// its handle and full title. Nothing is activated.
+pub fn find_window(substr: &str) -> Result<(isize, String)> {
     let needle = substr.trim().to_lowercase();
     if needle.is_empty() {
         bail!("no window title given");
     }
-    let (h, full) = candidate_windows()
+    candidate_windows()
         .into_iter()
-        .map(|h| (h, title(h)))
+        .map(|h| (h.0 as isize, title(h)))
         .find(|(_, t)| t.to_lowercase().contains(&needle))
-        .ok_or_else(|| anyhow!("no open window has \"{substr}\" in its title"))?;
-    focus_window(h.0 as isize)?;
-    Ok(full)
+        .ok_or_else(|| anyhow!("no open window has \"{substr}\" in its title"))
+}
+
+/// Restores a minimised window without activating it, so Foxy can work in it while the user's window stays in
+/// front.
+pub fn show_in_background(hwnd: isize) {
+    let h = HWND(hwnd as *mut c_void);
+    // SAFETY: both calls accept any handle value.
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+/// True when `hwnd` is (still) a window.
+pub fn is_window(hwnd: isize) -> bool {
+    // SAFETY: IsWindow accepts any handle value.
+    hwnd != 0 && unsafe { IsWindow(Some(HWND(hwnd as *mut c_void))) }.as_bool()
+}
+
+/// The window's owner (a dialog's main window), 0 if none.
+pub fn owner_window(hwnd: isize) -> isize {
+    // SAFETY: GetWindow accepts any handle value.
+    unsafe { GetWindow(HWND(hwnd as *mut c_void), GW_OWNER) }.map_or(0, |h| h.0 as isize)
+}
+
+/// The modal dialog in front of a window: when `hwnd` is disabled (a dialog blocks it), its enabled, visible
+/// owned popup; else None.
+pub fn modal_dialog(hwnd: isize) -> Option<isize> {
+    let h = HWND(hwnd as *mut c_void);
+    // SAFETY: all calls accept any handle value.
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() || IsWindowEnabled(h).as_bool() {
+            return None;
+        }
+        let popup = GetWindow(h, GW_ENABLEDPOPUP).ok()?;
+        (popup != h && IsWindowVisible(popup).as_bool()).then_some(popup.0 as isize)
+    }
+}
+
+/// The top-level window in front (its root, never a child), 0 if none.
+pub fn foreground_top() -> isize {
+    crate::input::foreground_root().0 as isize
+}
+
+/// The visible, titled top-level windows of other processes, front to back, as handles.
+pub fn top_windows() -> Vec<isize> {
+    candidate_windows().into_iter().map(|h| h.0 as isize).collect()
 }
 
 fn is_front(h: HWND) -> bool {
@@ -154,5 +209,8 @@ mod tests {
             assert_ne!(window_process_id(fg), 0);
         }
         assert_eq!(window_process_id(0x1), 0);
+        assert!(!is_window(0) && !is_window(0x1));
+        assert_eq!(modal_dialog(0x1), None);
+        assert!(find_window("  ").is_err());
     }
 }

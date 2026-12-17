@@ -1,10 +1,15 @@
 //! Foxy's orange cursor (`brand/foxy/cursor.svg`), drawn procedurally at the screen's DPI.
 //!
-//! While Foxy works there is ONE cursor on screen: Windows' own pointer shapes (arrow, I-beam, hand, …) all become
-//! Foxy's orange arrow, and a click-through overlay window adds a soft halo, a ripple on every click and a name
-//! tag saying what he is doing ("Foxy · Clicking Send"). The user's pointer comes back as soon as the task ends, they take over, or Foxy exits
-//! (also from the panic hook, and at every start in case a previous run was killed). The overlay is excluded
-//! from screen capture so Foxy's own screenshots stay clean.
+//! While Foxy works, a click-through overlay window shows where he is acting: a crisp orange arrow and a small name
+//! tag saying what he is doing ("Foxy · Clicking Send"), with a brief, subtle ring on each of his clicks. No halo,
+//! no glow. The user's own pointer is never changed:
+//! - with the shared cursor (`FOXY_SHARED_CURSOR`, the default) the overlay draws Foxy's own arrow at his own
+//!   position (`foxy_core::ghost`), gliding from target to target while the user's pointer stays theirs;
+//! - without it Foxy moves the real pointer, and the overlay only adds the name tag next to it.
+//!
+//! The overlay is excluded from screen capture (unless `FOXY_SHOW_IN_CAPTURE=1`) so Foxy's own screenshots stay
+//! clean. Older versions swapped the system pointer shapes; [`restore_system_cursors`] still reloads the user's
+//! scheme at start and exit in case such a version was killed mid-task.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,6 +19,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, HICON, ICONINFO, SPI_SETCURSORS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
+
+pub use overlay::Standalone;
 
 use crate::assets::Image;
 
@@ -194,13 +201,9 @@ pub fn make_icon(img: &Image, hotspot: Option<(u32, u32)>) -> Option<HICON> {
     }
 }
 
-/// Turn the pointer into Foxy's cursor (call on the UI thread). Returns false if the overlay could not
-/// be created (the pointer then stays as it is).
+/// Show Foxy's cursor overlay (call on the UI thread). Returns false if it could not be created.
 pub fn apply_skin() -> bool {
     let ok = overlay::show();
-    if ok {
-        use_foxy_pointer();
-    }
     SKIN_ON.store(ok, Ordering::SeqCst);
     ok
 }
@@ -212,31 +215,14 @@ pub fn on_log(line: &str) {
     }
 }
 
-/// Swap every standard pointer shape (arrow, I-beam, hand, …) for Foxy's orange arrow, so there is exactly one
-/// cursor on screen while he drives and it moves at the hardware rate, with no lag. If Foxy is killed before
-/// `restore_system_cursors` runs, the pointer stays usable (just orange) until his next start or sign-in.
-fn use_foxy_pointer() {
-    use windows::Win32::UI::HiDpi::GetDpiForSystem;
-    use windows::Win32::UI::WindowsAndMessaging::{CopyIcon, DestroyIcon, HCURSOR, SYSTEM_CURSOR_ID, SetSystemCursor};
-    // SAFETY: no arguments; returns the system DPI.
-    let size = crate::win::scale(32.0, unsafe { GetDpiForSystem() });
-    let hot = (HOTSPOT * size as f32 / 32.0).round() as u32;
-    let Some(icon) = make_icon(&render(size), Some((hot, hot))) else { return };
-    // OCR_NORMAL, IBEAM, WAIT, CROSS, UP, SIZENWSE, SIZENESW, SIZEWE, SIZENS, SIZEALL, NO, HAND, APPSTARTING, HELP.
-    for id in [32512u32, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651] {
-        // SAFETY: SetSystemCursor takes ownership of (and later destroys) its handle, so each shape gets a copy.
-        unsafe {
-            if let Ok(copy) = CopyIcon(icon) {
-                let _ = SetSystemCursor(HCURSOR(copy.0), SYSTEM_CURSOR_ID(id));
-            }
-        }
-    }
-    // SAFETY: our own icon, no longer used.
-    let _ = unsafe { DestroyIcon(icon) };
+/// Foxy's cursor overlay on its own thread, for hosts without Foxy's UI (the command line). Hidden and gone on drop.
+pub fn standalone() -> Option<Standalone> {
+    overlay::Standalone::start()
 }
 
-/// Give the user their own pointer back: hide Foxy's overlay and reload the user's cursor scheme. Safe to call
-/// from any thread and at any time (Foxy calls it at start, on exit and from the panic hook).
+/// Hide Foxy's overlay and reload the user's cursor scheme (harmless: Foxy no longer changes it, but an older
+/// version killed mid-task may have). Safe to call from any thread and at any time (Foxy calls it at start, on
+/// exit and from the panic hook).
 pub fn restore_system_cursors() {
     SKIN_ON.store(false, Ordering::SeqCst);
     overlay::hide_from_any_thread();
@@ -252,11 +238,12 @@ mod overlay {
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::HiDpi::GetDpiForSystem;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, HWND_TOPMOST, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW, SetTimer,
-        SetWindowPos, ShowWindowAsync, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_EX_TRANSPARENT, WS_POPUP,
+        DefWindowProcW, DispatchMessageW, GetMessageW, HWND_TOPMOST, KillTimer, MSG, PostThreadMessageW, SW_HIDE,
+        SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetTimer, SetWindowPos,
+        ShowWindowAsync, TranslateMessage, WM_QUIT, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     use crate::assets::Image;
@@ -266,7 +253,8 @@ mod overlay {
     const TIMER: usize = 7;
     /// About 60 frames a second (Windows rounds timers to its tick, ~15.6 ms, at worst).
     const FRAME_MS: u32 = 8;
-    const RIPPLE_MS: f32 = 380.0;
+    /// Foxy's click ring: brief and light.
+    const RIPPLE_MS: f32 = 150.0;
 
     struct Overlay {
         hwnd: HWND,
@@ -275,9 +263,15 @@ mod overlay {
         size: i32,
         hot: i32,
         arrow: Image,
+        /// The arrow's tip inside `arrow`, in pixels.
+        tip: i32,
+        /// Foxy's own pointer (shared cursor): draw the arrow at his position. Else follow the real pointer.
+        ghost: bool,
+        /// Shown on screen (with the shared cursor it hides while Foxy's pointer has no position).
+        visible: bool,
         last: (i32, i32),
         ripple: Option<Instant>,
-        buttons: bool,
+        presses: u32,
         frames: u32,
         /// The name tag: "Foxy" or "Foxy · <current step>".
         label: String,
@@ -306,9 +300,12 @@ mod overlay {
             size: 0,
             hot: 0,
             arrow: Image::new(1, 1),
+            tip: 0,
+            ghost: false,
+            visible: false,
             last: (i32::MIN, i32::MIN),
             ripple: None,
-            buttons: false,
+            presses: 0,
             frames: 0,
             label: String::new(),
             font: None,
@@ -328,7 +325,8 @@ mod overlay {
             self.font = Some(win::Font::ui(12.0, 600, dpi));
             let arrow = win::scale(30.0, dpi);
             self.arrow = super::render(arrow);
-            // Room for the halo and the click ripple around the hotspot.
+            self.tip = (super::HOTSPOT * arrow as f32 / 32.0).round() as i32;
+            // Room for the click ring around the hotspot.
             self.hot = win::scale(26.0, dpi);
             self.size = self.hot + arrow + win::scale(6.0, dpi);
         }
@@ -342,14 +340,14 @@ mod overlay {
             {
                 let px = dib.px();
                 gfx::clear_transparent(px);
-                // A soft halo so the cursor is easy to find on any background.
-                let r = win::scale(15.0, self.dpi) as f32;
-                gfx::fill_circle(px, w, h, cx, cy, r, theme::ACCENT, 0.16);
-                gfx::fill_circle(px, w, h, cx, cy, r * 0.55, theme::ACCENT, 0.14);
                 if let Some(t) = self.ripple {
                     let k = (t.elapsed().as_millis() as f32 / RIPPLE_MS).min(1.0);
-                    let rr = win::scale(6.0, self.dpi) as f32 + win::scale(18.0, self.dpi) as f32 * k;
-                    gfx::stroke_circle(px, w, h, cx, cy, rr, win::scale(2.5, self.dpi) as f32, theme::ACCENT, 0.9 * (1.0 - k));
+                    let rr = win::scale(4.0, self.dpi) as f32 + win::scale(10.0, self.dpi) as f32 * k;
+                    gfx::stroke_circle(px, w, h, cx, cy, rr, win::scale(1.5, self.dpi) as f32, theme::ACCENT, 0.55 * (1.0 - k));
+                }
+                if self.ghost {
+                    // Foxy's own arrow, its tip on his position (the user's pointer is drawn by Windows as usual).
+                    gfx::blit(px, w, h, &self.arrow, self.hot - self.tip, self.hot - self.tip, 255);
                 }
             }
             // The name tag, just below-right of the arrow (an opaque orange pill with white text).
@@ -381,14 +379,44 @@ mod overlay {
             dib.present(self.hwnd, x - self.hot, y - self.hot, 255);
         }
 
+        /// Show or hide the window (it hides while Foxy's own pointer has no position).
+        fn set_visible(&mut self, on: bool) {
+            if on == self.visible {
+                return;
+            }
+            self.visible = on;
+            let flag = if on { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+            // SAFETY: our own window.
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | flag);
+            }
+        }
+
+        /// Where to draw and whether a click just happened: Foxy's own pointer, or the real one.
+        fn position(&mut self) -> Option<((i32, i32), bool)> {
+            if self.ghost {
+                let f = foxy_core::ghost::frame()?;
+                let pressed = f.presses != self.presses;
+                self.presses = f.presses;
+                return Some(((f.x, f.y), pressed));
+            }
+            // The real pointer: no ring, since a click there may be the user's own.
+            Some((win::cursor_pos(), false))
+        }
+
         fn tick(&mut self) {
-            let (x, y) = win::cursor_pos();
-            // SAFETY: plain key-state queries.
-            let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 };
-            if down && !self.buttons {
+            let Some(((x, y), pressed)) = self.position() else {
+                self.set_visible(false);
+                return;
+            };
+            if pressed {
                 self.ripple = Some(Instant::now());
             }
-            self.buttons = down;
+            if !self.visible {
+                self.last = (x, y);
+                self.draw();
+                self.set_visible(true);
+            }
             let rippling = self.ripple.is_some_and(|t| t.elapsed().as_millis() as f32 <= RIPPLE_MS);
             if !rippling && self.ripple.is_some() {
                 self.ripple = None;
@@ -439,13 +467,15 @@ mod overlay {
             }
             let Some(o) = s.as_mut() else { return false };
             o.fit_dpi();
-            o.last = win::cursor_pos();
+            o.ghost = foxy_core::ghost::enabled();
+            o.presses = foxy_core::ghost::frame().map_or(0, |f| f.presses);
             o.ripple = None;
             o.label.clear();
-            o.draw();
+            // Shown by the first tick that has a position (at once for the real pointer).
+            o.visible = true;
+            o.set_visible(false);
             // SAFETY: our own window and timer.
             unsafe {
-                let _ = SetWindowPos(o.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE);
                 SetTimer(Some(o.hwnd), TIMER, FRAME_MS, None);
             }
             true
@@ -454,6 +484,13 @@ mod overlay {
 
     /// Hide from any thread: ShowWindowAsync never waits on the UI thread.
     pub fn hide_from_any_thread() {
+        STATE.with(|s| {
+            if let Ok(mut s) = s.try_borrow_mut()
+                && let Some(o) = s.as_mut()
+            {
+                o.visible = false;
+            }
+        });
         let raw = HWND_ANY.load(Ordering::SeqCst);
         if raw != 0 {
             let hwnd = HWND(raw as *mut _);
@@ -461,6 +498,49 @@ mod overlay {
             unsafe {
                 let _ = ShowWindowAsync(hwnd, SW_HIDE);
                 let _ = KillTimer(Some(hwnd), TIMER);
+            }
+        }
+    }
+
+    /// The overlay on a thread of its own (see [`super::standalone`]).
+    pub struct Standalone {
+        thread: u32,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Standalone {
+        pub fn start() -> Option<Standalone> {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let handle = std::thread::Builder::new()
+                .name("foxy-cursor".into())
+                .spawn(move || {
+                    // SAFETY: plain query of this thread's id.
+                    let id = unsafe { GetCurrentThreadId() };
+                    let _ = tx.send(show().then_some(id));
+                    let mut msg = MSG::default();
+                    // SAFETY: standard message loop on this thread; ends on WM_QUIT.
+                    unsafe {
+                        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                            let _ = TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                    }
+                    hide_from_any_thread();
+                })
+                .ok()?;
+            match rx.recv() {
+                Ok(Some(thread)) => Some(Standalone { thread, handle: Some(handle) }),
+                _ => None,
+            }
+        }
+    }
+
+    impl Drop for Standalone {
+        fn drop(&mut self) {
+            // SAFETY: asks our own thread to leave its message loop.
+            let _ = unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
             }
         }
     }

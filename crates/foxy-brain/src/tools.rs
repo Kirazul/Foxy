@@ -21,11 +21,14 @@ pub fn schema() -> Value {
             "x": { "type": "integer" }, "y": { "type": "integer" },
             "image_x": { "type": "integer" }, "image_y": { "type": "integer" },
             "button": { "type": "string", "enum": ["left", "right", "middle"] },
-            "double": { "type": "boolean" }
+            "double": { "type": "boolean" },
+            "modifiers": { "type": "string", "description": "keys held during the click, e.g. \"ctrl\", \"shift\", \"ctrl+shift\" (one atomic click: nothing stays held)" }
         }), &[]),
-        tool("type_text", "Type text. If id is given, click that element first. Use \\n for Enter.", json!({
+        tool("type_text", "Type text into a field (id) or the focused one. Use \\n for Enter. The result says if the \
+            field was read back (verified).", json!({
             "text": { "type": "string" },
-            "id": { "type": "integer" }
+            "id": { "type": "integer" },
+            "paste": { "type": "boolean", "description": "paste it through the clipboard (restored after): use for long text, over ~200 characters" }
         }), &["text"]),
         tool("press_keys", "Press keys or shortcuts, e.g. \"enter\", \"ctrl+s\", \"alt+f4\", \"ctrl+l\". Space-separated for a sequence.", json!({
             "keys": { "type": "string" }
@@ -53,8 +56,13 @@ pub fn schema() -> Value {
             Long pages come in parts: pass the offset it gives to read on.", json!({
             "offset": { "type": "integer", "description": "character to start from (default 0)" }
         }), &[]),
-        tool("see_screen", "Attach a screenshot of the foreground window to the next screen, to look at what the \
-            element table can't show (canvases, games, images, layout, colours).", json!({}), &[]),
+        tool("look", "Read the element table of the window you work in (cheap, no picture). Call it first when the \
+            request is about what is on screen or you need element ids; acting tools bring the new screen anyway.", json!({}), &[]),
+        tool("see_screen", "Attach a screenshot of the window you work in to the next screen, to look at what the \
+            element table can't show (canvases, games, images, layout, colours). Boxes on it are numbered with element \
+            ids. zoom with an id crops around that element at full resolution.", json!({
+            "zoom": { "type": "integer", "description": "element id to look at closely" }
+        }), &[]),
         tool("wait", "Wait for something: a number of seconds, or (better) until some text appears on screen, e.g. \
             after starting a slow app, loading a page or a download.", json!({
             "seconds": { "type": "number" },
@@ -65,11 +73,17 @@ pub fn schema() -> Value {
             "question": { "type": "string" }
         }), &["question"]),
         tool("done", "Finish the task, or answer right away when the request needs no action on the PC. The summary is shown in Foxy's speech bubble: the result or the answer to the \
-            user's question in 1-2 short, plain sentences in the language of the user's request (not the screen's); no markdown, no lists, no \"Done.\" prefix.", json!({
+            user's question in 1-2 short, plain sentences in the language of the user's latest message (never the screen's); no markdown, no lists, no \"Done.\" prefix.", json!({
             "summary": { "type": "string", "description": "e.g. \"12 × 7 = 84.\" or \"Bluetooth is now on.\"" },
             "success": { "type": "boolean", "description": "false if the task could not be completed" }
         }), &["summary", "success"]),
     ])
+}
+
+/// The only tool for small talk ("hi", "thanks"): Foxy answers in words and never touches the screen.
+pub fn chat_schema() -> Value {
+    let all = schema();
+    Value::Array(all.as_array().into_iter().flatten().filter(|t| t["function"]["name"] == "done").cloned().collect())
 }
 
 #[cfg(test)]
@@ -79,6 +93,11 @@ mod tests {
         let s = super::schema();
         let names: Vec<&str> = s.as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"click") && names.contains(&"done") && names.contains(&"see_screen"));
+        let props = |name: &str| s.as_array().unwrap().iter().find(|t| t["function"]["name"] == name).unwrap()["function"]["parameters"]["properties"].clone();
+        assert!(props("click")["modifiers"].is_object() && props("type_text")["paste"].is_object());
+        assert!(names.contains(&"look"));
+        let chat = super::chat_schema();
+        assert_eq!(chat.as_array().unwrap().len(), 1, "small talk gets the done tool only");
         assert!(names.contains(&"set_value") && names.contains(&"read_text"));
         for t in s.as_array().unwrap() {
             assert_eq!(t["function"]["parameters"]["type"], "object");

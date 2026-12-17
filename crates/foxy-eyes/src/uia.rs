@@ -14,9 +14,13 @@ use windows::Win32::System::Variant::{VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_BS
 use windows::Win32::UI::Accessibility::{
     AutomationElementMode_None, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
     IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationElement3,
-    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationRangeValuePattern,
-    IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, ToggleState_Off, ToggleState_On, TreeScope_Subtree,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
+    IUIAutomationRangeValuePattern, IUIAutomationScrollItemPattern, IUIAutomationScrollPattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
+    ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement, TextPatternRangeEndpoint_End,
+    TextPatternRangeEndpoint_Start, ToggleState_Off, ToggleState_On, TreeScope_Subtree,
+    UIA_IsScrollPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId, UIA_ScrollPatternId,
+    UIA_ScrollVerticallyScrollablePropertyId,
     UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
     UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId,
     UIA_HeadingLevelPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
@@ -52,8 +56,23 @@ const MAX_VISITED: usize = 20_000;
 const RENUDGE_AFTER: Duration = Duration::from_secs(5);
 /// After waking a Chromium widget for the first time, how long to wait at most for its web page to show up.
 const WAKE_WAIT: Duration = Duration::from_millis(600);
+/// UIA's "don't scroll this axis" value for `SetScrollPercent`.
+const NO_SCROLL: f64 = -1.0;
+/// Small scroll steps (lines) per wheel notch, as Windows scrolls by default.
+const LINES_PER_NOTCH: i32 = 3;
 /// UIA `HeadingLevel_None`; levels 1-9 are the next ids.
 const HEADING_LEVEL_NONE: i32 = 80050;
+
+/// What [`Eyes::insert_text`] found after setting the field's value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Inserted {
+    /// The field now holds exactly the text with the new part inserted.
+    Done,
+    /// The field still holds its old text: nothing happened, another way may be tried safely.
+    Unchanged,
+    /// The field holds something else (the app reformatted or partly refused it): this text.
+    Other(String),
+}
 
 /// Options for [`Eyes::snapshot`].
 #[derive(Clone, Copy, Debug)]
@@ -336,8 +355,19 @@ impl Eyes {
         unsafe { self.live(e)?.SetFocus() }.map_err(|err| anyhow!("could not focus #{}: {}", e.id, err.message()))
     }
 
-    /// Activates an element through UI Automation, for elements the mouse can't reach (no area on screen): invoke,
-    /// else toggle, select, or open/close. Returns what was done.
+    /// The top-level window of the latest snapshot (0 before the first).
+    pub fn window(&self) -> isize {
+        self.window
+    }
+
+    /// The Win32 window behind an element (classic controls have their own), 0 when it has none.
+    pub fn native_window(&self, e: &Element) -> isize {
+        // SAFETY: reading a current property of a live element.
+        self.live(e).ok().and_then(|el| unsafe { el.CurrentNativeWindowHandle() }.ok()).map_or(0, |h| h.0 as isize)
+    }
+
+    /// Activates an element through UI Automation, without the mouse (also for elements with no area on screen):
+    /// invoke, else toggle, select, open/close, or its default action. Returns what was done.
     pub fn invoke(&self, e: &Element) -> Result<String> {
         let el = self.live(e)?;
         // SAFETY: plain COM calls on a live element; patterns are only used when the element provides them.
@@ -362,8 +392,125 @@ impl Eyes {
                 p.Collapse()?;
                 return Ok("collapsed".into());
             }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)
+                && p.CurrentDefaultAction().is_ok_and(|a| !a.is_empty())
+            {
+                p.DoDefaultAction()?;
+                return Ok("activated".into());
+            }
         }
         bail!("element #{} can't be activated without the mouse", e.id)
+    }
+
+    /// Types `text` into a field through its UI Automation value, without the mouse, the keyboard or the window in
+    /// front: inserted at the caret (replacing the selection) when the field has the keyboard focus and tells where
+    /// the caret is, else at the end, like typing after clicking into it. Then reads the value back.
+    /// Fails for fields with no settable value (read-only, rich editors).
+    pub fn insert_text(&self, e: &Element, text: &str) -> Result<Inserted> {
+        let el = self.live(e)?;
+        // SAFETY: plain COM calls on a live element; patterns are only used when the element provides them.
+        unsafe {
+            let field = el
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .map_err(|_| anyhow!("element #{} takes no text value", e.id))?;
+            if field.CurrentIsReadOnly().is_ok_and(|r| r.as_bool()) {
+                bail!("element #{} is read-only", e.id);
+            }
+            let old = String::from_utf16_lossy(&field.CurrentValue()?);
+            let focused = el.CurrentHasKeyboardFocus().is_ok_and(|f| f.as_bool());
+            let caret = if focused { selection_in(&el, &old) } else { None };
+            let new = splice(&old, caret, text);
+            field.SetValue(&BSTR::from(new.as_str())).map_err(|err| anyhow!("the field refused the text: {}", err.message()))?;
+            std::thread::sleep(Duration::from_millis(30));
+            let now = field.CurrentValue().map(|b| String::from_utf16_lossy(&b)).unwrap_or_default();
+            Ok(judge(&old, &new, &now))
+        }
+    }
+
+    /// Scrolls through UI Automation by `notches` wheel notches (positive = down): the scrollable area holding `e`,
+    /// or the window's largest one. Returns the vertical position before and after, in percent; an error when
+    /// there is nothing UI Automation can scroll.
+    pub fn scroll(&self, e: Option<&Element>, notches: i32) -> Result<(f64, f64)> {
+        let (area, height) = match e {
+            Some(e) => self.scroll_parent(e)?,
+            None => self.main_scroll_area()?,
+        };
+        // SAFETY: plain COM calls on a live element that provides the pattern.
+        unsafe {
+            let p = area.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)?;
+            let before = p.CurrentVerticalScrollPercent()?;
+            let step = if notches > 0 { ScrollAmount_SmallIncrement } else { ScrollAmount_SmallDecrement };
+            let lines = (0..notches.abs() * LINES_PER_NOTCH).try_for_each(|_| p.Scroll(ScrollAmount_NoAmount, step));
+            if lines.is_err() {
+                // Some apps (web pages) only take a position: one notch is about 100 px of content.
+                let view = p.CurrentVerticalViewSize().unwrap_or(100.0);
+                let target = (before + notches as f64 * notch_percent(view, height)).clamp(0.0, 100.0);
+                p.SetScrollPercent(NO_SCROLL, target)?;
+            }
+            let after = p.CurrentVerticalScrollPercent().unwrap_or(before);
+            Ok((before, after))
+        }
+    }
+
+    /// The nearest element holding `e` (or `e` itself) that scrolls vertically, with its height in pixels.
+    fn scroll_parent(&self, e: &Element) -> Result<(IUIAutomationElement, i32)> {
+        // SAFETY: plain COM calls on live interfaces.
+        unsafe {
+            let walker = self.automation.ControlViewWalker()?;
+            let mut cur = self.live(e)?;
+            for _ in 0..24 {
+                if let Ok(p) = cur.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
+                    && p.CurrentVerticallyScrollable().is_ok_and(|v| v.as_bool())
+                {
+                    let h = cur.CurrentBoundingRectangle().map(|r| r.bottom - r.top).unwrap_or(0);
+                    return Ok((cur, h));
+                }
+                match walker.GetParentElement(&cur) {
+                    Ok(parent) => cur = parent,
+                    Err(_) => break,
+                }
+            }
+        }
+        bail!("nothing around element #{} scrolls through UI Automation", e.id)
+    }
+
+    /// The largest vertically scrollable element of the latest snapshot's window, with its height in pixels.
+    fn main_scroll_area(&self) -> Result<(IUIAutomationElement, i32)> {
+        // SAFETY: plain COM calls on live interfaces; VARIANTs are cleared after use.
+        unsafe {
+            let mut yes = VARIANT::from(true);
+            let scrollable = self.automation.CreatePropertyCondition(UIA_IsScrollPatternAvailablePropertyId, &yes);
+            let vertical = self.automation.CreatePropertyCondition(UIA_ScrollVerticallyScrollablePropertyId, &yes);
+            clear(&mut yes);
+            let condition = self.automation.CreateAndCondition(&scrollable?, &vertical?)?;
+            let request = self.automation.CreateCacheRequest()?;
+            request.AddProperty(UIA_BoundingRectanglePropertyId)?;
+            request.SetTreeScope(TreeScope_Subtree)?;
+            request.SetTreeFilter(&condition)?;
+            let root = self.automation.ElementFromHandleBuildCache(hwnd(self.window), &request)?;
+            let mut best: Option<(IUIAutomationElement, i64, i32)> = None;
+            let mut stack = vec![root];
+            while let Some(el) = stack.pop() {
+                if let Ok(r) = el.CachedBoundingRectangle() {
+                    let (w, h) = ((r.right - r.left) as i64, r.bottom - r.top);
+                    let is_area = el.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId).is_ok();
+                    if is_area && w * h as i64 > best.as_ref().map_or(0, |b| b.1) {
+                        best = Some((el.clone(), w * h as i64, h));
+                    }
+                }
+                if let Ok(children) = el.GetCachedChildren() {
+                    for i in 0..children.Length().unwrap_or(0) {
+                        if let Ok(c) = children.GetElement(i) {
+                            stack.push(c);
+                        }
+                    }
+                }
+                if stack.len() > MAX_VISITED {
+                    break;
+                }
+            }
+            best.map(|(el, _, h)| (el, h)).ok_or_else(|| anyhow!("nothing in this window scrolls through UI Automation"))
+        }
     }
 
     /// The whole text of a document (a web page, including what is scrolled out of view), at most `max` characters.
@@ -531,6 +678,65 @@ fn toggle_word(state: i32) -> &'static str {
     } else {
         "mixed"
     }
+}
+
+/// The selection of a focused text field as UTF-16 offsets into `value` (start, end), from its text pattern. None
+/// when the field has no text pattern, no single selection, or its text differs from `value`.
+fn selection_in(el: &IUIAutomationElement, value: &str) -> Option<(usize, usize)> {
+    // SAFETY: plain COM calls on a live element and the ranges it returns.
+    unsafe {
+        let tp = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?;
+        let doc = tp.DocumentRange().ok()?;
+        if !same_text(&String::from_utf16_lossy(&doc.GetText(-1).ok()?), value) {
+            return None;
+        }
+        let sel = tp.GetSelection().ok()?;
+        if sel.Length().ok()? != 1 {
+            return None;
+        }
+        let range = sel.GetElement(0).ok()?;
+        let before = doc.Clone().ok()?;
+        before.MoveEndpointByRange(TextPatternRangeEndpoint_End, &range, TextPatternRangeEndpoint_Start).ok()?;
+        let start = before.GetText(-1).ok()?.len();
+        let len = range.GetText(-1).ok()?.len();
+        Some((start, start + len))
+    }
+}
+
+/// Equal up to line endings ("\r\n", "\r" and "\n" are one line break).
+fn same_text(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+    norm(a) == norm(b)
+}
+
+/// `old` with `text` put over the UTF-16 range `caret` (start, end), or at the end without one.
+pub(crate) fn splice(old: &str, caret: Option<(usize, usize)>, text: &str) -> String {
+    let units: Vec<u16> = old.encode_utf16().collect();
+    let (start, end) = caret.map_or((units.len(), units.len()), |(s, e)| (s.min(units.len()), e.clamp(s.min(units.len()), units.len())));
+    let mut out = String::from_utf16_lossy(&units[..start]);
+    out.push_str(text);
+    out.push_str(&String::from_utf16_lossy(&units[end..]));
+    out
+}
+
+/// Compares the field after setting it with what was wanted and what was there before.
+pub(crate) fn judge(old: &str, wanted: &str, now: &str) -> Inserted {
+    if same_text(now, wanted) {
+        Inserted::Done
+    } else if same_text(now, old) {
+        Inserted::Unchanged
+    } else {
+        Inserted::Other(now.to_string())
+    }
+}
+
+/// How many percent of a scrollable area one wheel notch (~100 px) moves, given the visible share of the content
+/// (`view`, percent) and the visible height in pixels.
+pub(crate) fn notch_percent(view: f64, height: i32) -> f64 {
+    let view = view.clamp(0.1, 100.0);
+    let height = height.max(100) as f64;
+    let content = height * 100.0 / view;
+    if content <= height + 1.0 { 0.0 } else { (100.0 * 100.0 / (content - height)).min(100.0) }
 }
 
 /// A number typed by a person or a model: "40", "40%", "2,5", "-3", or a time "1:30" / "1:02:03" in seconds.
@@ -799,6 +1005,30 @@ mod tests {
         assert_eq!(parse_number("loud"), None);
         assert_eq!(parse_number("NaN"), None);
         assert_eq!(parse_number("1:x"), None);
+    }
+
+    #[test]
+    fn text_goes_in_at_the_caret_or_the_end() {
+        assert_eq!(splice("hello", None, " world"), "hello world");
+        assert_eq!(splice("hello", Some((0, 0)), ">"), ">hello");
+        assert_eq!(splice("hello", Some((1, 4)), "ipp"), "hippo", "a selection is replaced");
+        assert_eq!(splice("héllo🦊", Some((7, 7)), "!"), "héllo🦊!", "offsets are UTF-16 units");
+        assert_eq!(splice("ab", Some((9, 12)), "c"), "abc", "out-of-range offsets clamp");
+    }
+
+    #[test]
+    fn read_back_decides_the_outcome() {
+        assert_eq!(judge("a", "ab", "ab"), Inserted::Done);
+        assert_eq!(judge("a", "a\nb", "a\r\nb"), Inserted::Done, "line endings don't matter");
+        assert_eq!(judge("a", "ab", "a"), Inserted::Unchanged);
+        assert_eq!(judge("a", "ab", "AB"), Inserted::Other("AB".into()));
+    }
+
+    #[test]
+    fn a_notch_scrolls_about_100_px() {
+        // 1000 px visible of 4000 px content: 3000 px of travel, 100 px is 3.3%.
+        assert!((notch_percent(25.0, 1000) - 3.333).abs() < 0.01);
+        assert_eq!(notch_percent(100.0, 800), 0.0, "everything is visible");
     }
 
     #[test]

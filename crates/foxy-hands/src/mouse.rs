@@ -11,7 +11,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use crate::Button;
-use crate::input::{FineTimer, check, cursor_pos, mouse, normalize, pause, random, random_between, send, virtual_screen};
+use windows::Win32::UI::Input::KeyboardAndMouse::INPUT;
+
+use crate::input::{
+    FineTimer, check, cursor_pos, mouse, normalize, pause, random, random_between, send, virtual_screen, vk_event,
+};
 
 /// Time between path points.
 const STEP_MS: f64 = 8.0;
@@ -54,13 +58,44 @@ pub fn move_to(x: i32, y: i32, cancel: &AtomicBool) -> Result<()> {
 
 /// Moves to (x, y) and clicks `count` times (2 = double-click).
 pub fn click(x: i32, y: i32, button: Button, count: u8, cancel: &AtomicBool) -> Result<()> {
+    click_with(x, y, button, count, &[], cancel)
+}
+
+/// Like [`click`], holding `mods` (ctrl+click opens a link in a new tab, shift+click selects a range). With
+/// modifiers each click is one `SendInput` batch (modifiers down, button down and up, modifiers up), so a
+/// modifier can never stay stuck.
+pub fn click_with(x: i32, y: i32, button: Button, count: u8, mods: &[Modifier], cancel: &AtomicBool) -> Result<()> {
     move_to(x, y, cancel)?;
+    press_button(button, count, mods, true, cancel)
+}
+
+/// Clicks at (x, y) at once, without a visible path: for a borrowed mouse, where Foxy's own pointer shows the
+/// motion and the user's pointer goes back right after.
+pub fn click_now(x: i32, y: i32, button: Button, count: u8, mods: &[Modifier], cancel: &AtomicBool) -> Result<()> {
+    check(cancel)?;
+    move_abs(x, y, virtual_screen())?;
+    press_button(button, count, mods, false, cancel)
+}
+
+/// Turns the wheel at (x, y) at once (see [`click_now`]), `notches` times (positive scrolls down).
+pub fn scroll_now(x: i32, y: i32, notches: i32, cancel: &AtomicBool) -> Result<()> {
+    check(cancel)?;
+    move_abs(x, y, virtual_screen())?;
+    wheel(notches, cancel)
+}
+
+/// `count` clicks where the cursor is. `human` holds each click 30-60 ms; otherwise a click is a single batch.
+fn press_button(button: Button, count: u8, mods: &[Modifier], human: bool, cancel: &AtomicBool) -> Result<()> {
     let (down, up) = button_flags(button);
     for i in 0..count.max(1) {
         if i > 0 {
             pause(MULTI_CLICK_GAP_MS, cancel)?;
         }
         check(cancel)?;
+        if !mods.is_empty() || !human {
+            send(&click_batch(down, up, mods))?;
+            continue;
+        }
         send(&[mouse(down, 0, 0, 0)])?;
         // The button is down: release it even if cancelled while holding.
         let held = pause(random_between(30, 60), cancel);
@@ -68,6 +103,50 @@ pub fn click(x: i32, y: i32, button: Button, count: u8, cancel: &AtomicBool) -> 
         held?;
     }
     Ok(())
+}
+
+/// Modifiers down, button down and up, modifiers up (in reverse), as one batch of tagged events.
+pub(crate) fn click_batch(down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS, mods: &[Modifier]) -> Vec<INPUT> {
+    let mut events: Vec<INPUT> = mods.iter().map(|m| vk_event(m.vk(), false, false)).collect();
+    events.push(mouse(down, 0, 0, 0));
+    events.push(mouse(up, 0, 0, 0));
+    events.extend(mods.iter().rev().map(|m| vk_event(m.vk(), false, true)));
+    events
+}
+
+/// A key held during a click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modifier {
+    Ctrl,
+    Shift,
+    Alt,
+}
+
+impl Modifier {
+    fn vk(self) -> u16 {
+        match self {
+            Modifier::Shift => 0x10,
+            Modifier::Ctrl => 0x11,
+            Modifier::Alt => 0x12,
+        }
+    }
+
+    /// "ctrl", "shift+ctrl", "Alt": each named once. Anything else is an error that names the bad part.
+    pub fn parse(s: &str) -> Result<Vec<Modifier>> {
+        let mut out = Vec::new();
+        for part in s.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+            let m = match part.to_ascii_lowercase().as_str() {
+                "ctrl" | "control" => Modifier::Ctrl,
+                "shift" => Modifier::Shift,
+                "alt" => Modifier::Alt,
+                _ => anyhow::bail!("unknown modifier '{part}': use ctrl, shift or alt (e.g. \"ctrl+shift\")"),
+            };
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Presses the left button at `from`, moves to `to` and releases.
@@ -84,6 +163,10 @@ pub fn drag(from: (i32, i32), to: (i32, i32), cancel: &AtomicBool) -> Result<()>
 /// Moves to (x, y) and turns the wheel `notches` times (positive scrolls down), 40 ms apart.
 pub fn scroll(x: i32, y: i32, notches: i32, cancel: &AtomicBool) -> Result<()> {
     move_to(x, y, cancel)?;
+    wheel(notches, cancel)
+}
+
+fn wheel(notches: i32, cancel: &AtomicBool) -> Result<()> {
     let delta = if notches > 0 { -WHEEL_DELTA } else { WHEEL_DELTA };
     for i in 0..notches.unsigned_abs() {
         if i > 0 {
@@ -95,7 +178,7 @@ pub fn scroll(x: i32, y: i32, notches: i32, cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-fn move_abs(x: i32, y: i32, vs: foxy_core::Rect) -> Result<()> {
+pub(crate) fn move_abs(x: i32, y: i32, vs: foxy_core::Rect) -> Result<()> {
     let (nx, ny) = normalize(x, y, vs);
     send(&[mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, nx, ny, 0)])
 }
@@ -222,6 +305,23 @@ mod tests {
             cross.abs() / 934.0 > 20.0
         });
         assert!(off_line);
+    }
+
+    #[test]
+    fn modifier_clicks_are_one_balanced_batch() {
+        let mods = Modifier::parse("ctrl+Shift").unwrap();
+        assert_eq!(mods, vec![Modifier::Ctrl, Modifier::Shift]);
+        let batch = click_batch(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, &mods);
+        assert_eq!(batch.len(), 6);
+        // SAFETY: reading the members of events we built, by their type.
+        let keys: Vec<(u16, bool)> = batch
+            .iter()
+            .filter(|e| e.r#type == windows::Win32::UI::Input::KeyboardAndMouse::INPUT_KEYBOARD)
+            .map(|e| unsafe { (e.Anonymous.ki.wVk.0, e.Anonymous.ki.dwFlags.0 & 2 != 0) })
+            .collect();
+        assert_eq!(keys, vec![(0x11, false), (0x10, false), (0x10, true), (0x11, true)], "down in order, up in reverse");
+        assert!(Modifier::parse("ctrl+win").unwrap_err().to_string().contains("'win'"));
+        assert_eq!(Modifier::parse("").unwrap(), vec![]);
     }
 
     #[test]

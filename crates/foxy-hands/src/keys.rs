@@ -121,6 +121,49 @@ fn scan_char(c: char) -> Result<(u16, u8)> {
     Ok(((r as u16) & 0xFF, ((r as u16) >> 8) as u8))
 }
 
+/// What a key sequence needs from Windows, for the shared cursor's routing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    /// Single keys without modifiers (enter, esc, tab, arrows, F5…): they can be posted straight to a classic
+    /// control of a window in the background. The (virtual key, extended) of each, in order.
+    Plain(Vec<(u16, bool)>),
+    /// App shortcuts and layout characters (ctrl+s, alt+f4, '*'): real keys, with the target window in front.
+    Shortcut,
+    /// System-wide keys (win+…, ctrl+shift+esc, media and volume keys, print screen): real keys, but no window
+    /// needs to be in front.
+    Global,
+}
+
+/// Classifies a key sequence (see [`KeyKind`]). Fails like [`press_keys`] on unknown names.
+pub fn key_kind(combo: &str) -> Result<KeyKind> {
+    let sequence = parse_sequence(combo)?;
+    let vks = |keys: &[Key]| keys.iter().filter_map(|k| if let Key::Vk { vk, .. } = k { Some(*vk) } else { None }).collect::<Vec<_>>();
+    let global = sequence.iter().any(|keys| {
+        let v = vks(keys);
+        v.iter().any(|&k| matches!(k, VK_LWIN | 0x5C | 0x2C | 0xAD..=0xB3))
+            || (v.contains(&VK_CONTROL) && v.contains(&VK_SHIFT) && v.contains(&0x1B))
+            || (v.contains(&VK_CONTROL) && v.contains(&0x1B))
+            || (v.contains(&VK_MENU) && v.contains(&0x09))
+    });
+    if global {
+        return Ok(KeyKind::Global);
+    }
+    let mut plain = Vec::new();
+    for keys in &sequence {
+        match keys.as_slice() {
+            [Key::Vk { vk, ext }] if postable(*vk) => plain.push((*vk, *ext)),
+            _ => return Ok(KeyKind::Shortcut),
+        }
+    }
+    Ok(KeyKind::Plain(plain))
+}
+
+/// Keys a classic control handles from a posted WM_KEYDOWN the same way as from the keyboard: editing and
+/// navigation keys and the function keys (but not F10, which drives the menu bar through WM_SYSKEYDOWN).
+fn postable(vk: u16) -> bool {
+    matches!(vk, 0x08 | 0x09 | 0x0D | 0x1B | 0x20 | 0x21..=0x28 | 0x2D | 0x2E | 0x70..=0x78 | 0x7A..=0x87)
+}
+
 /// Splits "ctrl+l enter" into combos and parses each.
 pub(crate) fn parse_sequence(s: &str) -> Result<Vec<Vec<Key>>> {
     let combos: Vec<Vec<Key>> = s.split_whitespace().map(parse_combo).collect::<Result<_>>()?;
@@ -342,6 +385,20 @@ mod tests {
         for c in ['*', '=', '/', '-', '.', ',', '+'] {
             assert!(resolve(&[Key::Char(c)]).is_ok(), "{c}");
         }
+    }
+
+    #[test]
+    fn key_kinds_route_the_shared_cursor() {
+        assert_eq!(key_kind("enter").unwrap(), KeyKind::Plain(vec![(0x0D, false)]));
+        assert_eq!(key_kind("down down enter").unwrap(), KeyKind::Plain(vec![(0x28, true), (0x28, true), (0x0D, false)]));
+        assert_eq!(key_kind("f5 esc tab").unwrap(), KeyKind::Plain(vec![(0x74, false), (0x1B, false), (0x09, false)]));
+        for shortcut in ["ctrl+s", "alt+f4", "ctrl+l enter", "shift+tab", "f10", "*", "1", "a"] {
+            assert_eq!(key_kind(shortcut).unwrap(), KeyKind::Shortcut, "{shortcut}");
+        }
+        for global in ["win", "win+r", "ctrl+shift+esc", "volumeup", "playpause", "printscreen", "alt+tab", "ctrl+esc"] {
+            assert_eq!(key_kind(global).unwrap(), KeyKind::Global, "{global}");
+        }
+        assert!(key_kind("hello").is_err());
     }
 
     #[test]

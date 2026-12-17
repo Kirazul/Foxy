@@ -1,25 +1,36 @@
-//! foxy-hands: what Foxy does with the real mouse and keyboard.
+//! foxy-hands: what Foxy does with the mouse and keyboard.
 //!
-//! Every event is injected with `SendInput` and tagged with [`foxy_core::INPUT_TAG`] in `dwExtraInfo`, so the
-//! takeover watcher can tell Foxy's input from the user's. Every action checks its `cancel` flag before each
+//! Every real event is injected with `SendInput` and tagged with [`foxy_core::INPUT_TAG`] in `dwExtraInfo`, so
+//! the takeover watcher can tell Foxy's input from the user's. Every action checks its `cancel` flag before each
 //! event and returns [`Cancelled`] as soon as it is set; held buttons and keys are released first.
+//!
+//! With the shared cursor Foxy mostly leaves the real input alone: [`ghost`] moves his own pointer, [`post`]
+//! acts on classic controls of a background window with messages, and [`borrow`] takes the real mouse and
+//! keyboard only for a moment when nothing else works, giving them back right after.
 //!
 //! Coordinates are physical pixels on the virtual desktop (the app is per-monitor DPI aware v2).
 
+pub mod borrow;
 mod focus;
+pub mod ghost;
 mod input;
 mod keys;
 mod launch;
 mod mouse;
+pub mod post;
 mod typing;
 
 use std::fmt;
 
-pub use focus::{focus_by_title, focus_window, foreground_window, window_process_id};
-pub use keys::{press_keys, press_keys_into};
+pub use borrow::{Borrowed, Interrupted, borrow};
+pub use focus::{
+    find_window, focus_by_title, focus_window, foreground_top, foreground_window, is_window, modal_dialog, owner_window,
+    show_in_background, top_windows, window_process_id,
+};
+pub use keys::{KeyKind, key_kind, press_keys, press_keys_into};
 pub use launch::launch;
-pub use mouse::{click, drag, move_to, scroll};
-pub use typing::{type_text, type_text_into};
+pub use mouse::{Modifier, click, click_now, click_with, drag, move_to, scroll, scroll_now};
+pub use typing::{type_text, type_text_into, type_text_into_with};
 
 /// A mouse button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

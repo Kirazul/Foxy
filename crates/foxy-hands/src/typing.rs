@@ -57,23 +57,30 @@ const VK_CAPITAL: u16 = 0x14;
 /// (the user switched apps), typing stops with an error instead of following the focus. Prefer
 /// [`type_text_into`] when the target window is known.
 pub fn type_text(text: &str, cancel: &AtomicBool) -> Result<()> {
-    type_guarded(text, cancel, foreground_root())
+    type_guarded(text, cancel, foreground_root(), false).map(|_| ())
 }
 
 /// Like [`type_text`], but only into the top-level window `hwnd`: it fails before the first key if that window
 /// isn't in front, and stops as soon as another window takes the foreground.
 pub fn type_text_into(hwnd: isize, text: &str, cancel: &AtomicBool) -> Result<()> {
-    type_guarded(text, cancel, HWND(hwnd as *mut c_void))
+    type_guarded(text, cancel, HWND(hwnd as *mut c_void), false).map(|_| ())
 }
 
-fn type_guarded(text: &str, cancel: &AtomicBool, target: HWND) -> Result<()> {
+/// Like [`type_text_into`]; with `paste`, any length of text goes through the clipboard (saved first and
+/// restored after Ctrl+V) when the user's clipboard can be put back exactly. Returns true when the text was
+/// pasted, false when it was typed (a clipboard with images, files or rich text is never borrowed).
+pub fn type_text_into_with(hwnd: isize, text: &str, paste: bool, cancel: &AtomicBool) -> Result<bool> {
+    type_guarded(text, cancel, HWND(hwnd as *mut c_void), paste)
+}
+
+fn type_guarded(text: &str, cancel: &AtomicBool, target: HWND, force_paste: bool) -> Result<bool> {
     check(cancel)?;
     let expected = Some(target);
     ensure_foreground(expected)?;
-    if text.chars().count() > PASTE_MIN
+    if (force_paste || text.chars().count() > PASTE_MIN)
         && let Some(saved) = save_plain_clipboard()
     {
-        return paste(text, saved, cancel, expected);
+        return paste(text, saved, cancel, expected).map(|_| true);
     }
     let _timer = FineTimer::new();
     // With Caps Lock on, layout keys would come out in the wrong case: use packets only.
@@ -107,7 +114,7 @@ fn type_guarded(text: &str, cancel: &AtomicBool, target: HWND) -> Result<()> {
         pause(delay, cancel)?;
     }
     wait_for_foreground();
-    Ok(())
+    Ok(false)
 }
 
 /// Presses and releases `vk` with a short hold, with shift around it if asked, after checking that the

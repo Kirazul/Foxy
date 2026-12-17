@@ -5,8 +5,9 @@
 //! - [`list_windows`] / [`target_window`] describe the top-level windows.
 //! - [`screenshot_png`] captures pixels with the mouse cursor drawn in, so the model sees the mouse.
 //! - [`ocr`] reads text from pixels with the built-in Windows.Media.Ocr engine.
-//! - [`Eyes::set_value`], [`Eyes::focus`], [`Eyes::invoke`] and [`Eyes::text`] act on or read one element of the
-//!   latest snapshot through UI Automation patterns, without the mouse (sliders, hidden controls, page text).
+//! - [`Eyes::set_value`], [`Eyes::focus`], [`Eyes::invoke`], [`Eyes::insert_text`], [`Eyes::scroll`] and
+//!   [`Eyes::text`] act on or read one element of the latest snapshot through UI Automation patterns, without the
+//!   mouse, the keyboard or the window in front (sliders, buttons, fields, hidden controls, page text).
 //! - [`Eyes::perform`] and [`Eyes::set_value_checked`] do an accessibility action and read the result back
 //!   ([`Check`]); [`Eyes::add_ocr`] merges text found only in pixels into a scene; [`screenshot_marked_png`] draws
 //!   numbered boxes matching element ids on a screenshot (set-of-marks).
@@ -29,5 +30,5 @@ pub use capture::screenshot_png;
 pub use ground::OCR_ROLE;
 pub use marks::screenshot_marked_png;
 pub use ocr::{OcrLine, ocr};
-pub use uia::{Eyes, SnapshotOptions, parse_number};
-pub use win::{WindowInfo, list_windows, target_window, virtual_screen};
+pub use uia::{Eyes, Inserted, SnapshotOptions, parse_number};
+pub use win::{WindowInfo, list_windows, local_time, target_window, virtual_screen};

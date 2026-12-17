@@ -64,6 +64,8 @@ struct AppHost {
     face: Face,
     shared: Arc<Shared>,
     takeover: Takeover,
+    /// Foxy's cursor overlay is up for this task (from his first action until the task ends).
+    overlay: AtomicBool,
 }
 
 /// How many earlier turns Foxy keeps in mind, and how long a quiet pause ends the conversation.
@@ -133,18 +135,28 @@ impl Host for AppHost {
         // approvals and questions, where it's the user's turn, pause it (`users_turn`).
         if on {
             self.takeover.arm(true);
+            // The cursor overlay only once Foxy acts: never for chat or look-only answers.
+            if !self.overlay.swap(true, Ordering::SeqCst) {
+                self.face.send(FaceCmd::CursorSkin(true));
+            }
         }
     }
 }
 
 impl AppHost {
-    /// The user's turn in the middle of a task (an approval or a question): their own pointer back and no
-    /// take-over watch while they answer; Foxy's cursor and the watch return afterwards.
+    /// The user's turn in the middle of a task (an approval or a question): no take-over watch while they answer
+    /// (Esc on the card means Deny, not Stop). Without the shared cursor Foxy's halo also leaves the user's
+    /// pointer meanwhile; with it, Foxy's own pointer just waits where it is.
     fn users_turn<T>(&self, f: impl FnOnce() -> T) -> T {
+        let legacy = !self.takeover.is_shared() && self.overlay.load(Ordering::SeqCst);
         self.takeover.arm(false);
-        self.face.send(FaceCmd::CursorSkin(false));
+        if legacy {
+            self.face.send(FaceCmd::CursorSkin(false));
+        }
         let out = f();
-        self.face.send(FaceCmd::CursorSkin(true));
+        if legacy {
+            self.face.send(FaceCmd::CursorSkin(true));
+        }
         self.takeover.arm(true);
         out
     }
@@ -208,7 +220,7 @@ pub fn run() -> Result<i32> {
     let shared = Arc::new(Shared::default());
     let (tasks_tx, tasks_rx) = mpsc::channel::<String>();
 
-    let host = AppHost { face: face.clone(), shared: shared.clone(), takeover: takeover.clone() };
+    let host = AppHost { face: face.clone(), shared: shared.clone(), takeover: takeover.clone(), overlay: AtomicBool::new(false) };
     std::thread::Builder::new().name("foxy-agent".into()).spawn(move || agent_worker(host, tasks_rx))?;
     face.send(FaceCmd::VoiceEngine(voice_engine()));
 
@@ -764,8 +776,6 @@ fn agent_worker(host: AppHost, tasks: Receiver<String>) {
         host.shared.running.store(true, Ordering::SeqCst);
         face.send(FaceCmd::Busy(true));
         face.send(FaceCmd::Enter { target: foxy_eyes::target_window().map(|w| w.rect) });
-        // Foxy's orange cursor for the whole task, so the user always sees who is driving the mouse.
-        face.send(FaceCmd::CursorSkin(true));
         let mut out = foxy_brain::run_task(&goal, &client, &mut eyes, &host, &host.takeover);
         host.shared.running.store(false, Ordering::SeqCst);
         resume(face, &host.shared);
@@ -775,7 +785,10 @@ fn agent_worker(host: AppHost, tasks: Receiver<String>) {
             out.summary = format!("{} Say \"continue\" when you want me to pick it up again.", out.summary.trim_end());
         }
         host.shared.memory.lock().unwrap().remember(&goal, &out.summary);
-        face.send(FaceCmd::CursorSkin(false));
+        // Foxy's cursor overlay (shown by his first action, see `driving`) goes when the task ends.
+        if host.overlay.swap(false, Ordering::SeqCst) {
+            face.send(FaceCmd::CursorSkin(false));
+        }
         face.send(FaceCmd::Pose(if out.success { Pose::Happy } else { Pose::Puzzled }));
         face.send(FaceCmd::Say(out.summary.clone()));
         face.send(FaceCmd::Log(format!("{} {}", if out.success { "✓" } else { "✗" }, out.summary)));
