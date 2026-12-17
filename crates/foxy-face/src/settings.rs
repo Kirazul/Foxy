@@ -284,7 +284,7 @@ pub(crate) enum Item<H> {
     /// list's last row is on screen.
     Row { r: RECT, on: bool, last: bool, hot: H },
     /// A provider badge: `mark` on a rounded square of `color`, kept readable on both themes.
-    Badge { r: RECT, mark: &'static str, color: u32 },
+    Badge { r: RECT, mark: &'static str, color: u32, logo: &'static str },
     /// A scroll bar thumb.
     Thumb { r: RECT },
     /// A drop-down list of rows starting at row `first`; painted on top of everything before it.
@@ -693,10 +693,20 @@ impl Chrome {
                         gfx::stroke_round_rect(px, bw, bh, rf(*r), p(10.0), 1.0, t.border, 1.0);
                     }
                 }
-                Item::Badge { r, mark, color } => {
-                    let (fill, ink, ring) = badge_colors(*color, &t);
+                Item::Badge { r, mark, color, logo } => {
                     let px = dib.px();
                     let rad = (r.bottom - r.top) as f32 * 0.28;
+                    let side = r.bottom - r.top;
+                    // The provider's real logo on a quiet tile; the lettered badge only when there is none.
+                    let inner = (side as f32 * 0.66).round() as i32;
+                    if let Some(img) = crate::assets::provider_logo(logo, t.dark, inner) {
+                        gfx::fill_round_rect(px, bw, bh, rf(*r), rad, t.raised, 1.0);
+                        gfx::stroke_round_rect(px, bw, bh, rf(*r), rad, 1.0, t.border, 1.0);
+                        let off = (side - inner) / 2;
+                        gfx::blit(px, bw, bh, &img, r.left + off, r.top + off, 256);
+                        continue;
+                    }
+                    let (fill, ink, ring) = badge_colors(*color, &t);
                     gfx::fill_round_rect(px, bw, bh, rf(*r), rad, fill, 1.0);
                     if ring {
                         gfx::stroke_round_rect(px, bw, bh, rf(*r), rad, 1.0, t.border, 1.0);

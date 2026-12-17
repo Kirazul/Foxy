@@ -671,7 +671,7 @@ impl Connect {
     fn badge<H>(&self, c: &Chrome, items: &mut Vec<Item<H>>, i: usize, x: i32, cy: i32, size: f64) {
         let s = c.px(size);
         let p = &PROVIDERS[i];
-        items.push(Item::Badge { r: rect(x, cy - s / 2, x + s, cy + s / 2), mark: p.mark, color: p.color });
+        items.push(Item::Badge { r: rect(x, cy - s / 2, x + s, cy + s / 2), mark: p.mark, color: p.color, logo: p.id });
     }
 
     /// The provider list between `top` and `bottom`.

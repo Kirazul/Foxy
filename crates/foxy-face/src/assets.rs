@@ -330,6 +330,38 @@ pub fn avatar(size: i32) -> Option<Image> {
     Some(img)
 }
 
+macro_rules! logos {
+    ($($name:literal),* $(,)?) => {
+        [$(($name, include_bytes!(concat!("../assets/providers/", $name, ".webp")) as &[u8])),*]
+    };
+}
+
+/// Provider logos (96 px lossless WebP, from the MIT-licensed LobeHub icon set; the marks belong to their
+/// owners). One-colour marks come in a `-dark` (white) and a `-light` (black) variant.
+static LOGOS: [(&str, &[u8]); 21] = logos![
+    "anthropic", "cerebras-dark", "cerebras-light", "deepseek", "fireworks", "gemini", "groq-dark", "groq-light",
+    "huggingface", "lmstudio-dark", "lmstudio-light", "mistral", "ollama-dark", "ollama-light", "openai-dark",
+    "openai-light", "openrouter-dark", "openrouter-light", "together", "xai-dark", "xai-light",
+];
+
+/// A provider's logo for the theme (`dark`: white marks), scaled to `size` px; None for providers without one.
+pub fn provider_logo(id: &str, dark: bool, size: i32) -> Option<Arc<Image>> {
+    type Logos = Mutex<HashMap<(String, bool, i32), Option<Arc<Image>>>>;
+    static CACHE: OnceLock<Logos> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (id.to_string(), dark, size);
+    if let Some(hit) = cache.lock().ok()?.get(&key) {
+        return hit.clone();
+    }
+    let themed = format!("{id}-{}", if dark { "dark" } else { "light" });
+    let bytes = LOGOS.iter().find(|(n, _)| *n == themed || *n == id).map(|(_, b)| *b);
+    let img = bytes.and_then(decode_webp).map(|src| Arc::new(resample(&src, size, size)));
+    if let Ok(mut c) = cache.lock() {
+        c.insert(key, img.clone());
+    }
+    img
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +405,18 @@ mod tests {
         let img = Image { w: 2, h: 2, px: vec![1, 2, 3, 4] };
         assert_eq!(img.mirrored().px, vec![2, 1, 4, 3]);
         assert_eq!(img.rotated_180().px, vec![4, 3, 2, 1]);
+    }
+
+    #[test]
+    fn every_provider_with_a_logo_decodes_in_both_themes() {
+        for id in ["anthropic", "openai", "gemini", "openrouter", "groq", "mistral", "deepseek", "xai", "huggingface",
+            "together", "fireworks", "cerebras", "ollama", "lmstudio"] {
+            for dark in [true, false] {
+                let img = provider_logo(id, dark, 24).unwrap_or_else(|| panic!("{id} dark={dark}"));
+                assert_eq!((img.w, img.h), (24, 24));
+                assert!(img.px.iter().any(|p| p >> 24 > 128), "{id} has visible pixels");
+            }
+        }
+        assert!(provider_logo("custom", true, 24).is_none(), "no logo: the lettered badge is drawn");
     }
 }
