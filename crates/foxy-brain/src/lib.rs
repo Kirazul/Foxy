@@ -4,6 +4,7 @@ mod agent;
 mod knowledge;
 mod llm;
 mod prompt;
+pub mod skills;
 mod tools;
 
 pub use agent::{Host, Outcome, run_task};
