@@ -1872,7 +1872,7 @@ impl Popup {
                 if copied {
                     text::draw_line(log.dc, fonts.icons.0, "\u{E73E}", r, t.secondary, center);
                     let label = RECT { left: r.right, top: r.top, right: r.right + p(120.0), bottom: r.bottom };
-                    text::draw_line(log.dc, fonts.label.0, t(Msg::Copied), label, t.secondary, DT_LEFT);
+                    text::draw_line(log.dc, fonts.label.0, i18n::t(Msg::Copied), label, t.secondary, DT_LEFT);
                 } else if self.hover_item == Some(it.id) {
                     let c = if self.hover == Some(Hot::Copy(it.id)) { t.text } else { t.muted };
                     text::draw_line(log.dc, fonts.icons.0, "\u{E8C8}", r, c, center);
@@ -1900,7 +1900,7 @@ impl Popup {
             gfx::shadow(log.px(), bw, bh, rf, rf.h / 2.0, self.px(2.0) as f32, self.px(8.0) as f32, 0x000000, if t.dark { 0.35 } else { 0.12 });
             gfx::fill_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, if hot { theme::mix(t.raised, t.border, 0.6) } else { t.raised }, 1.0);
             gfx::stroke_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, 1.0, t.border, 1.0);
-            text::draw_line(log.dc, fonts.label.0, &format!("↓  {}", t(Msg::NewMessages)), r, t.text, DT_CENTER);
+            text::draw_line(log.dc, fonts.label.0, &format!("↓  {}", i18n::t(Msg::NewMessages)), r, t.text, DT_CENTER);
         }
         let img = Image { w: log.w, h: log.h, px: log.px().to_vec() };
         let (w, h) = (dib.w, dib.h);

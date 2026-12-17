@@ -165,11 +165,14 @@ pub(crate) fn verdict(on_screen: bool, open: bool, painted: bool, since: Option<
     }
 }
 
+/// A repair the watchdog decided on: the window, its name, how it paints, how to close it, and what to do.
+type Act = (isize, &'static str, Kind, fn(), Verdict);
+
 /// The watchdog: run every few hundred milliseconds on the UI thread, outside any window's state borrow.
 pub fn tick() {
     let now = Instant::now();
     // Decide with the list borrowed, act after (acting re-enters window procedures).
-    let mut acts: Vec<(isize, &'static str, Kind, fn(), Verdict)> = Vec::new();
+    let mut acts: Vec<Act> = Vec::new();
     ENTRIES.with(|e| {
         let Ok(mut e) = e.try_borrow_mut() else { return };
         // SAFETY: plain queries; dead handles are dropped.
