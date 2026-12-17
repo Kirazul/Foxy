@@ -130,14 +130,14 @@ flowchart LR
         direction TB
         hot["Hotkey<br/>tap = type · hold = talk"]
         chat["Chat popup / quick bar"]
-        cli["foxy do &quot;…&quot;<br/>(command line)"]
+        cli["foxy do (command line)"]
         mcp["foxy mcp<br/>(Claude Code, Codex, Cursor)"]
     end
 
     subgraph foxy["2 · foxy.exe — one small native process"]
         direction TB
         voice["🎙️ voice<br/>offline speech-to-text<br/>(FastConformer, EN/FR/DE/ES)"]
-        brain["🧠 brain<br/>the agent loop<br/>+ app &amp; site knowledge<br/>+ conversation memory"]
+        brain["🧠 brain<br/>the agent loop<br/>+ app and site knowledge<br/>+ conversation memory"]
         guard["🛡️ guard<br/>risk rules in code<br/>Safe · Notice · Ask · Blocked"]
         eyes["👀 eyes<br/>UI Automation table<br/>screenshot · OCR"]
         hands["✋ hands<br/>UIA actions · mouse<br/>keyboard · launch"]
