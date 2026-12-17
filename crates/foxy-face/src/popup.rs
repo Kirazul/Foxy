@@ -12,7 +12,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -384,7 +384,23 @@ pub fn hide(restore: bool) {
 
 /// Tray click: open the full chat if hidden, close if shown.
 pub fn toggle() {
-    if is_visible() { hide(true) } else { show_card() }
+    if is_visible() {
+        hide(true)
+    } else if !just_auto_hidden() {
+        show_card()
+    }
+}
+
+/// When the quick bar last closed because the user clicked elsewhere.
+fn auto_hidden_at() -> &'static std::sync::Mutex<Option<Instant>> {
+    static AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    &AT
+}
+
+/// True right after the quick bar closed on its own: a click on the tray icon first takes the focus away (which
+/// closes the bar), then arrives as "toggle"; it meant "close", so it must not reopen the bar.
+fn just_auto_hidden() -> bool {
+    auto_hidden_at().lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < Duration::from_millis(400))
 }
 
 pub fn set_listening(on: bool) {
@@ -1245,6 +1261,9 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 // The quick bar closes when the user clicks elsewhere; the full chat stays until closed.
                 let keep = with(|p| p.listening || p.card).unwrap_or(true);
                 if !keep {
+                    if let Ok(mut at) = auto_hidden_at().lock() {
+                        *at = Some(Instant::now());
+                    }
                     hide(false);
                 }
             }

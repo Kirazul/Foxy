@@ -11,6 +11,29 @@ fn line(ok: bool, what: &str, detail: &str) -> bool {
     ok
 }
 
+/// Offline speech-to-text: where the engine is, and that it loads and transcribes.
+fn local_voice() -> bool {
+    use foxy_voice::local;
+    const WHAT: &str = "voice (offline speech-to-text)";
+    let Some(dir) = local::installed() else {
+        let mb = local::download_size() / 1_000_000;
+        return line(true, WHAT, &format!("not downloaded yet; Foxy fetches it once ({mb} MB) the first time you talk"));
+    };
+    let loaded = match local::load() {
+        Ok(t) => t,
+        Err(e) => return line(false, WHAT, &format!("{e:#} (in {})", dir.display())),
+    };
+    let t = Instant::now();
+    match local::transcribe_samples(&[0i16; foxy_voice::SAMPLE_RATE as usize], foxy_voice::SAMPLE_RATE) {
+        Ok(_) => line(
+            true,
+            WHAT,
+            &format!("{}: loads in {} ms, 1 s of audio in {} ms ({})", local::MODEL_NAME, loaded.as_millis(), t.elapsed().as_millis(), dir.display()),
+        ),
+        Err(e) => line(false, WHAT, &format!("{e:#}")),
+    }
+}
+
 pub fn run() -> Result<i32> {
     println!("Foxy doctor ({})\n", env!("CARGO_PKG_VERSION"));
     let mut all = true;
@@ -24,7 +47,11 @@ pub fn run() -> Result<i32> {
                 models::Kind::OpenAi => "OpenAI-compatible",
             };
             line(true, "model key", &format!("found, model {} at {} ({kind})", cfg.model, cfg.base_url));
-            line(true, "voice (speech-to-text)", &format!("{} at {}", cfg.stt_model, cfg.stt_base_url));
+            if cfg.stt_is_local() {
+                all &= local_voice();
+            } else {
+                line(true, "voice (speech-to-text)", &format!("{} at {}", cfg.stt_model, cfg.stt_base_url));
+            }
             match models::list(&cfg.base_url, &cfg.api_key) {
                 Ok((ids, ms)) => {
                     let listed = ids.contains(&cfg.model);
@@ -34,6 +61,10 @@ pub fn run() -> Result<i32> {
                 Err(e) => all &= line(false, "model endpoint", &e),
             }
         }
+    }
+
+    if crate::config::model().is_none() {
+        all &= local_voice(); // voice defaults to offline, which needs no key
     }
 
     // Screen reading.

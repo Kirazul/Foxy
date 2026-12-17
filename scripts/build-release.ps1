@@ -5,9 +5,11 @@
 .DESCRIPTION
   1. cargo build --release -p foxy
   2. cargo test --workspace --lib            (skip with -SkipTests)
-  3. dist\Foxy-<version>-portable.exe
-  4. dist\Foxy-<version>-setup.exe           (needs Inno Setup 6.6+ or 7; skipped with a hint if missing)
-  5. dist\SHA256SUMS.txt
+  3. .cache\voice: the offline speech-to-text engine (pinned sherpa-onnx runtime + int8 model, SHA-256 verified,
+     downloaded once and reused; skip with -NoVoice). The installer ships it; the portable exe fetches it on first use.
+  4. dist\Foxy-<version>-portable.exe
+  5. dist\Foxy-<version>-setup.exe           (needs Inno Setup 6.6+ or 7; skipped with a hint if missing)
+  6. dist\SHA256SUMS.txt
 
   The version comes from Cargo.toml ([workspace.package] version, or app\foxy's own).
   Works in Windows PowerShell 5.1 and PowerShell 7. Stops at the first error.
@@ -18,12 +20,15 @@
   powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -SkipTests -NoInstaller
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -SkipBuild    # package the existing exe
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -NoVoice      # smaller installer, no offline voice
 #>
 [CmdletBinding()]
 param(
     [switch]$SkipBuild,
     [switch]$SkipTests,
-    [switch]$NoInstaller
+    [switch]$NoInstaller,
+    [switch]$NoVoice
 )
 
 Set-StrictMode -Version Latest
@@ -119,6 +124,15 @@ try {
         Invoke-Native $cargo @('test', '--workspace', '--lib')
     }
 
+    $voice = Join-Path $Root '.cache\voice'
+    if ($NoVoice) {
+        Write-Step 'Offline voice skipped (-NoVoice): the installer will download it on first use'
+    } else {
+        # The pinned URLs and SHA-256 hashes live in crates\foxy-voice\src\local.rs; this reuses that code.
+        Write-Step 'Fetching the offline voice engine into .cache\voice (pinned, SHA-256 verified)'
+        Invoke-Native $cargo @('run', '--release', '-q', '-p', 'foxy-voice', '--example', 'local_voice', '--', '--fetch', $voice)
+    }
+
     Write-Step 'Writing dist\'
     New-Item -ItemType Directory -Force -Path $Dist | Out-Null
     # Only this version's outputs are replaced; older releases in dist\ are left alone.
@@ -144,14 +158,15 @@ try {
                 throw "Installer art is missing. Generate it: python brand\foxy\tools\installer_art.py"
             }
             Write-Step "Compiling the installer ($iscc)"
-            Invoke-Native $iscc @(
+            $isccArgs = @(
                 '/Qp',
                 "/DAppVersion=$version",
                 "/DAppNumericVersion=$numericVersion",
                 "/DSourceExe=$exe",
-                "/DOutputDir=$Dist",
-                (Join-Path $Root 'installer\foxy.iss')
+                "/DOutputDir=$Dist"
             )
+            if ($NoVoice) { $isccArgs += '/DNoVoice' } else { $isccArgs += "/DVoiceDir=$voice" }
+            Invoke-Native $iscc ($isccArgs + @(Join-Path $Root 'installer\foxy.iss'))
             if (-not (Test-Path $setup)) { throw "ISCC reported success but $setup is missing." }
             Write-Host "  $setup"
             $outputs += $setup

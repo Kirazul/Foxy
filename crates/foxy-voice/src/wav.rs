@@ -1,4 +1,6 @@
-//! WAV encoding and a small energy-based voice activity detector.
+//! WAV encoding and decoding, and a small energy-based voice activity detector.
+
+use anyhow::{Result, bail};
 
 use crate::{NoSpeech, SAMPLE_RATE};
 
@@ -65,6 +67,43 @@ pub(crate) fn encode(samples: &[i16]) -> Vec<u8> {
     out
 }
 
+/// Mono samples and sample rate from a 16-bit PCM WAV file (several channels are averaged).
+pub(crate) fn decode(bytes: &[u8]) -> Result<(Vec<i16>, u32)> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        bail!("not a WAV file");
+    }
+    let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
+    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let (mut format, mut pos) = (None, 12usize);
+    while pos + 8 <= bytes.len() {
+        let (id, len) = (&bytes[pos..pos + 4], u32_at(pos + 4) as usize);
+        let body = pos + 8;
+        let end = body.saturating_add(len).min(bytes.len());
+        match id {
+            b"fmt " if len >= 16 && end - body >= 16 => format = Some((u16_at(body), u16_at(body + 2), u32_at(body + 4), u16_at(body + 14))),
+            b"data" => {
+                let Some((tag, channels, rate, bits)) = format else { bail!("WAV data comes before its format") };
+                // 1 = PCM, 0xFFFE = WAVE_FORMAT_EXTENSIBLE (PCM in practice for 16-bit files).
+                if !(tag == 1 || tag == 0xFFFE) || bits != 16 || channels == 0 || rate == 0 {
+                    bail!("only 16-bit PCM WAV is supported (format {tag}, {bits}-bit)");
+                }
+                let ch = channels as usize;
+                let mono = bytes[body..end]
+                    .chunks_exact(2 * ch)
+                    .map(|frame| {
+                        let sum: i32 = frame.as_chunks::<2>().0.iter().map(|&s| i32::from(i16::from_le_bytes(s))).sum();
+                        (sum / ch as i32) as i16
+                    })
+                    .collect();
+                return Ok((mono, rate));
+            }
+            _ => {}
+        }
+        pos = body.saturating_add(len + (len & 1)); // chunks are word-aligned
+    }
+    bail!("WAV file has no audio data")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +132,35 @@ mod tests {
         assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 16_000);
         assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 6);
         assert_eq!(w.len(), 44 + 6);
+    }
+
+    #[test]
+    fn decode_round_trips_and_mixes_down() {
+        let (s, rate) = decode(&encode(&[0, 1000, -1000, 32767])).unwrap();
+        assert_eq!((s, rate), (vec![0, 1000, -1000, 32767], SAMPLE_RATE));
+
+        // Stereo 44.1 kHz with an extra chunk before the data.
+        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        w.extend_from_slice(&16u32.to_le_bytes());
+        for v in [1u16, 2] {
+            w.extend_from_slice(&v.to_le_bytes());
+        }
+        w.extend_from_slice(&44_100u32.to_le_bytes());
+        w.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
+        w.extend_from_slice(&4u16.to_le_bytes());
+        w.extend_from_slice(&16u16.to_le_bytes());
+        w.extend_from_slice(b"LIST\x03\0\0\0abc\0");
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&8u32.to_le_bytes());
+        for v in [100i16, 300, -50, -150] {
+            w.extend_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(decode(&w).unwrap(), (vec![200, -100], 44_100));
+
+        assert!(decode(b"not a wav").is_err());
+        let mut float = encode(&[1, 2]);
+        float[20] = 3; // IEEE float
+        assert!(decode(&float).unwrap_err().to_string().contains("16-bit PCM"));
     }
 
     #[test]

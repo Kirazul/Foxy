@@ -63,9 +63,9 @@ pub(crate) const PROVIDERS: [Preset; 5] = [
 ];
 pub(crate) const CUSTOM: usize = PROVIDERS.len() - 1;
 
-/// Speech-to-text providers. "Same as chat" stores no endpoint (FOXY_STT_BASE_URL removed).
+/// Speech-to-text providers. Local runs on this PC with no key (FOXY_STT_BASE_URL=local, also the default).
 pub(crate) const VOICES: [Preset; 4] = [
-    Preset { name: "Same as chat", base: "", model: "" },
+    Preset { name: "Local (offline)", base: foxy_core::LOCAL_STT, model: "" },
     Preset { name: "Groq", base: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo" },
     Preset { name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-4o-mini-transcribe" },
     Preset { name: "Custom", base: "", model: "" },
@@ -82,9 +82,9 @@ pub(crate) fn provider_of(base: &str) -> usize {
     PROVIDERS[..CUSTOM].iter().position(|p| same_url(base, p.base)).unwrap_or(CUSTOM)
 }
 
-/// Which voice preset a speech-to-text URL belongs to ("" is Same as chat).
+/// Which voice preset a speech-to-text URL belongs to ("" and "local" are Local).
 pub(crate) fn voice_of(stt_base: &str) -> usize {
-    if stt_base.trim().is_empty() {
+    if stt_base.trim().is_empty() || foxy_core::is_local_stt(stt_base) {
         return 0;
     }
     VOICES[1..VOICE_CUSTOM].iter().position(|p| same_url(stt_base, p.base)).map_or(VOICE_CUSTOM, |i| i + 1)
@@ -1330,7 +1330,7 @@ impl Window {
         set_text(e[E_BASE], &s.base_url);
         set_text(e[E_MODEL], &s.model);
         set_text(e[E_KEY], "");
-        set_text(e[E_STT_BASE], &s.stt_base_url);
+        set_text(e[E_STT_BASE], if foxy_core::is_local_stt(&s.stt_base_url) { "" } else { &s.stt_base_url });
         set_text(e[E_STT_MODEL], &s.stt_model);
         set_text(e[E_STT_KEY], "");
         set_cue(e[E_BASE], "https://…/v1");
@@ -1361,14 +1361,14 @@ impl Window {
     /// The window's values as Settings (typed keys included, once).
     fn collect(&self) -> Settings {
         let typed = |i: usize| Some(self.text(i)).filter(|k| !k.is_empty());
-        let same = self.voice == 0;
+        let local = self.voice == 0;
         Settings {
             base_url: self.text(E_BASE).trim_end_matches('/').to_string(),
             model: self.text(E_MODEL),
             new_key: typed(E_KEY),
-            stt_base_url: if same { String::new() } else { self.text(E_STT_BASE).trim_end_matches('/').to_string() },
+            stt_base_url: if local { foxy_core::LOCAL_STT.into() } else { self.text(E_STT_BASE).trim_end_matches('/').to_string() },
             stt_model: self.text(E_STT_MODEL),
-            stt_new_key: if same { None } else { typed(E_STT_KEY) },
+            stt_new_key: if local { None } else { typed(E_STT_KEY) },
             ..self.s.clone()
         }
     }
@@ -1437,15 +1437,7 @@ impl Window {
         self.voice = i;
         let p = VOICES[i];
         match i {
-            0 => {
-                // Same as chat: the speech model that chat provider offers, if it is a known one.
-                let chat = self.text(E_BASE);
-                let model = VOICES[1..VOICE_CUSTOM].iter().find(|v| same_url(&chat, v.base)).map(|v| v.model);
-                if let Some(m) = model {
-                    set_text(self.c.edits[E_STT_MODEL], m);
-                }
-            }
-            VOICE_CUSTOM => {}
+            0 | VOICE_CUSTOM => {}
             _ => {
                 set_text(self.c.edits[E_STT_BASE], p.base);
                 set_text(self.c.edits[E_STT_MODEL], p.model);
@@ -1644,12 +1636,12 @@ impl Window {
         items.extend(self.c.chips(x0, y + p(22.0), &names, self.voice, Hot::Voice));
         let y = y + p(70.0);
         if self.voice == 0 {
-            let msg = "Voice uses the chat endpoint and key (or Groq, when GROQ_API_KEY is set).";
-            items.push(Item::Para { r: rect(x0, y, x1, y + p(40.0)), s: msg.into(), font: F::Label, color: t.secondary });
-            if is_claude(&self.text(E_BASE)) {
-                let warn = "The Claude API has no speech-to-text. Pick Groq or OpenAI to talk to Foxy.";
-                items.push(Item::Para { r: rect(x0, y + p(48.0), x1, y + p(88.0)), s: warn.into(), font: F::Label, color: DANGER });
-            }
+            let msg = "Free and private: your voice is turned into text on this PC, with no key and no internet. \
+                       English, French, German and Spanish, with punctuation.";
+            items.push(Item::Para { r: rect(x0, y, x1, y + p(60.0)), s: msg.into(), font: F::Label, color: t.secondary });
+            let hint = "Hold the hotkey to talk and let go to send.";
+            items.push(Item::Para { r: rect(x0, y + p(72.0), x1, y + p(112.0)), s: hint.into(), font: F::Small, color: t.muted });
+            return;
         } else {
             self.label_row(items, y, "Base URL", None);
             items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_STT_BASE, button: None });
@@ -2109,6 +2101,8 @@ mod tests {
         assert_eq!(provider_of(""), CUSTOM);
         assert_eq!(PROVIDERS[0].model, "claude-haiku-5-5");
         assert_eq!(voice_of(""), 0);
+        assert_eq!(voice_of("local"), 0);
+        assert_eq!(VOICES[0].base, foxy_core::LOCAL_STT);
         assert_eq!(voice_of("https://api.groq.com/openai/v1/"), 1);
         assert_eq!(voice_of("https://api.openai.com/v1"), 2);
         assert_eq!(voice_of("http://localhost:8000/v1"), VOICE_CUSTOM);

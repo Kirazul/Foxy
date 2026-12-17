@@ -249,6 +249,9 @@ fn apply_settings(face: &Face, s: &Settings) -> bool {
     match config::save(&config::changes(s)) {
         Ok(()) => {
             foxy_face::set_fox_size(s.fox_size);
+            if config::model().is_some_and(|c| !c.stt_is_local()) {
+                foxy_voice::local::unload(); // voice moved to the cloud: free the offline model now
+            }
             face.send(FaceCmd::Restyle);
             if !s.hotkey.is_empty() && s.hotkey != face.hotkey() {
                 face.send(FaceCmd::SetHotkey(s.hotkey.clone()));
@@ -283,12 +286,16 @@ fn probe_models(face: &Face, id: u32, s: &Settings) {
     let chat = models::list(&cfg.base_url, &cfg.api_key);
     let ms = |r: &Result<(Vec<String>, u64), String>| r.as_ref().map_or(0, |r| r.1);
     send(false, chat.clone().map(|(ids, _)| models::chat_models(&ids, models::kind(&cfg.base_url))), ms(&chat));
+    if cfg.stt_is_local() {
+        send(true, Ok(vec![foxy_voice::local::MODEL_NAME.to_string()]), 0);
+        return;
+    }
     let same = cfg.stt_base_url.trim_end_matches('/').eq_ignore_ascii_case(cfg.base_url.trim_end_matches('/')) && cfg.stt_api_key == cfg.api_key;
     let stt = if same { chat } else { models::list(&cfg.stt_base_url, &cfg.stt_api_key) };
     let stt_ms = ms(&stt);
     let stt = match stt {
         Ok(_) if models::kind(&cfg.stt_base_url) == models::Kind::Claude => {
-            Err("The Claude API has no speech-to-text: pick Groq or OpenAI".to_string())
+            Err("The Claude API has no speech-to-text: pick Local (offline), Groq or OpenAI".to_string())
         }
         other => other.map(|(ids, _)| models::speech_models(&ids)),
     };
@@ -346,6 +353,10 @@ fn route_events(
                 Ok(r) => {
                     recorder = Some(r);
                     face.send(FaceCmd::Listening(true));
+                    // Load the offline model while the user talks, so the text is ready the moment they let go.
+                    if let Some(cfg) = config::model() {
+                        foxy_voice::warm_up(&cfg);
+                    }
                 }
                 Err(e) => face.send(FaceCmd::Log(format!("Microphone unavailable: {e}"))),
             },
@@ -404,8 +415,11 @@ fn transcribe_and_submit(rec: foxy_voice::Recorder, face: &Face, shared: &Arc<Sh
         return;
     };
     if models::kind(&cfg.stt_base_url) == models::Kind::Claude {
-        face.send(FaceCmd::Log("✗ The Claude API has no speech-to-text. Pick Groq or OpenAI in Settings → Voice.".into()));
-        face.send(FaceCmd::Say("I can't hear with the Claude API. Pick Groq or OpenAI for voice in Settings.".into()));
+        face.send(FaceCmd::Log("✗ The Claude API has no speech-to-text. Pick Local (offline), Groq or OpenAI in Settings → Voice.".into()));
+        face.send(FaceCmd::Say("I can't hear with the Claude API. Pick Local (offline) for voice in Settings: it needs no key.".into()));
+        return;
+    }
+    if cfg.stt_is_local() && foxy_voice::local::installed().is_none() && !download_voice(face) {
         return;
     }
     // Foxy's name and the open apps help the speech model spell them right.
@@ -427,6 +441,30 @@ fn transcribe_and_submit(rec: foxy_voice::Recorder, face: &Face, shared: &Arc<Sh
         }
         Ok(_) => face.send(FaceCmd::Log("I didn't catch that.".into())),
         Err(e) => face.send(FaceCmd::Log(format!("Speech-to-text failed: {e}"))),
+    }
+}
+
+/// A portable Foxy's first take with offline voice: download the engine once, showing progress. False on failure.
+fn download_voice(face: &Face) -> bool {
+    let mb = foxy_voice::local::download_size() / 1_000_000;
+    face.send(FaceCmd::Log(format!("· Getting offline voice ready: a one-time {mb} MB download…")));
+    let mut last = 0;
+    let result = foxy_voice::local::install(&mut |done, total| {
+        let pct = done * 100 / total.max(1);
+        if pct >= last + 25 && pct < 100 {
+            last = pct - pct % 25;
+            face.send(FaceCmd::Log(format!("· Offline voice: {last}%")));
+        }
+    });
+    match result {
+        Ok(_) => {
+            face.send(FaceCmd::Log("✓ Offline voice is ready. It works without internet from now on.".into()));
+            true
+        }
+        Err(e) => {
+            face.send(FaceCmd::Log(format!("✗ Couldn't get offline voice: {e:#}. Hold the hotkey to try again, or pick a cloud voice in Settings.")));
+            false
+        }
     }
 }
 

@@ -39,14 +39,19 @@ impl Edge {
 
     /// Offset of the sprite inside its lane for a hidden fraction (1 = fully behind the edge).
     pub fn hidden_offset(self, amount: f64, lane_w: i32, lane_h: i32) -> (i32, i32) {
+        let (dx, dy) = self.hidden_offset_f(amount, lane_w, lane_h);
+        (dx.round() as i32, dy.round() as i32)
+    }
+
+    /// [`Edge::hidden_offset`] without rounding (the compositor places sprites at sub-pixel offsets).
+    pub fn hidden_offset_f(self, amount: f64, lane_w: i32, lane_h: i32) -> (f64, f64) {
         let (w, h) = (lane_w as f64, lane_h as f64);
-        let (dx, dy) = match self {
+        match self {
             Edge::Right => (amount * w, 0.0),
             Edge::Left => (-amount * w, 0.0),
             Edge::Bottom => (0.0, amount * h),
             Edge::Top => (0.0, -amount * h),
-        };
-        (dx.round() as i32, dy.round() as i32)
+        }
     }
 }
 

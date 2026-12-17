@@ -8,18 +8,27 @@
 //! - [`Eyes::set_value`], [`Eyes::focus`], [`Eyes::invoke`], [`Eyes::insert_text`], [`Eyes::scroll`] and
 //!   [`Eyes::text`] act on or read one element of the latest snapshot through UI Automation patterns, without the
 //!   mouse, the keyboard or the window in front (sliders, buttons, fields, hidden controls, page text).
+//! - [`Eyes::perform`] and [`Eyes::set_value_checked`] do an accessibility action and read the result back
+//!   ([`Check`]); [`Eyes::add_ocr`] merges text found only in pixels into a scene; [`screenshot_marked_png`] draws
+//!   numbered boxes matching element ids on a screenshot (set-of-marks).
 //!
 //! All coordinates are physical pixels on the virtual desktop (the app is per-monitor DPI aware v2).
 
+mod act;
 mod capture;
 mod com;
+mod ground;
+mod marks;
 mod ocr;
 mod roles;
 mod select;
 mod uia;
 mod win;
 
+pub use act::{Action, Check, value_check};
 pub use capture::screenshot_png;
+pub use ground::OCR_ROLE;
+pub use marks::screenshot_marked_png;
 pub use ocr::{OcrLine, ocr};
 pub use uia::{Eyes, Inserted, SnapshotOptions, parse_number};
 pub use win::{WindowInfo, list_windows, local_time, target_window, virtual_screen};

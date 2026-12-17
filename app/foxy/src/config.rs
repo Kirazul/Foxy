@@ -126,13 +126,20 @@ fn truthy(v: Option<String>) -> bool {
 pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize, hotkey: String) -> Settings {
     let get = |k: &str| lookup(k).filter(|v| !v.trim().is_empty());
     let theme = get("FOXY_THEME").map(|t| t.trim().to_ascii_lowercase()).filter(|t| t == "dark" || t == "light");
+    let base_url: String = get("FOXY_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.into()).trim_end_matches('/').into();
+    // As ModelConfig reads it: a voice key without an endpoint means the chat endpoint; nothing at all is local.
+    let stt_base_url = match get("FOXY_STT_BASE_URL") {
+        Some(u) => u.trim().trim_end_matches('/').to_string(),
+        None if get("FOXY_STT_API_KEY").is_some() => base_url.clone(),
+        None => foxy_core::LOCAL_STT.into(),
+    };
     Settings {
-        base_url: get("FOXY_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.into()).trim_end_matches('/').into(),
+        base_url,
         model: get("FOXY_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
         has_key: ["FOXY_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY"].iter().any(|k| get(k).is_some()),
         new_key: None,
         effort: get("FOXY_REASONING").map(|e| e.trim().to_ascii_lowercase()).unwrap_or_default(),
-        stt_base_url: get("FOXY_STT_BASE_URL").unwrap_or_default().trim_end_matches('/').into(),
+        stt_base_url,
         stt_model: get("FOXY_STT_MODEL").unwrap_or_else(|| DEFAULT_STT_MODEL.into()),
         stt_has_key: get("FOXY_STT_API_KEY").is_some(),
         stt_new_key: None,
@@ -242,6 +249,7 @@ const SETTINGS: &[&str] = &[
     "FOXY_HOTKEY",
     "FOXY_FOX_SIZE",
     "FOXY_REASONING",
+    "FOXY_LANGUAGE",
 ];
 
 /// Call once at startup, before any thread is spawned.
@@ -284,6 +292,8 @@ mod tests {
         assert_eq!(s.base_url, DEFAULT_BASE_URL);
         assert_eq!(s.model, DEFAULT_MODEL);
         assert_eq!(s.stt_model, DEFAULT_STT_MODEL);
+        assert_eq!(s.stt_base_url, DEFAULT_BASE_URL, "a voice key alone means the chat endpoint, as ModelConfig reads it");
+        assert_eq!(settings_from(env(&[]), FoxSize::Medium, String::new()).stt_base_url, "local");
         assert_eq!(s.theme, "system");
         assert!(!s.full_access);
         assert!(s.shared_cursor, "the shared cursor is on by default");
@@ -353,7 +363,17 @@ mod tests {
         let cfg = ModelConfig::from_lookup(|k| lookup_with(&ch, k, &saved)).unwrap();
         assert_eq!(cfg.base_url, "https://api.openai.com/v1");
         assert_eq!(cfg.api_key, "sk-2");
-        assert_eq!(cfg.stt_base_url, DEFAULT_BASE_URL, "voice falls back to Groq when GROQ_API_KEY is set");
-        assert_eq!(cfg.stt_api_key, "gsk-1");
+        assert!(cfg.stt_is_local(), "voice is offline unless a voice endpoint or key is set");
+    }
+
+    #[test]
+    fn local_voice_round_trips_and_keeps_a_saved_cloud_key() {
+        let saved = env(&[("FOXY_API_KEY", "sk-1"), ("FOXY_STT_API_KEY", "gsk-voice")]);
+        let s = Settings { stt_base_url: foxy_core::LOCAL_STT.into(), ..settings_from(&saved, FoxSize::Medium, String::new()) };
+        let ch = changes(&s);
+        assert!(ch.contains(&("FOXY_STT_BASE_URL", Some("local".into()))));
+        assert!(!ch.iter().any(|(n, _)| *n == "FOXY_STT_API_KEY"), "switching to local leaves the cloud voice key for later");
+        let cfg = ModelConfig::from_lookup(|k| lookup_with(&ch, k, &saved)).unwrap();
+        assert!(cfg.stt_is_local());
     }
 }

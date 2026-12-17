@@ -14,8 +14,10 @@
 Most desktop agents are Python or Electron stacks that re-read the whole screen and call the model once per
 click. Foxy is built the other way round:
 
-- **Native and tiny.** One 6.3 MB Rust exe, no runtime, nothing in the background when idle. Use the
+- **Native and tiny.** One 6.8 MB Rust exe, no runtime, nothing in the background when idle. Use the
   per-user installer (no admin) or just run the portable exe.
+- **Talk to it, offline and free.** Hold the hotkey and speak, in English or French (German and Spanish too).
+  Speech becomes text on your PC with no key and no internet; nothing you say leaves the machine.
 - **Reads the UI, not just pixels.** Windows UI Automation gives the model a compact table of real buttons,
   fields and links, with stable ids. Pixels and OCR are the fallback for canvases and games.
 - **Several actions per model call.** Click a field, type, press Enter, then check the screen once.
@@ -24,8 +26,8 @@ click. Foxy is built the other way round:
 - **You can see what it does.** The real cursor moves along a human-like path, and Foxy's orange cursor with a
   halo follows it, with a ripple on every click. Foxy himself peeks in from the nearest screen edge (small,
   medium or large) and answers in his speech bubble. He is hidden from screenshots, so the model never sees him.
-- **Knows common apps.** Built-in tips for 27 apps (browsers, Explorer, Office, Settings, Teams, Spotify, VS
-  Code…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
+- **Knows common apps.** Built-in tips for 32 apps and 27 web sites (browsers, Explorer, Office, Settings, Teams,
+  Spotify, VS Code, Photoshop, Gmail, YouTube…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
 - **Any model.** Claude (native Messages API) or any OpenAI-compatible endpoint: OpenAI, Groq, OpenRouter,
   DeepSeek, LM Studio, llama.cpp… Settings lists the endpoint's models for you.
 
@@ -60,7 +62,7 @@ The script builds, runs the tests, and writes the portable exe, the setup exe an
 |---|---|
 | Tap the hotkey | Opens the quick bar where you are. <kbd>Enter</kbd> sends and hides it; Foxy answers in his bubble |
 | Double-tap the hotkey | Opens the full chat: history, settings, suggestions. Drag it anywhere; it remembers where |
-| Hold the hotkey and speak | Records while held, transcribes (Whisper), runs it |
+| Hold the hotkey and speak | Records while held, transcribes on your PC (or a cloud endpoint you pick), runs it |
 | <kbd>↑</kbd> / <kbd>↓</kbd> in the input | Earlier requests. `/clear` empties the log, `/settings` opens Settings |
 | Move the mouse, click or press a key while Foxy works | Stops at once: you took over |
 | A risky step comes up | Foxy asks with an Allow / Deny card (<kbd>Enter</kbd> / <kbd>Esc</kbd>) |
@@ -81,9 +83,11 @@ Prints every step. Risky steps are refused in this mode, because nobody is there
 claude mcp add foxy -- C:\path\to\foxy.exe mcp
 ```
 
-Tools: `scene`, `screenshot`, `click`, `type_text`, `press_keys`, `scroll`, `launch_app`, `focus_window`,
-`read_text`, `wait`. Every acting tool goes through the same guard; approvals pop up on your screen. Each
-action returns the settled new screen, so the client needs no extra call.
+Tools: `scene`, `list_windows`, `app_state`, `screenshot` (with numbered element boxes or a zoom on one element),
+`click`, `type_text`, `paste_text`, `press_keys`, `scroll`, `drag`, `set_value`, `perform_action` (invoke, toggle,
+expand… without the mouse), `launch_app`, `focus_window`, `read_text`, `wait`. Every acting tool goes through the
+same guard; approvals pop up on your screen. Each action returns a `verification:` line (verified only when the
+new state was read back) and the settled new screen, so the client needs no extra call.
 
 ### Settings
 
@@ -92,7 +96,7 @@ restart.
 
 - **Model:** provider presets (Anthropic, OpenAI, Groq, OpenRouter, custom URL), the key (stored, never shown
   again), a model list fetched from the endpoint, thinking effort, and Test connection.
-- **Voice:** same as chat, Groq, OpenAI or a custom speech-to-text endpoint, with its own model list.
+- **Voice:** Local (offline, the default), Groq, OpenAI or a custom speech-to-text endpoint, with its own model list.
 - **General:** fox size, dark / light / system theme, your hotkey, full access.
 
 Settings are saved as user environment variables, so scripts and `foxy do` see the same values:
@@ -101,10 +105,12 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 |---|---|---|
 | `FOXY_API_KEY` (or `GROQ_API_KEY`) | — | Model key |
 | `FOXY_BASE_URL` | `https://api.groq.com/openai/v1` | `https://api.anthropic.com/v1` for Claude, or any OpenAI-compatible endpoint |
+| `FOXY_API_STYLE` | from the endpoint | `responses` (OpenAI's Responses API; the default on `api.openai.com`), `chat` (Chat Completions), `anthropic` (Claude's Messages API) |
 | `FOXY_MODEL` | `openai/gpt-oss-120b` | Agent model, e.g. `claude-haiku-5-5` |
-| `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` |
-| `FOXY_STT_BASE_URL`, `FOXY_STT_API_KEY` | Groq if `GROQ_API_KEY` is set, else the chat endpoint | Speech-to-text endpoint |
-| `FOXY_STT_MODEL` | `whisper-large-v3-turbo` | Speech-to-text model |
+| `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` (the Responses API also takes `none`, `minimal`, `xhigh`) |
+| `FOXY_STT_BASE_URL` | `local` | `local` transcribes offline on this PC (no key); or any OpenAI-compatible endpoint |
+| `FOXY_STT_API_KEY` | the chat key | Key for a cloud speech-to-text endpoint (alone: the chat endpoint) |
+| `FOXY_STT_MODEL` | `whisper-large-v3-turbo` | Cloud speech-to-text model |
 | `FOXY_HOTKEY` | `Win+Shift+F` | Any Ctrl / Alt / Win combo, e.g. `Ctrl+Alt+Space` |
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
@@ -112,29 +118,86 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; your takeover and the hard blocks stay) |
 | `FOXY_READ_ONLY` | off | `1` = Foxy can look but never act |
 | `FOXY_SHOW_IN_CAPTURE` | off | `1` = show Foxy in screenshots and screen shares (streamer mode) |
+| `FOXY_COMPOSITION` | on | `0` = draw Foxy at the edge with GDI instead of DirectComposition (smooth, vsync-locked) |
 
 ## How it works
 
+### The big picture
+
+```mermaid
+flowchart TB
+    you(["🧑 You"])
+
+    subgraph ask["1 · You ask"]
+        direction LR
+        hot["Hotkey<br/>tap = type · hold = talk"]
+        chat["Chat popup / quick bar"]
+        cli["foxy do (command line)"]
+        mcp["foxy mcp<br/>(Claude Code, Codex, Cursor)"]
+    end
+
+    subgraph foxy["2 · foxy.exe — one small native process"]
+        direction LR
+        voice["🎙️ voice<br/>offline speech-to-text<br/>(FastConformer, EN/FR/DE/ES)"]
+        brain["🧠 brain<br/>the agent loop<br/>+ app and site knowledge<br/>+ conversation memory"]
+        guard["🛡️ guard<br/>risk rules in code<br/>Safe · Notice · Ask · Blocked"]
+        eyes["👀 eyes<br/>UI Automation table<br/>screenshot · OCR"]
+        hands["✋ hands<br/>UIA actions · mouse<br/>keyboard · launch"]
+        face["🦊 face<br/>fox at the screen edge<br/>bubble · cursor · tray"]
+    end
+
+    model[("☁️ AI model<br/>Claude · OpenAI · any<br/>OpenAI-compatible API")]
+    apps["🪟 Your apps<br/>and websites"]
+
+    you --> hot & chat & cli & mcp
+    hot -- "voice" --> voice --> brain
+    hot & chat & cli & mcp --> brain
+    brain <--> model
+    brain --> eyes --> apps
+    brain --> guard
+    guard -- "risky: Allow / Deny card" --> you
+    guard -- "ok" --> hands --> apps
+    brain -. "status, poses" .-> face -.-> you
 ```
- you ──(hotkey: type or talk)──► chat popup ─┐
-                                             ▼
-                       ┌──────────── foxy.exe ─────────────┐
-                       │  brain   see → think → act loop   │──► Claude or any OpenAI-compatible model
-                       │   │  ▲                            │
-                       │   ▼  │                            │
-                       │  guard  risk decided in code,     │──► Allow / Deny card
-                       │         takeover = instant stop   │
-                       │   │                               │
-                       │  eyes   UI Automation table,      │
-                       │         screenshot + cursor, OCR  │
-                       │  hands  SendInput: human cursor,  │
-                       │         Unicode typing, keys      │
-                       │  face   Foxy at the edges, orange │
-                       │         cursor, bubble, tray      │
-                       │  voice  push-to-talk → Whisper    │
-                       └───────────────────────────────────┘
-                         foxy mcp ◄── Claude Code / Codex / Cursor
+
+### One task, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor You
+    participant Brain as 🧠 Brain
+    participant Eyes as 👀 Eyes
+    participant Model as ☁️ AI model
+    participant Guard as 🛡️ Guard
+    participant Hands as ✋ Hands
+
+    You->>Brain: "turn the YouTube volume down to 30%"
+    loop until the task is done (or you press Esc / Stop)
+        Brain->>Eyes: look at the screen
+        Eyes-->>Brain: table of buttons, fields, links (+ screenshot when needed)
+        Brain->>Model: goal + what's on screen + app/site tips + earlier turns
+        Model-->>Brain: next action, e.g. set_value(#42, 30)
+        Brain->>Guard: is this action safe?
+        alt safe
+            Guard-->>Brain: go
+        else risky (send, pay, delete…)
+            Guard->>You: Allow / Deny card
+            You-->>Guard: Allow
+        end
+        Brain->>Hands: do it (UI Automation first, mouse/keyboard if needed)
+        Hands-->>Brain: done — then wait until the screen settles and check it changed
+    end
+    Brain->>You: short answer in the chat and in the fox's bubble
 ```
+
+**In plain words:**
+1. **You ask**: type, talk, or call Foxy from another agent.
+2. **Foxy looks**: Windows UI Automation gives a table of every button, field and link with its name and state. That is faster and more precise than a picture, so a screenshot is only added when the table isn't enough.
+3. **The model decides** the next action using that table, built-in tips for the app or website in front, and your earlier messages.
+4. **The guard checks** every action in code, not in the prompt. Anything that sends, pays, deletes or installs waits for your Allow.
+5. **Foxy acts**: semantic UI Automation actions first (press, set value, toggle, expand). Real mouse and keyboard input only when an app needs it.
+6. **It checks the result**, then repeats until done, and tells you what it did.
 
 | Crate | Job |
 |---|---|
@@ -144,7 +207,7 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; takeover detection with low-level hooks |
 | `foxy-brain` | Claude Messages and OpenAI-compatible clients with retries; the agent loop: last two screens, parallel tool calls, settle detection, repeat and no-effect guards; per-app knowledge; screenshot fallback |
 | `foxy-face` | Layered click-through edge lanes, 17 poses, animations, speech bubble, approval card, quick bar and chat, settings, first-run welcome, tray, overlay cursor |
-| `foxy-voice` | Microphone capture with silence trimming; Whisper transcription |
+| `foxy-voice` | Microphone capture with silence trimming; offline transcription (sherpa-onnx, loaded at run time) or any `/audio/transcriptions` endpoint |
 | `foxy-mcp` | MCP server over stdio (rmcp) |
 
 Full design: [docs/superpowers/specs/2026-12-17-foxy-design.md](docs/superpowers/specs/2026-12-17-foxy-design.md).
@@ -157,11 +220,11 @@ claims. **Foxy's benchmark scores are not published yet**; we will not claim a s
 | | Foxy | Windows-MCP | UFO² | Agent S3 | UI-TARS-desktop | Cua Driver | Freefall | Clawd Cursor | Terminator | ok-use | Dictator-win |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Language | Rust | Python | Python | Python | Electron | Rust | — | Node | Rust | Python | Python |
-| Download size | 6.3 MB | pip env | pip env | 227 MB | Electron app | 31 MB | 29 MB MSI | 39 MB | 9 MB | pip env | large bootstrap |
+| Download size | 6.8 MB exe; 99 MB installer with offline voice | pip env | pip env | 227 MB | Electron app | 31 MB | 29 MB MSI | 39 MB | 9 MB | pip env | large bootstrap |
 | Reads the UI tree (not only pixels) | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — | — | ✅ | — | — |
 | Several actions per model call | ✅ | ❌ | ❌ | ❌ | ❌ | — | — | — | — | — | ✅ |
 | Built-in chat UI | ✅ native popup | ❌ | ❌ | ❌ | ✅ | ❌ | — | — | ❌ | ❌ | ❌ |
-| Voice | ✅ push-to-talk | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (670 MB model) | ❌ | ❌ | ❌ | ❌ |
+| Voice | ✅ push-to-talk, offline (115 MB model) | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (670 MB model) | ❌ | ❌ | ❌ | ❌ |
 | Visible cursor and mascot | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | — | — | ❌ | ❌ | ❌ |
 | Instant user takeover | ✅ hooks | ❌ | ❌ | ❌ | ❌ | — | — | waits for 1 s idle | ❌ | — | — |
 | Risk checks in code | ✅ | ❌ | partial | ❌ | ❌ | — | — | — | ❌ | — | — |
@@ -193,13 +256,31 @@ Most of a task's time is the model; Foxy's own look and act steps stay well unde
 | Phase | What | Status |
 |---|---|---|
 | 1 | Eyes, hands, guard, MCP, CLI | ✅ in this build |
-| 2 | Foxy at the edges, chat popup, voice, built-in agent | ✅ in this build (cloud voice) |
+| 2 | Foxy at the edges, chat popup, voice, built-in agent | ✅ in this build |
 | 2.1 | Claude adapter, settings, first-run welcome, per-user installer, app knowledge | ✅ in this build |
-| 2.2 | DirectComposition animations, local voice (sherpa-onnx Parakeet / Moonshine), Responses adapter | next |
+| 2.2 | Local voice (sherpa-onnx, offline) | ✅ in this build |
+| 2.3 | DirectComposition animations, Responses adapter | next |
 | 3 | SYSTEM service: lock screen, sign-in, UAC with your approval | planned |
 | 4 | macOS and Linux backends | planned |
 | 5 | Code signing, winget, public WindowsAgentArena results | planned |
 | 6 | Optional KVM backend (PiKVM / NanoKVM) for other machines | idea |
+
+## Offline voice
+
+Voice is offline by default. Foxy runs NVIDIA's FastConformer (114 M parameters, English, French, German,
+Spanish, with punctuation and casing; CC-BY-4.0) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on
+the CPU. A take of a few seconds is text in about 0.1–0.5 s after you let go.
+
+- **Lightweight by design.** Nothing heavy is linked into foxy.exe: the engine (two DLLs and the int8 model,
+  ~160 MB on disk) is loaded only when you start talking, and freed after 5 idle minutes (about 260 MB of RAM
+  while loaded, ~20 MB after).
+- **Where it lives.** The installer puts it in `voice\` next to foxy.exe. The portable exe downloads it once
+  (115 MB, pinned URLs, SHA-256 checked, resumable) to `%LOCALAPPDATA%\Foxy\voice` on the first take.
+- **Want the cloud instead?** Pick Groq, OpenAI or a custom endpoint in Settings → Voice. `foxy doctor`
+  shows which one is in use and how fast the offline model loads.
+- **Build it.** `scripts\build-release.ps1` fetches the engine into `.cache\voice` (git-ignored) for the
+  installer; `-NoVoice` builds a 7 MB installer without it. Try it on any 16-bit WAV:
+  `cargo run --release -p foxy-voice --example local_voice -- file.wav`.
 
 ## Safety
 
@@ -212,4 +293,4 @@ Most of a task's time is the model; Foxy's own look and act steps stay well unde
 
 ## License
 
-[Apache-2.0](LICENSE). Foxy's artwork in `brand/` was made with Google Gemini and edited by hand.
+[Apache-2.0](LICENSE).

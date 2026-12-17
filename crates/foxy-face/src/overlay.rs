@@ -3,6 +3,10 @@
 //!
 //! Motions are queued steps (build, slide, wait, glide, bye, remove) driven by the UI animation timer;
 //! nothing runs while he sits still.
+//!
+//! Two presenters: DirectComposition ([`comp`], the default), where each step hands its whole motion to the
+//! compositor once, and GDI (the fallback), where every timer tick draws a frame into a DIB for
+//! `UpdateLayeredWindow`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -18,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::anim::{self, Track};
 use crate::assets::{self, Orient};
+use crate::comp::{self, CompLane, Motion};
 use crate::edge::{self, Edge, Tuning};
 use crate::win::{self, Dib, Monitor};
 use crate::{gfx, ui};
@@ -63,7 +68,12 @@ enum Running {
 
 struct Overlay {
     hwnd: HWND,
+    /// The GDI presenter's frame buffer.
     dib: Option<Dib>,
+    /// The DirectComposition presenter (None = GDI).
+    comp: Option<CompLane>,
+    /// The fox offset last held still by the compositor, so ticks without change commit nothing.
+    comp_still: Option<(f32, f32)>,
     lane: Option<Lane>,
     /// The mood the app asked for.
     pose: Pose,
@@ -93,17 +103,23 @@ fn with<R>(f: impl FnOnce(&mut Overlay) -> R) -> Option<R> {
 
 pub fn init() -> anyhow::Result<()> {
     let cls = ui::register_class("FoxyFaceLane", Some(lane_proc));
-    let hwnd = ui::create(
-        &cls,
-        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
-        WS_POPUP,
-    )?;
+    let comp = CompLane::create(&cls);
+    let hwnd = match &comp {
+        Some(c) => c.hwnd(),
+        None => ui::create(
+            &cls,
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            WS_POPUP,
+        )?,
+    };
     win::exclude_from_capture(hwnd);
     win::dwm_plain(hwnd);
     STATE.with(|s| {
         *s.borrow_mut() = Some(Overlay {
             hwnd,
             dib: None,
+            comp,
+            comp_still: None,
             lane: None,
             pose: Pose::Peek,
             shown: Pose::Peek,
@@ -122,7 +138,8 @@ pub fn init() -> anyhow::Result<()> {
 }
 
 pub fn destroy() {
-    if let Some(hwnd) = with(|o| o.hwnd) {
+    // The composition presenter destroys its own window.
+    if let Some(hwnd) = with(|o| o.comp.is_none().then_some(o.hwnd)).flatten() {
         // SAFETY: our own window.
         let _ = unsafe { DestroyWindow(hwnd) };
     }
@@ -232,6 +249,7 @@ pub fn refresh_geometry() {
         l.rect = edge::lane_rect(l.edge, l.along, &mon.work, l.size, Tuning::for_dpi(mon.dpi).margin);
         o.planned = o.planned.map(|(e, a, _)| (e, a, mon));
         o.dib = None;
+        o.comp_place();
         o.render();
     });
 }
@@ -306,6 +324,83 @@ impl Overlay {
             self.fade = Some((self.shown, Instant::now()));
         }
         self.shown = p;
+        self.comp_pose(if self.fade.is_some() { anim::CROSSFADE_MS } else { 0.0 });
+    }
+
+    /// Composition: cover the lane's edge strip and show the current pose (after a new lane or new geometry).
+    fn comp_place(&mut self) {
+        let (Some(c), Some(l)) = (self.comp.as_mut(), self.lane.as_ref()) else { return };
+        c.place(comp::strip_rect(l.edge, &l.mon.work, l.size));
+        self.comp_still = None;
+        self.visible = true;
+        self.comp_pose(0.0);
+    }
+
+    /// Composition: show the current pose, crossfading over `fade_ms` (0 = at once).
+    fn comp_pose(&mut self, fade_ms: f64) {
+        let (Some(c), Some(l)) = (self.comp.as_mut(), self.lane.as_ref()) else { return };
+        let file = l.edge.file(self.shown);
+        let (pw, ph) = edge::pose_box(file, l.scale);
+        let Some(sprite) = assets::sprite(file, orient(l.edge), pw, ph) else { return };
+        c.set_pose(file, &sprite, edge::fit(l.edge, l.size, (pw, ph)), fade_ms);
+    }
+
+    /// Composition: hand the slide or glide that starts now to the compositor, which plays it on its own clock.
+    fn comp_play(&mut self) {
+        let (Some(c), Some(l), Some((run, _))) = (self.comp.as_mut(), self.lane.as_ref(), self.running.as_ref()) else {
+            return;
+        };
+        let spot = spotter(l, c.strip());
+        let (x, y, hidden) = (l.rect.x as f64, l.rect.y as f64, l.hidden);
+        match run {
+            Running::Slide(track) => {
+                // Only the axis across the edge moves.
+                let at = |ms: f64| spot(x, y, track.sample(ms).0);
+                let (sx, sy) = at(0.0);
+                if l.edge.is_side() {
+                    c.set_offset(Motion::Over(track.ms, &|ms| at(ms).0), Motion::At(sy as f32));
+                } else {
+                    c.set_offset(Motion::At(sx as f32), Motion::Over(track.ms, &|ms| at(ms).1));
+                }
+            }
+            Running::Glide { from, to, track } => {
+                let at = |ms: f64| {
+                    let p = track.sample(ms).0;
+                    let lerp = |a: i32, b: i32| a as f64 + (b - a) as f64 * p;
+                    spot(lerp(from.x, to.x), lerp(from.y, to.y), hidden)
+                };
+                let (sx, sy) = at(0.0);
+                if l.edge.is_side() {
+                    c.set_offset(Motion::At(sx as f32), Motion::Over(track.ms, &|ms| at(ms).1));
+                } else {
+                    c.set_offset(Motion::Over(track.ms, &|ms| at(ms).0), Motion::At(sy as f32));
+                }
+            }
+            Running::Wait(_) => return,
+        }
+        self.comp_still = None;
+    }
+
+    /// Composition: hold the fox where the state says he is (nothing to do while the compositor plays a motion).
+    fn comp_render(&mut self) {
+        let Some(c) = self.comp.as_mut() else { return };
+        let Some(l) = self.lane.as_ref() else {
+            if self.visible {
+                c.hide();
+                self.visible = false;
+            }
+            return;
+        };
+        if matches!(self.running, Some((Running::Slide(_) | Running::Glide { .. }, _))) {
+            return;
+        }
+        let (x, y) = spotter(l, c.strip())(l.rect.x as f64, l.rect.y as f64, l.hidden);
+        let still = (x as f32, y as f32);
+        if self.comp_still != Some(still) {
+            c.set_offset(Motion::At(still.0), Motion::At(still.1));
+            self.comp_still = Some(still);
+        }
+        self.visible = true;
     }
 
     fn start(&mut self, step: Step, now: Instant) {
@@ -320,16 +415,21 @@ impl Overlay {
                 self.shown = self.pose;
                 self.dib = None;
                 prepare_sprites(edge, scale);
-                // Re-assert top-most: other top-most windows may have come up since.
-                // SAFETY: our own window.
-                let _ = unsafe {
-                    SetWindowPos(self.hwnd, Some(HWND_TOPMOST), rect.x, rect.y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE)
-                };
+                if self.comp.is_some() {
+                    self.comp_place();
+                } else {
+                    // Re-assert top-most: other top-most windows may have come up since.
+                    // SAFETY: our own window.
+                    let _ = unsafe {
+                        SetWindowPos(self.hwnd, Some(HWND_TOPMOST), rect.x, rect.y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE)
+                    };
+                }
             }
             Step::Slide(mut track) => {
                 if let Some(l) = &self.lane {
                     track.keys[0].1 = l.hidden;
                     self.running = Some((Running::Slide(track), now));
+                    self.comp_play();
                 }
             }
             Step::Wait(ms) => self.running = Some((Running::Wait(ms), now)),
@@ -338,6 +438,7 @@ impl Overlay {
                     let to = edge::lane_rect(l.edge, along, &l.mon.work, l.size, Tuning::for_dpi(l.mon.dpi).margin);
                     l.along = along;
                     self.running = Some((Running::Glide { from: l.rect, to, track: anim::glide() }, now));
+                    self.comp_play();
                 }
             }
             Step::Bye => {
@@ -425,6 +526,13 @@ impl Overlay {
     }
 
     fn hide_window(&mut self) {
+        if let Some(c) = self.comp.as_mut() {
+            if self.visible {
+                c.hide();
+                self.visible = false;
+            }
+            return;
+        }
         if self.visible {
             // SAFETY: our own window.
             unsafe {
@@ -435,6 +543,10 @@ impl Overlay {
     }
 
     fn render(&mut self) {
+        if self.comp.is_some() {
+            return self.comp_render();
+        }
+        let started = Instant::now();
         let Some(l) = self.lane.as_ref() else {
             self.hide_window();
             return;
@@ -461,6 +573,7 @@ impl Overlay {
         }
         draw_pose(px, edge, self.shown, (w, h), scale, (ox, oy), (fade_t * 256.0) as u32);
         dib.present(self.hwnd, rect.x, rect.y, 255);
+        crate::perf::frame("lane", started);
         if !self.visible {
             // SAFETY: our own window; shown without activation, after its first frame is in place.
             unsafe {
@@ -468,6 +581,15 @@ impl Overlay {
         }
             self.visible = true;
         }
+    }
+}
+
+/// Composition: maps a lane top-left (screen) and a hidden fraction to the fox's top-left inside `strip`.
+fn spotter(l: &Lane, strip: Rect) -> impl Fn(f64, f64, f64) -> (f64, f64) + use<> {
+    let (edge, (w, h)) = (l.edge, l.size);
+    move |x, y, hidden| {
+        let (dx, dy) = edge.hidden_offset_f(hidden, w, h);
+        (x - strip.x as f64 + dx, y - strip.y as f64 + dy)
     }
 }
 

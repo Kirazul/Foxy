@@ -28,6 +28,17 @@
 #ifndef OutputDir
   #define OutputDir AddBackslash(SourcePath) + "..\dist"
 #endif
+; Offline speech-to-text (sherpa-onnx runtime + int8 model), fetched and SHA-256 verified by
+; scripts\build-release.ps1 into .cache\voice. Pass /DNoVoice to build an installer without it (voice then
+; downloads on first use).
+#ifndef NoVoice
+  #ifndef VoiceDir
+    #define VoiceDir AddBackslash(SourcePath) + "..\.cache\voice"
+  #endif
+  #if !FileExists(AddBackslash(VoiceDir) + "sherpa-onnx-c-api.dll")
+    #error The offline voice engine is missing. Run scripts\build-release.ps1 (it fetches it), or pass /DNoVoice
+  #endif
+#endif
 
 #define Art AddBackslash(SourcePath) + "..\brand\foxy\installer\"
 #define FoxyMutex "Local\FoxyAgent-1"
@@ -81,7 +92,8 @@ WizardImageBackColor=#1F1E1D
 SetupIconFile=foxy.ico
 UninstallDisplayIcon={app}\foxy.ico
 UninstallDisplayName=Foxy
-ShowLanguageDialog=auto
+ShowLanguageDialog=yes
+LanguageDetectionMethod=uilanguage
 
 OutputDir={#OutputDir}
 OutputBaseFilename=Foxy-{#AppVersion}-setup
@@ -325,6 +337,10 @@ Name: "addtopath"; Description: "{cm:TaskPath}"; GroupDescription: "{cm:Advanced
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "foxy.exe"; Flags: ignoreversion
 Source: "foxy.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+#ifndef NoVoice
+; Foxy looks in {app}\voice first. The download scratch folder is never shipped.
+Source: "{#VoiceDir}\*"; Excludes: ".download"; DestDir: "{app}\voice"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{autoprograms}\Foxy"; Filename: "{app}\foxy.exe"; IconFilename: "{app}\foxy.ico"; Comment: "Foxy uses your PC like a person"
@@ -338,6 +354,8 @@ Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "
 ; PATH entry for the command line (foxy do / foxy mcp / foxy doctor).
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: UserPathNeedsApp
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: SystemPathNeedsApp
+; The language picked on the first screen becomes Foxy's language (Settings can change it later; upgrades keep it).
+Root: HKCU; Subkey: "Environment"; ValueType: string; ValueName: "FOXY_LANGUAGE"; ValueData: "{language}"; Flags: createvalueifdoesntexist
 
 [Run]
 Filename: "{app}\foxy.exe"; Description: "{cm:LaunchProgram,Foxy}"; Flags: nowait postinstall skipifsilent runasoriginaluser
