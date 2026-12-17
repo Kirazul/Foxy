@@ -250,6 +250,18 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     let tool_schema = tools::schema();
     let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language)];
     let mut tips_sent = HashSet::new();
+    // Procedural memory: a plan that worked for a similar request before (a hint, checked against the screen).
+    let skills = crate::skills::Skills::open();
+    if let Some(hint) = skills.as_ref().and_then(|s| s.lookup(goal, "", "")) {
+        messages.push(json!({ "role": "user", "content": hint }));
+    }
+    let mut plan: Vec<crate::skills::Step> = Vec::new();
+    let remember = |plan: &[crate::skills::Step], scene: &Scene| {
+        if let Some(s) = &skills {
+            let skill = crate::skills::Skill::new(goal, &scene.process, &scene.window_class, plan.to_vec(), started.elapsed().as_secs_f32(), true);
+            let _ = s.record(skill);
+        }
+    };
 
     let mut acted_since_check = false;
     // An action since the last check whose effect wasn't verified (the check round is then needed).
@@ -300,7 +312,10 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                     messages.push(json!({ "role": "user", "content": CHECK_INTENT }));
                     continue;
                 }
-                Some(text) => return end(true, text, step, tokens),
+                Some(text) => {
+                    remember(&plan, &run.scene);
+                    return end(true, text, step, tokens);
+                }
                 None if !nudged => {
                     nudged = true;
                     messages.push(json!({ "role": "user", "content": CHECK_PLAIN }));
@@ -380,6 +395,9 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                     messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": CHECK_DONE }));
                     continue;
                 }
+                if success {
+                    remember(&plan, &run.scene);
+                }
                 return end(success, summary, step, tokens);
             }
             // Foxy's hands (cursor, overlay, take-over watch) come out only for tools that act on the PC.
@@ -388,7 +406,12 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                 run.hands_out();
             }
             run.fresh = false;
+            // The target as it was on the screen the call was planned on (for the procedural memory).
+            let target = call.arguments["id"].as_u64().and_then(|id| run.scene.element(id as u32)).cloned();
             let result = if run.cancelled() { Err(Cancelled.into()) } else { run.execute(call) };
+            if result.is_ok() && call.name != "done" {
+                plan.push(crate::skills::step(&call.name, &call.arguments, target.as_ref(), reply.text.as_deref().unwrap_or("")));
+            }
             run.acted_at = Some(Instant::now());
             let content = match result {
                 Ok(text) => {
@@ -1085,7 +1108,8 @@ impl Run<'_> {
 
     fn execute(&mut self, call: &ToolCall) -> Result<String> {
         let a = &call.arguments;
-        if self.read_only && ACTING_TOOLS.contains(&call.name.as_str()) {
+        let app_acts = foxy_apps::describe().iter().any(|t| t.name == call.name && t.risk > Risk::Safe);
+        if self.read_only && (ACTING_TOOLS.contains(&call.name.as_str()) || app_acts) {
             bail!("Foxy is in read-only mode (FOXY_READ_ONLY=1): it can look but not act");
         }
         // Never repeat the exact same action on an unchanged screen three times in a row.
@@ -1326,6 +1350,22 @@ impl Run<'_> {
                     Some(answer) => Ok(format!("the user answered: {answer}")),
                     None => Ok("the user did not answer".into()),
                 }
+            }
+            // Typed app APIs (Office, files): no mouse or keyboard; the guard judges the real paths and content.
+            name if foxy_apps::is_app_tool(name) => {
+                let pre = foxy_apps::preflight(name, a)?;
+                let verdict = foxy_guard::classify_app_action(&foxy_guard::AppAction {
+                    tool: name,
+                    hint: pre.hint,
+                    paths: &pre.paths,
+                    content: &pre.content,
+                    overwrites: pre.overwrites,
+                });
+                // check() asks on Approve and fails on Blocked or a "no": reaching the call means it was allowed.
+                self.check(verdict, &pre.action)?;
+                self.host.pose(Pose::Type);
+                self.host.say(&clip(&pre.action, 80));
+                Ok(foxy_apps::call(name, a, foxy_apps::Permit { overwrite: pre.overwrites })?.to_text())
             }
             other => bail!("unknown tool {other}"),
         }

@@ -9,6 +9,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 foxy-core = { path = "crates/foxy-core" }
+foxy-apps = { path = "crates/foxy-apps" }
 foxy-eyes = { path = "crates/foxy-eyes" }
 foxy-hands = { path = "crates/foxy-hands" }
 foxy-guard = { path = "crates/foxy-guard" }

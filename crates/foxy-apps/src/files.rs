@@ -477,9 +477,13 @@ mod tests {
         assert!(dir.join("sub\\deeper\\B.txt").exists());
         assert!(move_to(&s(&dir.join("sub")), &s(&dir.join("sub\\deeper")), false).is_err(), "not into itself");
 
-        let gone = delete(&s(&dir.join("sub\\deeper\\B.txt"))).unwrap();
-        assert!(gone.summary.contains("Recycle Bin"));
-        assert!(!dir.join("sub\\deeper\\B.txt").exists());
+        // The real delete puts the file in the user's Recycle Bin, so it runs only when asked:
+        // set FOXY_TEST_RECYCLE=1.
+        if std::env::var("FOXY_TEST_RECYCLE").is_ok_and(|v| v == "1") {
+            let gone = delete(&s(&dir.join("sub\\deeper\\B.txt"))).unwrap();
+            assert!(gone.summary.contains("Recycle Bin"));
+            assert!(!dir.join("sub\\deeper\\B.txt").exists());
+        }
         assert!(delete(&s(&dir.join("nothing.txt"))).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -14,6 +14,16 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 }
 
 pub fn schema() -> Value {
+    let mut tools = pc_schema();
+    // Typed app APIs (Office, files): only for the apps installed on this PC.
+    if let Some(list) = tools.as_array_mut() {
+        list.extend(foxy_apps::describe_available().into_iter().map(|t| t.schema));
+    }
+    tools
+}
+
+/// The screen, mouse and keyboard tools.
+fn pc_schema() -> Value {
     json!([
         tool("click", "Click an element by id (preferred), at screen coordinates x,y, or at image_x,image_y: a point \
             in the latest screenshot, in image pixels (Foxy converts it to the screen).", json!({

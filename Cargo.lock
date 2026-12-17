@@ -391,6 +391,7 @@ name = "foxy-brain"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "foxy-apps",
  "foxy-core",
  "foxy-eyes",
  "foxy-guard",

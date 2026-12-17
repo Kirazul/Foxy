@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+foxy-apps.workspace = true
 foxy-core.workspace = true
 foxy-eyes.workspace = true
 foxy-hands.workspace = true
