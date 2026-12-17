@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>One small native exe.</b> Foxy sees your screen, moves the real mouse, types, and asks before anything risky.<br>
+  <b>One small native exe.</b> Foxy sees your screen, works with his own pointer next to yours, types, and asks before anything risky.<br>
   Tap <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> to type to him, double-tap for the full chat, hold it to talk. Works with Claude or any OpenAI-compatible model, or as an MCP server for Claude Code, Codex and Cursor.
 </p>
 
@@ -22,10 +22,16 @@ click. Foxy is built the other way round:
 - **Reads the UI, not just pixels.** Windows UI Automation gives the model a compact table of real buttons,
   fields and links, with stable ids. Pixels and OCR are the fallback for canvases and games.
 - **Several actions per model call.** Click a field, type, press Enter, then check the screen once.
-- **You always win.** Touch the mouse or keyboard and Foxy stops instantly. Risky steps (send, pay, delete,
-  install, passwords, terminals) need your OK, decided in code, not by the model.
-- **You can see what it does.** The real cursor moves along a human-like path, and Foxy's orange cursor with a
-  halo follows it, with a ripple on every click. Foxy himself peeks in from the nearest screen edge (small,
+- **Two cursors: you both work at once.** Foxy has his own orange pointer and works in his own window, even behind
+  yours: buttons are pressed through UI Automation, text goes straight into fields, plain keys are posted to the
+  window. Your pointer, keyboard and window in front stay yours. When an app really needs the real mouse or a
+  shortcut, Foxy waits until your hands are still, borrows them for about a tenth of a second (your keys are held
+  back meanwhile), then puts your pointer and window back.
+- **You always win.** <kbd>Esc</kbd> (a real one, not Foxy's own) or Stop ends the task; talking to Foxy pauses
+  and steers it. Working in the window Foxy uses makes him wait until you are done. Risky steps (send, pay,
+  delete, install, passwords, terminals) need your OK, decided in code, not by the model.
+- **You can see what it does.** Foxy's pointer glides to each target with a ripple on every click and a name tag
+  saying what he is doing; it only shows while he acts, never for a chat answer. Foxy himself peeks in from the nearest screen edge (small,
   medium or large) and answers in his speech bubble. He is hidden from screenshots, so the model never sees him.
 - **Knows common apps.** Built-in tips for 32 apps and 27 web sites (browsers, Explorer, Office, Settings, Teams,
   Spotify, VS Code, Photoshop, Gmail, YouTube…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
@@ -69,7 +75,8 @@ The script builds, runs the tests, and writes the portable exe, the setup exe an
 | Say "Foxy" | He listens, hands-free: "Foxy, open Spotify" works in one breath |
 | Talk while he works | The task pauses and your words reach it; "continue" / "vas-y" goes on, "stop" / "arrête" cancels. Typing in the chat works the same way |
 | <kbd>↑</kbd> / <kbd>↓</kbd> in the input | Earlier requests. `/clear` empties the log, `/settings` opens Settings |
-| Move the mouse, click or press a key while Foxy works | Stops at once: you took over |
+| Use your mouse and keyboard while Foxy works | Nothing stops: you each have your own pointer. In the window Foxy works in, he waits until you are done |
+| Press <kbd>Esc</kbd> | Stops the task at once |
 | A risky step comes up | Foxy asks with an Allow / Deny card (<kbd>Enter</kbd> / <kbd>Esc</kbd>) |
 | Right-click the tray fox | Open, Settings, Stop, Quit |
 
@@ -119,7 +126,8 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
 | `FOXY_VISION` | auto | `always` or `off`: screenshots for the model |
-| `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; your takeover and the hard blocks stay) |
+| `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; Esc, Stop and the hard blocks stay) |
+| `FOXY_SHARED_CURSOR` | on | `0` = Foxy drives the real mouse (human-like path) and any input of yours stops him |
 | `FOXY_READ_ONLY` | off | `1` = Foxy can look but never act |
 | `FOXY_SHOW_IN_CAPTURE` | off | `1` = show Foxy in screenshots and screen shares (streamer mode) |
 | `FOXY_COMPOSITION` | on | `0` = draw Foxy at the edge with GDI instead of DirectComposition (smooth, vsync-locked) |
@@ -197,18 +205,18 @@ sequenceDiagram
 
 **In plain words:**
 1. **You ask**: type, talk, or call Foxy from another agent.
-2. **Foxy looks**: Windows UI Automation gives a table of every button, field and link with its name and state. That is faster and more precise than a picture, so a screenshot is only added when the table isn't enough.
+2. **Foxy looks only when he needs to**: "hi" or "thanks" gets one short model call, with no screen and no cursor. A task starts with just your words and the app in front; the model then reads the screen (a UI Automation table of every button, field and link) or a screenshot with numbered boxes when the table isn't enough.
 3. **The model decides** the next action using that table, built-in tips for the app or website in front, and your earlier messages.
 4. **The guard checks** every action in code, not in the prompt. Anything that sends, pays, deletes or installs waits for your Allow.
-5. **Foxy acts**: semantic UI Automation actions first (press, set value, toggle, expand). Real mouse and keyboard input only when an app needs it.
+5. **Foxy acts next to you**: UI Automation and window messages first (press, set value, insert text, post a key, scroll), in his own window with his own pointer. The real mouse and keyboard only when an app needs them, for a moment while your hands are still.
 6. **It checks the result**, then repeats until done, and tells you what it did.
 
 | Crate | Job |
 |---|---|
 | `foxy-core` | Shared types: scene, elements, risk, poses, model config |
 | `foxy-eyes` | One cached UI Automation query per look; Chromium/Electron accessibility nudge; screenshots with the cursor drawn in; Windows OCR |
-| `foxy-hands` | Tagged `SendInput`: Bézier mouse paths with Fitts timing, paced Unicode typing, shortcuts, app launching |
-| `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; takeover detection with low-level hooks |
+| `foxy-hands` | Tagged `SendInput`: Bézier mouse paths with Fitts timing, paced Unicode typing, shortcuts, app launching; messages to background windows; short borrows of the real input |
+| `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; low-level hooks for a real Esc, your work in Foxy's window and borrow hold-backs |
 | `foxy-brain` | Claude Messages and OpenAI-compatible clients with retries; the agent loop: last two screens, parallel tool calls, settle detection, repeat and no-effect guards; per-app knowledge; screenshot fallback |
 | `foxy-face` | Layered click-through edge lanes, 17 poses, animations, speech bubble, approval card, quick bar and chat, settings, first-run welcome, tray, overlay cursor |
 | `foxy-voice` | Microphone capture with silence trimming and end-of-speech detection; offline transcription and the "Foxy" keyword spotter (sherpa-onnx, loaded at run time) |
@@ -230,7 +238,7 @@ claims. **Foxy's benchmark scores are not published yet**; we will not claim a s
 | Built-in chat UI | ✅ native popup | ❌ | ❌ | ❌ | ✅ | ❌ | — | — | ❌ | ❌ | ❌ |
 | Voice | ✅ push-to-talk, offline (115 MB model) | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ (670 MB model) | ❌ | ❌ | ❌ | ❌ |
 | Visible cursor and mascot | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | — | — | ❌ | ❌ | ❌ |
-| Instant user takeover | ✅ hooks | ❌ | ❌ | ❌ | ❌ | — | — | waits for 1 s idle | ❌ | — | — |
+| Works next to you (own pointer) | ✅ | ❌ | ❌ | ❌ | ❌ | — | — | waits for 1 s idle | ❌ | — | — |
 | Risk checks in code | ✅ | ❌ | partial | ❌ | ❌ | — | — | — | ❌ | — | — |
 | MCP server | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | — | — | ✅ | — | — |
 | Claude and any OpenAI-compatible model | ✅ | ✅ | ✅ | ✅ | own model | — | — | — | — | — | — |
