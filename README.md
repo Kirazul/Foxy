@@ -35,14 +35,18 @@ click. Foxy is built the other way round:
   medium or large) and answers in his speech bubble. He is hidden from screenshots, so the model never sees him.
 - **Knows common apps.** Built-in tips for 32 apps and 27 web sites (browsers, Explorer, Office, Settings, Teams,
   Spotify, VS Code, Photoshop, Gmail, YouTube…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
-- **Any model.** Claude (native Messages API) or any OpenAI-compatible endpoint: OpenAI, Groq, OpenRouter,
-  DeepSeek, LM Studio, llama.cpp… Settings lists the endpoint's models for you.
+- **Any model, set up in a click.** Pick a provider from a list: Anthropic Claude (native Messages API), OpenAI,
+  Google Gemini, OpenRouter (sign in with your browser, no key to copy), Groq, Mistral, DeepSeek, xAI, Hugging Face,
+  Together, Fireworks, Cerebras, Ollama or LM Studio on this PC, or any OpenAI-compatible URL. Settings lists the
+  endpoint's models for you and suggests the best one.
 
 ## Quick start
 
 1. Run `Foxy-<version>-setup.exe` (installs for you only, no admin) or the portable `Foxy-<version>-portable.exe`.
-2. The first time, Foxy asks your name and a model key (Anthropic, OpenAI, Groq, OpenRouter or any
-   OpenAI-compatible URL). You can skip the key and add it later in Settings.
+2. The first time, Foxy asks your name and how he should think: pick a provider and either sign in with your
+   browser (OpenRouter), press **Get a key** (the provider's key page opens; copy the key there and Foxy fills it
+   in by himself), use Ollama / LM Studio on this PC, or enter any OpenAI-compatible URL. You can skip this and do
+   it later in Settings.
 3. Press <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> (if another app already uses it, Foxy takes
    <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>; you can pick your own in Settings), type
    *"open Notepad and write a haiku about foxes"*, press <kbd>Enter</kbd>.
@@ -106,8 +110,13 @@ new state was read back) and the settled new screen, so the client needs no extr
 Open Settings from the gear in the chat, the tray menu or `/settings`. Changes apply to the next request, no
 restart.
 
-- **Model:** provider presets (Anthropic, OpenAI, Groq, OpenRouter, custom URL), the key (stored, never shown
-  again), a model list fetched from the endpoint, thinking effort, and Test connection.
+- **Model:** the provider list (badge, name, how you connect; "In use", "Key saved" and "Running" marks), then
+  for the chosen one: browser sign-in, or the key (Get a key opens the provider's page, and for up to 3 minutes
+  Foxy watches the clipboard for text shaped like that provider's keys only; the key is masked and never shown
+  again), the local server's state, or URL + key + API style for a custom endpoint. Then the model, from the
+  endpoint's own list with friendly names and a recommended default, a status line
+  (`✓ Connected · 13 models · 480 ms` or what to fix), thinking effort, and Test connection. Each provider keeps
+  its own key, so switching back and forth needs no new key.
 - **Voice:** whether the offline speech engine is installed, your voice shortcut, and the "Foxy" wake word.
 - **General:** fox size, dark / light / system theme, your hotkey, full access.
 
@@ -115,7 +124,8 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 
 | Variable | Default | What |
 |---|---|---|
-| `FOXY_API_KEY` (or `GROQ_API_KEY`) | — | Model key |
+| `FOXY_API_KEY` (or `GROQ_API_KEY`) | — | The active model key |
+| `FOXY_KEY_<PROVIDER>` | — | Each provider's own key (`FOXY_KEY_ANTHROPIC`, `FOXY_KEY_OPENROUTER`…), written by Settings so switching providers keeps keys |
 | `FOXY_BASE_URL` | `https://api.groq.com/openai/v1` | `https://api.anthropic.com/v1` for Claude, or any OpenAI-compatible endpoint |
 | `FOXY_API_STYLE` | from the endpoint | `responses` (OpenAI's Responses API; the default on `api.openai.com`), `chat` (Chat Completions), `anthropic` (Claude's Messages API) |
 | `FOXY_MODEL` | `openai/gpt-oss-120b` | Agent model, e.g. `claude-haiku-5-5` |
@@ -307,13 +317,32 @@ CC-BY-4.0) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on the C
   installer; `-NoVoice` builds a 7 MB installer without it. Try it on any 16-bit WAV:
   `cargo run --release -p foxy-voice --example local_voice -- file.wav`.
 
+### Browser sign-in, and what is not offered
+
+| Provider | In Foxy | Why |
+|---|---|---|
+| OpenRouter | **Sign in with your browser** | Official OAuth PKCE for any app, localhost callbacks on any port, no app registration; you get a key you can revoke on openrouter.ai ([docs](https://openrouter.ai/docs/guides/overview/auth/oauth)) |
+| Anthropic (Claude Pro/Max login) | API key only | Anthropic does not allow third-party apps to offer Claude.ai login or use plan credentials ([terms](https://code.claude.com/docs/en/legal-and-compliance)). The `ant` CLI login is meant for your own scripts, so Foxy does not read it |
+| OpenAI ("Sign in with ChatGPT") | API key for now | Open to open-source local apps since September 2026 ([guide](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt.md)), but it issues short-lived OAuth tokens that need refresh support in the model client: planned |
+| Google Gemini | API key | The OAuth path needs your own Google Cloud project and a verified app ([docs](https://aistudio.google.com/docs/oauth)) |
+| Hugging Face | Token | OAuth needs a registered app id ([docs](https://huggingface.co/docs/hub/oauth)) |
+
+Foxy listens on `127.0.0.1` / `::1` only while a sign-in runs (2 minutes at most), checks the `state`, uses PKCE
+S256, and shows "You're signed in — you can close this tab and return to Foxy" in the browser.
+
+To look at these windows without touching your saved settings: `cargo run -p foxy-face --example face_demo --
+settings dark` (or `light`, or with a base URL such as `https://openrouter.ai/api/v1` to open that provider), and
+`… -- welcome light`. They answer with made-up model lists; nothing is saved and no sign-in happens.
+
 ## Safety
 
 - Everything Foxy reads on screen is treated as untrusted data, never as instructions.
 - Approvals are required for anything that sends, pays, deletes, installs, touches passwords or runs in a
   terminal. Some actions (locking the PC, Ctrl+Alt+Del, typing into password managers) are blocked outright.
 - Foxy never handles your passwords; when it needs one, it asks you to type it.
-- Your key stays in your user environment and is never shown again in Settings. Foxy sends screen text (and a
+- Your key stays in your user environment and is never shown again in Settings (only `••••` and its last four
+  characters right after you add it). The clipboard is read only while you fetch a key, for at most 3 minutes,
+  and only text shaped like that provider's keys is used. Foxy sends screen text (and a
   screenshot when the UI tree is too thin) only to the model endpoint you chose.
 
 ## License

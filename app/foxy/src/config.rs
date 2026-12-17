@@ -3,12 +3,15 @@
 //! this process, then the process environment, then the saved environment (so a key saved with `setx` works
 //! even in shells started before it was set).
 //!
-//! The API key is a secret: it is only ever written to `HKCU\Environment` and never logged.
+//! The API key is a secret: it is only ever written to `HKCU\Environment` and never logged. Besides the active
+//! key (FOXY_API_KEY), each provider's key is kept as `FOXY_KEY_<PROVIDER>` there too, so switching providers in
+//! Settings and back needs no new key.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use anyhow::{Result, bail};
+use foxy_core::providers::{self, PROVIDERS};
 use foxy_core::{DEFAULT_BASE_URL, DEFAULT_MODEL, ModelConfig};
 use foxy_face::{Face, FoxSize, Settings};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM};
@@ -150,11 +153,20 @@ pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize,
     let get = |k: &str| lookup(k).filter(|v| !v.trim().is_empty());
     let theme = get("FOXY_THEME").map(|t| t.trim().to_ascii_lowercase()).filter(|t| t == "dark" || t == "light");
     let base_url: String = get("FOXY_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.into()).trim_end_matches('/').into();
+    let has_key = ACTIVE_KEYS.iter().any(|k| get(k).is_some());
+    // Providers with a stored key, and the active one when it has a key (settings from before per-provider keys).
+    let active = PROVIDERS[providers::detect(&base_url)].id;
+    let mut keys: Vec<String> = PROVIDERS.iter().filter(|p| get(p.var).is_some()).map(|p| p.id.to_string()).collect();
+    if has_key && !keys.iter().any(|k| k == active) {
+        keys.push(active.to_string());
+    }
     Settings {
         base_url,
         model: get("FOXY_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
-        has_key: ["FOXY_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY"].iter().any(|k| get(k).is_some()),
+        has_key,
         new_key: None,
+        keys,
+        api_style: get("FOXY_API_STYLE").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default(),
         effort: get("FOXY_REASONING").map(|e| e.trim().to_ascii_lowercase()).unwrap_or_default(),
         fox_size,
         theme: theme.unwrap_or_else(|| "system".into()),
@@ -171,9 +183,20 @@ pub fn current(face: &Face) -> Settings {
     settings_from(get, foxy_face::fox_size(), face.hotkey(), face.voice_hotkey())
 }
 
-/// What to store for `s`. A key is only written when one was typed. Cloud voice settings left by older versions
-/// are removed.
+/// Where the active key may be, in the order [`ModelConfig`] reads them.
+const ACTIVE_KEYS: [&str; 3] = ["FOXY_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY"];
+
+/// What to store for `s` (see [`changes_from`]), over the current values.
 pub fn changes(s: &Settings) -> Vec<Change> {
+    changes_from(s, get)
+}
+
+/// What to store for `s`, given the current values in `lookup`. A typed key becomes the active key and its
+/// provider's key. Without one, switching to a provider whose key is stored makes that key active again, and the
+/// active key of an unchanged provider is copied to its own slot (so it survives a later switch). Cloud voice
+/// settings left by older versions are removed.
+pub fn changes_from(s: &Settings, lookup: impl Fn(&str) -> Option<String>) -> Vec<Change> {
+    let get = |k: &str| lookup(k).filter(|v| !v.trim().is_empty());
     let opt = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
     let url = |v: &str| opt(v.trim().trim_end_matches('/'));
     let mut out: Vec<Change> = vec![
@@ -189,9 +212,26 @@ pub fn changes(s: &Settings) -> Vec<Change> {
         ("FOXY_VOICE_HOTKEY", opt(&s.voice_hotkey)),
         // Stored only when it differs from the default, so a later default still reaches untouched installs.
         ("FOXY_WAKE_WORD", (s.wake_word != WAKE_WORD_DEFAULT).then(|| if s.wake_word { "1" } else { "0" }.to_string())),
+        ("FOXY_API_STYLE", opt(&s.api_style.to_ascii_lowercase())),
     ];
-    if let Some(k) = s.new_key.as_deref().and_then(opt) {
-        out.push(("FOXY_API_KEY", Some(k)));
+    let provider = &PROVIDERS[providers::detect(&s.base_url)];
+    let saved_base = get("FOXY_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.into());
+    let same_provider = providers::detect(&saved_base) == providers::detect(&s.base_url);
+    let active = ACTIVE_KEYS.iter().find_map(|k| get(k));
+    match s.new_key.as_deref().and_then(opt) {
+        Some(k) => {
+            out.push(("FOXY_API_KEY", Some(k.clone())));
+            out.push((provider.var, Some(k)));
+        }
+        None => match get(provider.var) {
+            Some(stored) if active.as_deref() != Some(stored.as_str()) => out.push(("FOXY_API_KEY", Some(stored))),
+            Some(_) => {}
+            None => {
+                if same_provider && let Some(k) = active {
+                    out.push((provider.var, Some(k)));
+                }
+            }
+        },
     }
     out.extend(STALE.iter().map(|&name| (name, None)));
     out
@@ -326,7 +366,7 @@ mod tests {
         assert_eq!(s.base_url, "https://api.anthropic.com/v1");
         assert_eq!(s.effort, "high");
         assert!(s.full_access);
-        let ch = changes(&s);
+        let ch = changes_from(&s, &saved);
         let get = |k: &str| ch.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
         assert_eq!(get("FOXY_API_KEY"), None, "no key typed: the saved key is left alone");
         assert_eq!(get("FOXY_BASE_URL"), Some(Some("https://api.anthropic.com/v1".into())));
@@ -346,7 +386,7 @@ mod tests {
     #[test]
     fn changes_write_typed_keys() {
         let s = Settings { new_key: Some("  sk-new ".into()), theme: "system".into(), full_access: false, shared_cursor: true, ..Default::default() };
-        let ch = changes(&s);
+        let ch = changes_from(&s, env(&[]));
         assert!(ch.contains(&("FOXY_SHARED_CURSOR", None)), "on is the default, nothing stored");
         assert!(ch.contains(&("FOXY_API_KEY", Some("sk-new".into()))));
         assert!(ch.contains(&("FOXY_THEME", None)));
@@ -358,10 +398,10 @@ mod tests {
     fn the_wake_word_follows_its_default_unless_set() {
         let s = settings_from(env(&[]), FoxSize::Medium, String::new(), String::new());
         assert_eq!(s.wake_word, WAKE_WORD_DEFAULT);
-        let ch = changes(&s);
+        let ch = changes_from(&s, env(&[]));
         assert!(ch.contains(&("FOXY_WAKE_WORD", None)), "the default is not written down");
         let flipped = Settings { wake_word: !WAKE_WORD_DEFAULT, ..s };
-        let ch = changes(&flipped);
+        let ch = changes_from(&flipped, env(&[]));
         let stored = if WAKE_WORD_DEFAULT { "0" } else { "1" };
         assert!(ch.contains(&("FOXY_WAKE_WORD", Some(stored.into()))));
         let back = settings_from(|k| lookup_with(&ch, k, env(&[])), FoxSize::Medium, String::new(), String::new());
@@ -380,7 +420,7 @@ mod tests {
             ("FOXY_STT_API_KEY", "gsk-voice"),
             ("FOXY_STT_MODEL", "whisper-large-v3-turbo"),
         ]);
-        let ch = changes(&settings_from(&saved, FoxSize::Medium, String::new(), String::new()));
+        let ch = changes_from(&settings_from(&saved, FoxSize::Medium, String::new(), String::new()), &saved);
         for name in ["FOXY_STT_BASE_URL", "FOXY_STT_API_KEY", "FOXY_STT_MODEL"] {
             assert!(ch.contains(&(name, None)), "{name} is removed");
         }
@@ -388,6 +428,60 @@ mod tests {
         let after = |k: &str| lookup_with(&ch, k, &saved);
         assert_eq!(after("FOXY_STT_API_KEY"), None);
         assert_eq!(after("GROQ_API_KEY").as_deref(), Some("gsk-1"));
+    }
+
+    #[test]
+    fn each_provider_keeps_its_key() {
+        type Store = BTreeMap<String, String>;
+        let apply = |store: &mut Store, ch: &[Change]| {
+            for (n, v) in ch {
+                match v {
+                    Some(v) => store.insert(n.to_string(), v.clone()),
+                    None => store.remove(*n),
+                };
+            }
+        };
+        let k = |ch: &[Change], name: &str| ch.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone());
+        let load = |store: &Store| settings_from(|n| store.get(n).cloned(), FoxSize::Medium, String::new(), String::new());
+        // An install from before per-provider keys: one Anthropic key, nothing else.
+        let mut store: Store = [("FOXY_API_KEY", "sk-ant-1"), ("FOXY_BASE_URL", "https://api.anthropic.com/v1"), ("FOXY_MODEL", "claude-opus-5-5")]
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        let s = load(&store);
+        assert_eq!(s.keys, vec!["anthropic"], "the saved key belongs to the detected provider");
+        assert!(!format!("{s:?}").contains("sk-ant-1"));
+        // Saving untouched keeps the user's choice and files the key under Anthropic.
+        let ch = changes_from(&s, |n| store.get(n).cloned());
+        assert_eq!(k(&ch, "FOXY_API_KEY"), None, "the active key is left alone");
+        assert_eq!(k(&ch, "FOXY_KEY_ANTHROPIC"), Some(Some("sk-ant-1".into())));
+        assert_eq!(k(&ch, "FOXY_MODEL"), Some(Some("claude-opus-5-5".into())));
+        assert_eq!(k(&ch, "FOXY_BASE_URL"), Some(Some("https://api.anthropic.com/v1".into())));
+        apply(&mut store, &ch);
+        // Switch to OpenRouter with a new key (typed or from the browser sign-in).
+        let or = Settings { base_url: "https://openrouter.ai/api/v1".into(), new_key: Some("sk-or-v1-x".into()), ..load(&store) };
+        let ch = changes_from(&or, |n| store.get(n).cloned());
+        assert_eq!(k(&ch, "FOXY_API_KEY"), Some(Some("sk-or-v1-x".into())));
+        assert_eq!(k(&ch, "FOXY_KEY_OPENROUTER"), Some(Some("sk-or-v1-x".into())));
+        apply(&mut store, &ch);
+        // And back to Anthropic without typing anything: its key comes back.
+        let back = load(&store);
+        assert!(back.keys.contains(&"anthropic".to_string()) && back.keys.contains(&"openrouter".to_string()));
+        let back = Settings { base_url: "https://api.anthropic.com/v1".into(), ..back };
+        let ch = changes_from(&back, |n| store.get(n).cloned());
+        assert_eq!(k(&ch, "FOXY_API_KEY"), Some(Some("sk-ant-1".into())));
+        apply(&mut store, &ch);
+        assert_eq!(store.get("FOXY_KEY_OPENROUTER").map(String::as_str), Some("sk-or-v1-x"), "OpenRouter's key stays");
+    }
+
+    #[test]
+    fn the_api_style_round_trips() {
+        let saved = env(&[("FOXY_API_STYLE", "Responses"), ("FOXY_BASE_URL", "https://gw.example.com/v1")]);
+        let s = settings_from(&saved, FoxSize::Medium, String::new(), String::new());
+        assert_eq!(s.api_style, "responses");
+        assert!(changes_from(&s, &saved).contains(&("FOXY_API_STYLE", Some("responses".into()))));
+        let auto = Settings { api_style: String::new(), ..s };
+        assert!(changes_from(&auto, &saved).contains(&("FOXY_API_STYLE", None)));
     }
 
     #[test]

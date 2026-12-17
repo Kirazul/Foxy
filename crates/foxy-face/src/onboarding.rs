@@ -1,5 +1,6 @@
-//! The first-run welcome window: Foxy says hi and asks the user's name, offers to connect a model (provider,
-//! API key, auto-detected model; skippable), then shows how to call him. Same look and form kit as Settings.
+//! The first-run welcome window: Foxy says hi and asks the user's name, offers to connect a model (the provider
+//! list: browser sign-in, API key, a server on this PC or a custom endpoint, then the model; skippable), then
+//! shows how to call him. Same look, form kit and connect area ([`Connect`]) as Settings.
 //!
 //! The name is stored with [`win::state_set`] (`HKCU\Software\Foxy\UserName`, not a secret); the model settings
 //! travel to the app in [`FaceEvent::Welcome`], which saves them like the Settings window does.
@@ -7,22 +8,21 @@
 use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{DT_LEFT, DT_RIGHT};
-use windows::Win32::UI::Controls::EM_SETSEL;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP};
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SendMessageW, ShowWindow};
+use windows::Win32::Graphics::Gdi::DT_LEFT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB};
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
 use crate::assets::{self, Art, Image};
+use crate::connect::{CHot, Connect, TIMER as CONNECT_TIMER};
 use crate::settings::{
-    ACCENT_TEXT, Btn, CUSTOM, Chrome, Colors, EDIT_ID, F, Glyph, Item, PROVIDERS, Tone, WM_FORM_KEY, caption_hit,
-    client_cursor, ctl_color, edit_text, filter_models, focus_edit, is_claude, key_down, kind_label, models_note,
-    next_probe, programmatic, provider_of, rect, reveal, set_cue, set_cursor, set_text,
+    ACCENT_TEXT, Btn, Chrome, Colors, EDIT_ID, F, Glyph, Item, WM_FORM_KEY, caption_hit, client_cursor, ctl_color,
+    edit_text, focus_edit, key_down, programmatic, rect, set_cue, set_cursor, set_text,
 };
 use crate::theme;
 use crate::win;
-use crate::{FaceEvent, ModelList, Settings, hotkey, ui};
+use crate::{FaceEvent, ModelList, Secret, Settings, hotkey, ui};
 
-const SIZE: (f64, f64) = (420.0, 580.0);
+const SIZE: (f64, f64) = (420.0, 640.0);
 const TITLE_H: f64 = 48.0;
 /// Where the name is kept (HKCU\Software\Foxy).
 pub const USER_NAME: &str = "UserName";
@@ -43,10 +43,7 @@ enum Hot {
     Next,
     Back,
     Skip,
-    Provider(usize),
-    Reveal,
-    Drop,
-    Row(usize),
+    C(CHot),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,26 +53,14 @@ enum Step {
     Tips,
 }
 
-struct DropList {
-    filter: String,
-    sel: Option<usize>,
-    first: usize,
-}
-
 struct Window {
     c: Chrome,
     visible: bool,
     step: Step,
     s: Settings,
-    provider: usize,
-    revealed: bool,
+    connect: Connect,
     /// "Skip for now" was chosen: no model settings are sent.
     skipped: bool,
-    found: Vec<String>,
-    note: Option<(String, Tone)>,
-    probe: u32,
-    probed: String,
-    drop: Option<DropList>,
     hover: Option<Hot>,
     pressed: Option<Hot>,
     items: Vec<Item<Hot>>,
@@ -100,14 +85,8 @@ pub fn init() -> anyhow::Result<()> {
             visible: false,
             step: Step::Name,
             s: Settings::default(),
-            provider: 0,
-            revealed: false,
+            connect: Connect::new(E_BASE, E_KEY, E_MODEL),
             skipped: false,
-            found: Vec::new(),
-            note: None,
-            probe: 0,
-            probed: String::new(),
-            drop: None,
             hover: None,
             pressed: None,
             items: Vec::new(),
@@ -119,7 +98,10 @@ pub fn init() -> anyhow::Result<()> {
 }
 
 pub fn destroy() {
-    with(|w| w.c.destroy());
+    with(|w| {
+        w.connect.stop_wait(&w.c);
+        w.c.destroy();
+    });
     STATE.with(|s| s.try_borrow_mut().map(|mut s| *s = None).ok());
 }
 
@@ -143,19 +125,43 @@ pub fn show(s: Settings) {
 /// Models found (answer to this window's probe).
 pub fn models(list: &ModelList) {
     with(|w| {
-        if !w.visible || list.id != w.probe {
-            return;
+        if w.visible && w.connect.models(&w.c, list) {
+            w.relayout();
         }
-        w.found = list.models.clone().unwrap_or_default();
-        w.note = Some(models_note(list));
+    });
+}
+
+/// A browser sign-in finished: on success the key is in the field and the window comes back to the front.
+pub fn signed_in(id: u32, result: &Result<Secret, String>) {
+    let front = with(|w| {
+        if !w.visible {
+            return None;
+        }
+        let got = w.connect.signed_in(&w.c, id, result);
         w.relayout();
+        got.then_some(w.c.hwnd)
+    })
+    .flatten();
+    if let Some(hwnd) = front {
+        win::force_foreground(hwnd, None);
+    }
+}
+
+/// Local model servers that answered.
+pub fn local(found: &[String]) {
+    with(|w| {
+        w.connect.local(found);
+        if w.visible {
+            w.relayout();
+        }
     });
 }
 
 fn hide() {
     with(|w| {
         w.visible = false;
-        w.drop = None;
+        w.connect.stop_wait(&w.c);
+        w.connect.close_drop();
         set_text(w.c.edits[E_KEY], "");
         // SAFETY: our own window.
         unsafe {
@@ -168,10 +174,10 @@ fn hide() {
 fn finish() {
     let done = with(|w| {
         let name = w.text(E_NAME);
-        let key = w.text(E_KEY);
-        // Only a newly typed key changes the model setup; an existing setup is never touched from here
-        // (Settings is the place to change it).
-        let settings = (!w.skipped && !key.is_empty()).then(|| w.collect());
+        // Only a new choice changes the model setup; an existing setup is never touched from here unless the user
+        // picked something (Settings is the place to change it).
+        let chose = !w.skipped && !w.connect.picking && w.connect.ready(&w.c) && w.connect.dirty(&w.c);
+        let settings = chose.then(|| w.connect.fill(&w.c, w.s.clone()));
         (name, settings)
     });
     if let Some((name, settings)) = done {
@@ -205,38 +211,14 @@ impl Window {
         let e = &self.c.edits;
         set_text(e[E_NAME], "");
         set_cue(e[E_NAME], "Your first name");
-        self.provider = if s.has_key { provider_of(&s.base_url) } else { 0 };
-        let p = PROVIDERS[self.provider];
-        let (base, model) = if s.has_key || self.provider == CUSTOM { (s.base_url.clone(), s.model.clone()) } else { (p.base.into(), p.model.into()) };
-        set_text(e[E_BASE], &base);
-        set_cue(e[E_BASE], "https://…/v1");
-        set_text(e[E_KEY], "");
-        set_cue(e[E_KEY], if s.has_key { "•••••••• saved — type to replace" } else { "Paste your API key" });
-        set_text(e[E_MODEL], &model);
-        set_cue(e[E_MODEL], "Model id");
-        self.revealed = false;
+        self.connect.load(&self.c, &s);
         self.skipped = false;
-        reveal(e[E_KEY], false);
         self.step = Step::Name;
-        self.found.clear();
-        self.note = None;
-        self.drop = None;
-        self.probed.clear();
         self.s = s;
     }
 
     fn text(&self, i: usize) -> String {
         edit_text(self.c.edits[i]).trim().to_string()
-    }
-
-    fn collect(&self) -> Settings {
-        let key = self.text(E_KEY);
-        Settings {
-            base_url: self.text(E_BASE).trim_end_matches('/').to_string(),
-            model: self.text(E_MODEL),
-            new_key: (!key.is_empty()).then_some(key),
-            ..self.s.clone()
-        }
     }
 
     fn images(&mut self) {
@@ -254,115 +236,9 @@ impl Window {
     fn can_continue(&self) -> bool {
         match self.step {
             Step::Name => !self.text(E_NAME).is_empty(),
-            Step::Model => self.s.has_key || !self.text(E_KEY).is_empty(),
+            Step::Model => !self.connect.picking && self.connect.ready(&self.c),
             Step::Tips => true,
         }
-    }
-
-    fn start_probe(&mut self) {
-        let s = self.collect();
-        if s.new_key.is_none() || !s.base_url.starts_with("http") {
-            return;
-        }
-        self.probed = format!("{}\u{1}{}", s.base_url, signature_of(s.new_key.as_deref().unwrap_or("")));
-        self.probe = next_probe();
-        self.note = Some(("Checking…".into(), Tone::Muted));
-        ui::emit(FaceEvent::ProbeModels { id: self.probe, settings: s });
-        self.relayout();
-    }
-
-    fn probe_if_changed(&mut self) {
-        let s = self.collect();
-        let sig = format!("{}\u{1}{}", s.base_url, signature_of(s.new_key.as_deref().unwrap_or("")));
-        if sig != self.probed {
-            self.start_probe();
-        }
-    }
-
-    fn pick_provider(&mut self, i: usize) {
-        self.provider = i;
-        let p = PROVIDERS[i];
-        if i != CUSTOM {
-            set_text(self.c.edits[E_BASE], p.base);
-            set_text(self.c.edits[E_MODEL], p.model);
-            self.found.clear();
-            self.note = None;
-            self.probe_if_changed();
-        }
-        self.relayout();
-    }
-
-    fn rows(&self) -> Vec<String> {
-        self.drop.as_ref().map(|d| filter_models(&self.found, &d.filter)).unwrap_or_default()
-    }
-
-    fn open_drop(&mut self, filter: String) {
-        let current = self.text(E_MODEL);
-        let rows = filter_models(&self.found, &filter);
-        let sel = rows.iter().position(|m| *m == current).or((!filter.is_empty() && !rows.is_empty()).then_some(0));
-        self.drop = Some(DropList { filter, sel, first: 0 });
-        self.relayout();
-        self.keep_sel_visible();
-    }
-
-    fn close_drop(&mut self) {
-        if self.drop.take().is_some() {
-            self.relayout();
-        }
-    }
-
-    fn pick_row(&mut self, i: usize) {
-        if let Some(m) = self.rows().get(i) {
-            let e = self.c.edits[E_MODEL];
-            set_text(e, m);
-            // SAFETY: caret to the end of our own EDIT.
-            unsafe { SendMessageW(e, EM_SETSEL, Some(WPARAM(m.len())), Some(LPARAM(m.len() as isize))) };
-        }
-        self.close_drop();
-    }
-
-    fn visible_rows(&self) -> usize {
-        self.items
-            .iter()
-            .find_map(|it| match it {
-                Item::List { r, row_h, .. } => Some(((r.bottom - r.top - self.c.px(8.0)) / (*row_h).max(1)) as usize),
-                _ => None,
-            })
-            .unwrap_or(1)
-            .max(1)
-    }
-
-    fn keep_sel_visible(&mut self) {
-        let vis = self.visible_rows();
-        if let Some(d) = self.drop.as_mut()
-            && let Some(s) = d.sel
-        {
-            if s < d.first {
-                d.first = s;
-            } else if s >= d.first + vis {
-                d.first = s + 1 - vis;
-            }
-        }
-        self.relayout();
-    }
-
-    fn move_sel(&mut self, delta: i32) {
-        let n = self.rows().len();
-        if let Some(d) = self.drop.as_mut()
-            && n > 0
-        {
-            let cur = d.sel.map_or(if delta > 0 { -1 } else { n as i32 }, |s| s as i32);
-            d.sel = Some((cur + delta).clamp(0, n as i32 - 1) as usize);
-        }
-        self.keep_sel_visible();
-    }
-
-    fn scroll_drop(&mut self, rows: i32) {
-        let (n, vis) = (self.rows().len(), self.visible_rows());
-        if let Some(d) = self.drop.as_mut() {
-            d.first = (d.first as i32 + rows).clamp(0, n.saturating_sub(vis) as i32) as usize;
-        }
-        self.relayout();
     }
 
     fn go(&mut self, step: Step) -> Option<Action> {
@@ -370,11 +246,17 @@ impl Window {
             self.skipped = false;
         }
         self.step = step;
-        self.drop = None;
+        self.connect.close_drop();
         self.relayout();
         match step {
             Step::Name => Some(Action::Focus(self.c.edits[E_NAME])),
-            Step::Model => Some(Action::Focus(self.c.edits[E_KEY])),
+            Step::Model => {
+                // SAFETY: no field yet while the provider list shows; keys go to our own window.
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(self.c.hwnd));
+                }
+                Some(Action::None)
+            }
             Step::Tips => {
                 // SAFETY: keys (Enter = Done) go to our own window on the last step.
                 unsafe {
@@ -392,7 +274,7 @@ impl Window {
         match self.step {
             Step::Name => self.go(Step::Model),
             Step::Model => {
-                self.probe_if_changed();
+                self.connect.probe_if_changed(&self.c);
                 self.go(Step::Tips)
             }
             Step::Tips => Some(Action::Finish),
@@ -405,100 +287,72 @@ impl Window {
             Hot::Next => self.next(),
             Hot::Back => self.go(if self.step == Step::Tips { Step::Model } else { Step::Name }),
             Hot::Skip => {
+                self.connect.stop_wait(&self.c);
                 set_text(self.c.edits[E_KEY], "");
                 let a = self.go(Step::Tips);
                 self.skipped = true;
                 self.relayout();
                 a
             }
-            Hot::Provider(i) => {
-                self.pick_provider(i);
-                (i == CUSTOM).then(|| Action::Focus(self.c.edits[E_BASE]))
-            }
-            Hot::Reveal => {
-                self.revealed = !self.revealed;
-                reveal(self.c.edits[E_KEY], self.revealed);
+            Hot::C(ch) => {
+                let focus = self.connect.click(&self.c, ch).filter(|_| !matches!(ch, CHot::Row(_)));
                 self.relayout();
-                None
-            }
-            Hot::Drop => {
-                if self.drop.is_some() {
-                    self.close_drop();
-                } else {
-                    self.open_drop(String::new());
+                if self.connect.dropping() {
+                    self.connect.keep_sel_visible(&self.c, &self.items);
+                    self.relayout();
                 }
-                Some(Action::Focus(self.c.edits[E_MODEL]))
-            }
-            Hot::Row(i) => {
-                self.pick_row(i);
-                None
+                focus.map(|i| Action::Focus(self.c.edits[i]))
             }
         }
     }
 
     fn form_key(&mut self, vk: u16, edit: Option<usize>) -> Option<Action> {
+        if self.step == Step::Model && self.connect.form_key(&self.c, &self.items, vk, edit).is_some() {
+            self.relayout();
+            self.connect.keep_sel_visible(&self.c, &self.items);
+            self.relayout();
+            return Some(Action::None);
+        }
         if vk == VK_RETURN.0 {
-            if let Some(d) = self.drop.as_ref() {
-                match d.sel {
-                    Some(s) => self.pick_row(s),
-                    None => self.close_drop(),
-                }
-                return Some(Action::None);
-            }
             return self.next();
         }
         if vk == VK_ESCAPE.0 {
-            if self.drop.is_some() {
-                self.close_drop();
+            if self.connect.waiting() {
+                self.connect.stop_wait(&self.c);
+                self.connect.note = None;
+                self.relayout();
                 return Some(Action::None);
             }
             return self.click(Hot::Close);
         }
         if vk == VK_TAB.0 {
-            self.close_drop();
+            if self.connect.close_drop() {
+                self.relayout();
+            }
             if edit.is_some_and(|e| e == E_BASE || e == E_KEY) {
-                self.probe_if_changed();
+                self.connect.probe_if_changed(&self.c);
+                self.relayout();
             }
             return Some(self.c.next_edit(edit, key_down(VK_SHIFT)).map_or(Action::None, |n| Action::Focus(self.c.edits[n])));
-        }
-        if edit == Some(E_MODEL) && (vk == VK_DOWN.0 || vk == VK_UP.0) {
-            if self.drop.is_none() {
-                self.open_drop(String::new());
-            } else {
-                self.move_sel(if vk == VK_DOWN.0 { 1 } else { -1 });
-            }
-            return Some(Action::None);
         }
         None
     }
 
     fn changed(&mut self, i: usize) {
-        match i {
-            E_MODEL if !self.found.is_empty() => {
-                let filter = self.text(E_MODEL);
-                let any = !filter_models(&self.found, &filter).is_empty();
-                match self.drop.as_mut() {
-                    Some(d) => {
-                        d.filter = filter;
-                        d.first = 0;
-                        d.sel = any.then_some(0);
-                        self.relayout();
-                    }
-                    None => self.open_drop(filter),
-                }
-            }
-            E_BASE => {
-                self.provider = provider_of(&self.text(E_BASE));
-                self.relayout();
-            }
-            _ => self.relayout(),
+        if i != E_NAME {
+            self.connect.changed(&self.c, i);
+        }
+        self.relayout();
+        if self.connect.dropping() {
+            self.connect.keep_sel_visible(&self.c, &self.items);
+            self.relayout();
         }
     }
 
     fn relayout(&mut self) {
         self.images();
         self.items = self.layout();
-        let dropping = self.drop.is_some();
+        let dropping = self.connect.dropping();
         self.c.sync_edits(&self.items, |i| dropping && i != E_MODEL);
         self.c.invalidate();
     }
@@ -551,37 +405,16 @@ impl Window {
                 let name = self.text(E_NAME);
                 let title = if name.is_empty() { "Connect a brain".to_string() } else { format!("Nice to meet you, {name}!") };
                 items.push(Item::Text { r: rect(x0 + p(52.0), p(54.0), x1, p(94.0)), s: title, font: F::Title, color: t.text, align: DT_LEFT });
-                let why = "I think with an AI model: Claude, GPT, or any OpenAI-compatible one. Pick a provider and paste its API key. It stays on this PC, in your Windows user environment.";
-                items.push(Item::Para { r: rect(x0, p(106.0), x1, p(170.0)), s: why.into(), font: F::Label, color: t.secondary });
-                let names: Vec<&str> = PROVIDERS.iter().map(|p| p.name).collect();
-                items.extend(self.c.chips(x0, p(176.0), &names, self.provider, Hot::Provider));
-                let mut y = p(226.0);
-                let fh = p(38.0);
-                let label = |items: &mut Vec<Item<Hot>>, y: i32, s: &str, right: Option<(String, u32)>| {
-                    items.push(Item::Text { r: rect(x0, y, x1, y + p(20.0)), s: s.into(), font: F::Semi, color: t.secondary, align: DT_LEFT });
-                    if let Some((r, c)) = right {
-                        let lw = self.c.text_w(F::Semi, s) + p(16.0);
-                        items.push(Item::Text { r: rect(x0 + lw, y, x1, y + p(20.0)), s: r, font: F::Small, color: c, align: DT_RIGHT });
-                    }
+                let why = if self.connect.picking {
+                    "I think with an AI model. Pick where it comes from: sign in, paste a key, or use one on this PC."
+                } else {
+                    "Your key stays on this PC, in your Windows user environment."
                 };
-                let base = self.text(E_BASE);
-                let kind = kind_label(&base);
-                let kind = (!kind.is_empty()).then(|| (kind.to_string(), if is_claude(&base) { ACCENT_TEXT } else { t.muted }));
-                if self.provider == CUSTOM {
-                    label(&mut items, y, "Base URL", kind.clone());
-                    items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_BASE, button: None });
-                    y += p(70.0);
-                }
-                label(&mut items, y, "API key", if self.provider == CUSTOM { None } else { kind });
-                let word = if self.revealed { "Hide" } else { "Show" };
-                items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_KEY, button: Some((Glyph::Word(word), Hot::Reveal)) });
-                y += p(70.0);
-                let note = self.note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&t)));
-                label(&mut items, y, "Model", note);
-                items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_MODEL, button: Some((Glyph::Chevron, Hot::Drop)) });
+                items.push(Item::Para { r: rect(x0, p(104.0), x1, p(144.0)), s: why.into(), font: F::Label, color: t.secondary });
+                self.connect.layout(&self.c, &mut items, (x0, x1, p(150.0), by - p(10.0)), Hot::C);
                 items.push(link("Skip for now", Hot::Skip));
                 items.push(primary("Continue"));
-                if let Some(list) = self.list_item(&items, by - p(8.0)) {
+                if let Some(list) = self.connect.list_item(&self.c, &items, p(100.0), by - p(8.0), |i| Hot::C(CHot::Row(i))) {
                     items.push(list);
                 }
             }
@@ -608,7 +441,7 @@ impl Window {
                     items.push(Item::Text { r: rect(x0 + p(16.0), y, x0 + p(170.0), y + rh), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });
                     items.push(Item::Text { r: rect(x0 + p(170.0), y, x1 - p(16.0), y + rh), s: what.to_string(), font: F::Label, color: t.text, align: DT_LEFT });
                 }
-                let more = if !self.skipped && (self.s.has_key || !self.text(E_KEY).is_empty()) {
+                let more = if !self.skipped && (self.s.has_key || self.connect.ready(&self.c)) {
                     "Settings are in my tray menu, or type /settings in the chat."
                 } else {
                     "Add a model key whenever you're ready: right-click my tray icon → Settings, or type /settings in the chat."
@@ -621,39 +454,11 @@ impl Window {
         items
     }
 
-    fn list_item(&self, items: &[Item<Hot>], bottom: i32) -> Option<Item<Hot>> {
-        let d = self.drop.as_ref()?;
-        let field = items.iter().find_map(|it| match it {
-            Item::Field { r, edit, .. } if *edit == E_MODEL => Some(*r),
-            _ => None,
-        })?;
-        let p = |x: f64| self.c.px(x);
-        let rows = self.rows();
-        let row_h = p(30.0);
-        let want = (rows.len().max(2) as i32) * row_h + p(8.0);
-        let below = bottom - (field.bottom + p(4.0));
-        let above = field.top - p(4.0) - p(56.0);
-        let r = if want <= below || below >= above {
-            rect(field.left, field.bottom + p(4.0), field.right, field.bottom + p(4.0) + want.min(below))
-        } else {
-            rect(field.left, field.top - p(4.0) - want.min(above), field.right, field.top - p(4.0))
-        };
-        let empty = if self.found.is_empty() { "Paste your key to see the models. You can also type a model id." } else { "No model matches. Keep typing to use it anyway." };
-        Some(Item::List { r, rows, sel: d.sel, first: d.first, row_h, empty: empty.into(), hot: Hot::Row })
-    }
-}
-
-/// A short fingerprint of a typed key (the text itself is not kept).
-fn signature_of(key: &str) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    key.hash(&mut h);
-    h.finish()
 }
 
 unsafe extern "system" fn welcome_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
+        DefWindowProcW, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND, WM_TIMER, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
         WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
         WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_SETCURSOR,
     };
@@ -678,6 +483,29 @@ unsafe extern "system" fn welcome_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             caption.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
         }
         WM_NCLBUTTONDBLCLK => LRESULT(0),
+        WM_TIMER if wp.0 == CONNECT_TIMER => {
+            with(|w| {
+                if w.connect.tick(&w.c) {
+                    w.relayout();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            let got = with(|w| {
+                let got = w.connect.clipboard(&w.c);
+                if got {
+                    w.relayout();
+                }
+                got
+            })
+            .unwrap_or(false);
+            if got {
+                // Back to Foxy, with the key filled in.
+                win::force_foreground(hwnd, None);
+            }
+            LRESULT(0)
+        }
         WM_COMMAND => {
             let code = (wp.0 >> 16) as u32;
             let id = (wp.0 & 0xFFFF).wrapping_sub(EDIT_ID);
@@ -691,7 +519,8 @@ unsafe extern "system" fn welcome_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 EN_KILLFOCUS => {
                     with(|w| {
                         if (id == E_BASE || id == E_KEY) && w.visible && w.step == Step::Model {
-                            w.probe_if_changed();
+                            w.connect.probe_if_changed(&w.c);
+                            w.relayout();
                         }
                         w.c.invalidate();
                     });
@@ -739,8 +568,9 @@ unsafe extern "system" fn welcome_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let (x, y) = client_cursor(hwnd);
             let focus = with(|w| {
                 let h = w.c.hit(&w.items, x, y);
-                if w.drop.is_some() && !matches!(h, Some(Hot::Row(_) | Hot::Drop)) && !w.c.on_list(&w.items, x, y) {
-                    w.close_drop();
+                if w.connect.dropping() && !matches!(h, Some(Hot::C(CHot::Row(_) | CHot::Drop))) && !w.c.on_list(&w.items, x, y) {
+                    w.connect.close_drop();
+                    w.relayout();
                 }
                 w.pressed = w.c.hit(&w.items, x, y);
                 w.c.invalidate();
@@ -769,7 +599,10 @@ unsafe extern "system" fn welcome_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
-            with(|w| w.scroll_drop(-delta.signum() * 3));
+            with(|w| {
+                w.connect.wheel(&w.c, &w.items, -delta.signum() * 3);
+                w.relayout();
+            });
             LRESULT(0)
         }
         WM_SETCURSOR => {
@@ -794,17 +627,5 @@ unsafe extern "system" fn welcome_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         // SAFETY: default handling.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn key_fingerprint_is_stable_and_not_the_key() {
-        assert_eq!(signature_of("sk-1"), signature_of("sk-1"));
-        assert_ne!(signature_of("sk-1"), signature_of("sk-2"));
-        assert!(!signature_of("sk-1").to_string().contains("sk-1"));
     }
 }

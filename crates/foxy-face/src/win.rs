@@ -504,6 +504,85 @@ impl BlendFn {
     }
 }
 
+/// Pages Foxy may open in the browser: `https://` anywhere, `http://` only on this PC.
+pub fn openable(url: &str) -> bool {
+    let u = url.trim();
+    let no_space = !u.chars().any(|c| c.is_whitespace() || c.is_control());
+    no_space && (u.starts_with("https://") || (u.starts_with("http://") && foxy_core::providers::is_local(u)))
+}
+
+/// Open `url` in the default browser.
+pub fn open_url(url: &str) -> bool {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if !openable(url) {
+        return false;
+    }
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+    let (verb, target) = (wide("open"), wide(url.trim()));
+    // SAFETY: ShellExecute wants COM on the calling thread (undone only if this call set it up); the strings are
+    // null-terminated and valid for the call; no parent window.
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let h = ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        if com {
+            CoUninitialize();
+        }
+        // ShellExecute reports success with a value above 32.
+        h.0 as isize > 32
+    }
+}
+
+/// Keep `hwnd` above other windows (true), or let the browser come in front of it while the user signs in or
+/// fetches a key (false).
+pub fn set_topmost(hwnd: HWND, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+    // SAFETY: our own window; only its z-order changes.
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+/// Get WM_CLIPBOARDUPDATE on `hwnd` (true) or stop (false).
+pub fn listen_clipboard(hwnd: HWND, on: bool) {
+    use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
+    // SAFETY: our own window; removing a listener that isn't there just fails.
+    unsafe {
+        let _ = if on { AddClipboardFormatListener(hwnd) } else { RemoveClipboardFormatListener(hwnd) };
+    }
+}
+
+/// The clipboard's text, if it holds text (at most 4 KB are read: keys are short).
+pub fn clipboard_text(hwnd: HWND) -> Option<String> {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    // SAFETY: the clipboard is opened and closed here; the locked memory is read only within its size and
+    // unlocked before the clipboard is closed.
+    unsafe {
+        IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).ok()?;
+        OpenClipboard(Some(hwnd)).ok()?;
+        let read = || -> Option<String> {
+            let h: HANDLE = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
+            let g = HGLOBAL(h.0);
+            let p = GlobalLock(g) as *const u16;
+            if p.is_null() {
+                return None;
+            }
+            let max = (GlobalSize(g) / 2).min(2048);
+            let s = std::slice::from_raw_parts(p, max);
+            let len = s.iter().position(|&c| c == 0).unwrap_or(max);
+            let text = String::from_utf16_lossy(&s[..len]);
+            let _ = GlobalUnlock(g);
+            Some(text)
+        };
+        let text = read();
+        let _ = CloseClipboard();
+        text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -578,5 +657,20 @@ mod tests {
         assert_ne!(seen_by_user, background, "user screenshots show Foxy's windows");
         assert_eq!(seen_by_foxy, background, "Foxy's own capture does not see them");
         assert_eq!(seen_after, seen_by_user, "visible to the user again after Foxy's capture");
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::openable;
+
+    #[test]
+    fn only_safe_pages_open() {
+        assert!(openable("https://openrouter.ai/keys"));
+        assert!(openable("http://localhost:4312/x"));
+        assert!(!openable("http://example.com"));
+        assert!(!openable("file:///C:/Windows/system32/calc.exe"));
+        assert!(!openable("https://a.com/ x"));
+        assert!(!openable("calc.exe"));
     }
 }

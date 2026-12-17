@@ -421,6 +421,18 @@ fn route_events(
                 let face = face.clone();
                 std::thread::spawn(move || probe_models(&face, id, &settings));
             }
+            FaceEvent::SignIn { id, provider } => {
+                let face = face.clone();
+                std::thread::spawn(move || {
+                    let result = crate::signin::run(id, &provider).map(foxy_face::Secret);
+                    face.send(FaceCmd::SignedIn { id, result });
+                });
+            }
+            FaceEvent::CancelSignIn(id) => crate::signin::cancel(id),
+            FaceEvent::FindLocal => {
+                let face = face.clone();
+                std::thread::spawn(move || face.send(FaceCmd::LocalServers(models::find_local())));
+            }
             FaceEvent::Welcome { name, settings } => {
                 let saved = settings.as_ref().is_some_and(|s| apply_settings(face, s));
                 if saved {

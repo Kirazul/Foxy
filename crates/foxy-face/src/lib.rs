@@ -18,6 +18,7 @@ mod assets;
 mod bubble;
 mod card;
 mod comp;
+mod connect;
 mod cursor;
 mod edge;
 mod gfx;
@@ -102,6 +103,11 @@ pub enum FaceCmd {
     /// The first-run welcome window: name, model key (skippable), how to use Foxy. Answered with
     /// [`FaceEvent::Welcome`].
     ShowWelcome(Settings),
+    /// The answer to [`FaceEvent::SignIn`]: the provider's new key, or why it failed. The window that asked puts
+    /// the key in its (masked) key field and comes back to the front.
+    SignedIn { id: u32, result: Result<Secret, String> },
+    /// The answer to [`FaceEvent::FindLocal`]: ids of the local model servers that answered (e.g. "ollama").
+    LocalServers(Vec<String>),
     /// Restore cursors, remove the tray icon, close every window and end the UI thread.
     Quit,
 }
@@ -126,6 +132,13 @@ pub enum FaceEvent {
     ProbeModels { id: u32, settings: Settings },
     /// The welcome window finished: the user's name (already stored), and the model settings unless skipped.
     Welcome { name: String, settings: Option<Settings> },
+    /// Sign in to `provider` (a [`foxy_core::providers`] id) through the browser. Answered with
+    /// [`FaceCmd::SignedIn`] carrying the same `id`.
+    SignIn { id: u32, provider: String },
+    /// The user gave up on sign-in `id` (Cancel, closed the window): stop waiting for the browser.
+    CancelSignIn(u32),
+    /// Check which local model servers (Ollama, LM Studio) are running. Answered with [`FaceCmd::LocalServers`].
+    FindLocal,
     /// Start listening: Foxy's hotkey or the voice shortcut is held, the voice shortcut was pressed, or the mic
     /// button was clicked. `hands_free`: the take ends by itself after a pause (see `foxy_voice::EndOfSpeech`).
     /// Ignored while a take is running.
@@ -144,7 +157,8 @@ pub enum FaceEvent {
 /// whether one exists, and a key the user typed travels back once, in [`FaceEvent::SaveSettings`].
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Settings {
-    /// Chat endpoint: the Claude API or any OpenAI-compatible one (FOXY_BASE_URL).
+    /// Chat endpoint: the Claude API or any OpenAI-compatible one (FOXY_BASE_URL). Its provider is found from it
+    /// ([`foxy_core::providers::detect`]).
     pub base_url: String,
     /// Chat model (FOXY_MODEL).
     pub model: String,
@@ -152,6 +166,10 @@ pub struct Settings {
     pub has_key: bool,
     /// A chat key typed in the window; `None` keeps the saved one.
     pub new_key: Option<String>,
+    /// Providers (ids) that have a saved key, so switching back to one needs no new key. Only presence travels.
+    pub keys: Vec<String>,
+    /// Wire protocol (FOXY_API_STYLE): "chat", "responses", "anthropic", or "" to pick from the endpoint.
+    pub api_style: String,
     /// Thinking effort "low" / "medium" / "high" (FOXY_REASONING); "" is the provider's default.
     pub effort: String,
     /// Fox size (FOXY_FOX_SIZE).
@@ -179,6 +197,8 @@ impl std::fmt::Debug for Settings {
             .field("model", &self.model)
             .field("has_key", &self.has_key)
             .field("new_key", &typed(&self.new_key))
+            .field("keys", &self.keys)
+            .field("api_style", &self.api_style)
             .field("effort", &self.effort)
             .field("fox_size", &self.fox_size)
             .field("theme", &self.theme)
@@ -189,6 +209,21 @@ impl std::fmt::Debug for Settings {
             .field("wake_word", &self.wake_word)
             .finish()
     }
+}
+
+/// A key on its way from a browser sign-in to the window. Its `Debug` never shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret([redacted])")
+    }
+}
+
+/// Open a web page in the user's browser. Only `https://` pages (and `http://` on this PC) are opened.
+pub fn open_url(url: &str) -> bool {
+    win::open_url(url)
 }
 
 /// Models found at an endpoint (see [`FaceEvent::ProbeModels`]).
@@ -331,6 +366,8 @@ mod tests {
         let d = format!("{s:?}");
         assert!(!d.contains("secret"), "{d}");
         assert!(d.contains("[typed]"));
+        let cmd = FaceCmd::SignedIn { id: 1, result: Ok(Secret("sk-or-v1-secret".into())) };
+        assert!(!format!("{cmd:?}").contains("sk-or-v1"));
     }
 
     #[test]

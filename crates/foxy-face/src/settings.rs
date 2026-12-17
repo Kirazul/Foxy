@@ -10,7 +10,6 @@
 //! the welcome window reuses.
 
 use std::cell::{Cell, RefCell};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::LocalKey;
 
@@ -37,58 +36,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use crate::assets::{self, Image};
+use crate::connect::{CHot, Connect, TIMER as CONNECT_TIMER};
 use crate::gfx::{self, RectF};
 use crate::theme::{self, ACCENT, ACCENT_HOVER, ACCENT_PRESSED, DANGER, ON_ACCENT, Theme};
 use crate::win::{self, Dib, Font, Monitor};
 use crate::hotkey::Which;
-use crate::{FaceEvent, FoxSize, ModelList, Settings, VoiceEngine, hotkey, ui};
+use crate::{FaceEvent, FoxSize, ModelList, Secret, Settings, VoiceEngine, hotkey, ui};
 
 // ---------------------------------------------------------------------------------------------------------------
 // Presets (pure)
 // ---------------------------------------------------------------------------------------------------------------
 
-/// A provider preset: picking it fills the base URL and a sensible default model.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Preset {
-    pub name: &'static str,
-    pub base: &'static str,
-    pub model: &'static str,
-}
-
-/// Chat providers. The last one, Custom, keeps whatever is typed (any OpenAI-compatible endpoint).
-pub(crate) const PROVIDERS: [Preset; 5] = [
-    Preset { name: "Anthropic", base: "https://api.anthropic.com/v1", model: "claude-haiku-5-5" },
-    Preset { name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-5-mini" },
-    Preset { name: "Groq", base: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b" },
-    Preset { name: "OpenRouter", base: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5" },
-    Preset { name: "Custom", base: "", model: "" },
-];
-pub(crate) const CUSTOM: usize = PROVIDERS.len() - 1;
-
-fn same_url(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_end_matches('/').to_ascii_lowercase();
-    !a.trim().is_empty() && norm(a) == norm(b)
-}
-
-/// Which chat preset a base URL belongs to (Custom if none).
-pub(crate) fn provider_of(base: &str) -> usize {
-    PROVIDERS[..CUSTOM].iter().position(|p| same_url(base, p.base)).unwrap_or(CUSTOM)
-}
-
 /// The Claude API (native Messages API, `x-api-key` auth) rather than an OpenAI-compatible endpoint.
 pub(crate) fn is_claude(base: &str) -> bool {
     base.to_ascii_lowercase().contains("api.anthropic.com")
-}
-
-/// What kind of endpoint the user typed, shown next to the Base URL.
-pub(crate) fn kind_label(base: &str) -> &'static str {
-    if base.trim().is_empty() {
-        ""
-    } else if is_claude(base) {
-        "Claude API"
-    } else {
-        "OpenAI-compatible"
-    }
 }
 
 const EFFORTS: [&str; 3] = ["low", "medium", "high"];
@@ -114,12 +75,6 @@ pub(crate) fn theme_for(choice: &str) -> Theme {
         _ if win::apps_light_theme() => theme::LIGHT,
         _ => theme::DARK,
     }
-}
-
-/// Models matching what is typed (case-insensitive substring), in the list's own order.
-pub(crate) fn filter_models(all: &[String], query: &str) -> Vec<String> {
-    let q = query.trim().to_lowercase();
-    all.iter().filter(|m| q.is_empty() || m.to_lowercase().contains(&q)).cloned().collect()
 }
 
 /// The key name used in a hotkey spec, for the keys [`hotkey::parse`] understands.
@@ -186,8 +141,8 @@ pub(crate) fn next_probe() -> u32 {
 /// The status line for a model list: "✓ 14 models · 230 ms", "no models listed", or the error.
 pub(crate) fn models_note(list: &ModelList) -> (String, Tone) {
     match &list.models {
-        Ok(m) if m.is_empty() => (format!("✓ Connected in {} ms, no models listed", list.ms), Tone::Ok),
-        Ok(m) => (format!("✓ {} model{} · {} ms", m.len(), if m.len() == 1 { "" } else { "s" }, list.ms), Tone::Ok),
+        Ok(m) if m.is_empty() => (format!("✓ Connected in {} ms, no models listed: type the model id", list.ms), Tone::Ok),
+        Ok(m) => (format!("✓ Connected · {} model{} · {} ms", m.len(), if m.len() == 1 { "" } else { "s" }, list.ms), Tone::Ok),
         Err(e) => (e.clone(), Tone::Bad),
     }
 }
@@ -195,6 +150,28 @@ pub(crate) fn models_note(list: &ModelList) -> (String, Tone) {
 // ---------------------------------------------------------------------------------------------------------------
 // Form kit
 // ---------------------------------------------------------------------------------------------------------------
+
+/// Relative luminance (0..1) of 0xRRGGBB, as WCAG defines it.
+fn luminance(rgb: u32) -> f32 {
+    let ch = |s: u32| {
+        let c = ((rgb >> s) & 0xFF) as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+}
+
+/// A badge's fill, letter colour and whether it needs a hairline ring: the brand colour with white or near-black
+/// letters (whichever reads better), and a ring when the fill would melt into the window (a black badge on the
+/// dark theme).
+pub(crate) fn badge_colors(color: u32, t: &Theme) -> (u32, u32, bool) {
+    let contrast = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    let l = luminance(color);
+    // White on brand colours (bold letters stay readable from 2.4:1), dark only on light ones like yellow.
+    let ink = if contrast(l, 1.0) >= 2.4 { 0xFFFFFF } else { 0x141413 };
+    let ring = contrast(l, luminance(t.surface)) < 1.6;
+    let fill = if ring { theme::mix(color, t.text, 0.12) } else { color };
+    (fill, ink, ring)
+}
 
 /// Orange for text and small marks: a little deeper than the accent so it stays readable on light surfaces.
 pub(crate) const ACCENT_TEXT: u32 = ACCENT_PRESSED;
@@ -303,6 +280,13 @@ pub(crate) enum Item<H> {
     Image { x: i32, y: i32, slot: usize },
     /// Step dots: `n` dots, `on` highlighted.
     Dots { r: RECT, n: usize, on: usize },
+    /// A clickable row of a list (hover and selection backgrounds; its contents are separate items). `last`: the
+    /// list's last row is on screen.
+    Row { r: RECT, on: bool, last: bool, hot: H },
+    /// A provider badge: `mark` on a rounded square of `color`, kept readable on both themes.
+    Badge { r: RECT, mark: &'static str, color: u32 },
+    /// A scroll bar thumb.
+    Thumb { r: RECT },
     /// A drop-down list of rows starting at row `first`; painted on top of everything before it.
     List { r: RECT, rows: Vec<String>, sel: Option<usize>, first: usize, row_h: i32, empty: String, hot: fn(usize) -> H },
 }
@@ -626,6 +610,7 @@ impl Chrome {
                     }
                 }
                 Item::Segment { r, hot, .. }
+                | Item::Row { r, hot, .. }
                 | Item::Chip { r, hot, .. }
                 | Item::Pick { r, hot, .. }
                 | Item::Toggle { r, hot, .. }
@@ -698,6 +683,36 @@ impl Chrome {
                     }
                 }
                 Item::Rule { r } => gfx::fill_rect(dib.px(), bw, bh, r.left, r.top, r.right - r.left, 1, t.border),
+                Item::Row { r, on, hot, .. } => {
+                    let px = dib.px();
+                    if *on {
+                        gfx::fill_round_rect(px, bw, bh, rf(*r), p(10.0), ACCENT, 0.10);
+                        gfx::stroke_round_rect(px, bw, bh, rf(*r), p(10.0), 1.0, ACCENT, 0.9);
+                    } else if hover == Some(*hot) {
+                        gfx::fill_round_rect(px, bw, bh, rf(*r), p(10.0), t.raised, 1.0);
+                        gfx::stroke_round_rect(px, bw, bh, rf(*r), p(10.0), 1.0, t.border, 1.0);
+                    }
+                }
+                Item::Badge { r, mark, color } => {
+                    let (fill, ink, ring) = badge_colors(*color, &t);
+                    let px = dib.px();
+                    let rad = (r.bottom - r.top) as f32 * 0.28;
+                    gfx::fill_round_rect(px, bw, bh, rf(*r), rad, fill, 1.0);
+                    if ring {
+                        gfx::stroke_round_rect(px, bw, bh, rf(*r), rad, 1.0, t.border, 1.0);
+                    }
+                    // Semibold when it fits comfortably, else the small face ("OR", "DS").
+                    let fits = {
+                        let _f = crate::text::Select::font(dcm, fonts.get(F::Semi));
+                        crate::text::width(dcm, mark) <= (r.right - r.left) * 9 / 16
+                    };
+                    let font = if fits { F::Semi } else { F::Small };
+                    crate::text::draw_line(dcm, fonts.get(font), mark, *r, ink, DT_CENTER);
+                }
+                Item::Thumb { r } => {
+                    let px = dib.px();
+                    gfx::fill_round_rect(px, bw, bh, rf(*r), (r.right - r.left) as f32 / 2.0, t.muted, 0.6);
+                }
                 Item::Panel { r } => {
                     let px = dib.px();
                     gfx::fill_round_rect(px, bw, bh, rf(*r), p(10.0), t.raised, 1.0);
@@ -1114,7 +1129,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 // The Settings window
 // ---------------------------------------------------------------------------------------------------------------
 
-const SIZE: (f64, f64) = (460.0, 608.0);
+const SIZE: (f64, f64) = (460.0, 648.0);
 const TITLE_H: f64 = 56.0;
 
 /// EDIT children, in tab order.
@@ -1134,18 +1149,14 @@ enum Tab {
 enum Hot {
     Close,
     Tab(Tab),
-    Provider(usize),
+    /// Something in the provider / model area.
+    C(CHot),
     Effort(usize),
     Size(usize),
     Theme(usize),
     FullAccess,
     SharedCursor,
     WakeWord,
-    /// Show/hide the key.
-    Reveal,
-    /// Open the model list.
-    Drop,
-    Row(usize),
     Hotkey,
     VoiceHotkey,
     Test,
@@ -1153,25 +1164,12 @@ enum Hot {
     Save,
 }
 
-/// The open model list.
-struct DropList {
-    filter: String,
-    sel: Option<usize>,
-    first: usize,
-}
-
 struct Window {
     c: Chrome,
     visible: bool,
     tab: Tab,
     s: Settings,
-    provider: usize,
-    reveal: bool,
-    found: Vec<String>,
-    note: Option<(String, Tone)>,
-    probe: u32,
-    probed: u64,
-    drop: Option<DropList>,
+    connect: Connect,
     recording: Option<String>,
     /// The recorder is for the voice shortcut (Voice tab), not Foxy's hotkey.
     recording_voice: bool,
@@ -1202,13 +1200,7 @@ pub fn init() -> anyhow::Result<()> {
             visible: false,
             tab: Tab::Model,
             s: Settings::default(),
-            provider: 0,
-            reveal: false,
-            found: Vec::new(),
-            note: None,
-            probe: 0,
-            probed: 0,
-            drop: None,
+            connect: Connect::new(E_BASE, E_KEY, E_MODEL),
             recording: None,
             recording_voice: false,
             hotkey_note: None,
@@ -1223,7 +1215,10 @@ pub fn init() -> anyhow::Result<()> {
 }
 
 pub fn destroy() {
-    with(|w| w.c.destroy());
+    with(|w| {
+        w.connect.stop_wait(&w.c);
+        w.c.destroy();
+    });
     STATE.with(|s| s.try_borrow_mut().map(|mut s| *s = None).ok());
 }
 
@@ -1241,12 +1236,11 @@ pub fn show(s: Settings) {
         w.c.apply_theme(theme_for(&w.s.theme));
         w.c.show_centered(SIZE);
         w.visible = true;
-        w.relayout();
-        let first = if w.s.has_key { None } else { Some(E_KEY) };
         if w.s.has_key {
-            w.start_probe();
+            w.connect.start_probe(&w.c);
         }
-        (w.c.hwnd, first.map(|i| w.c.edits[i]))
+        w.relayout();
+        (w.c.hwnd, None)
     });
     if let Some((hwnd, focus)) = open {
         win::force_foreground(hwnd, focus);
@@ -1300,12 +1294,35 @@ pub fn hotkey_pressed(which: Which) -> bool {
 /// Models found at an endpoint (answer to a probe).
 pub fn models(list: &ModelList) {
     with(|w| {
-        if !w.visible || list.id != w.probe {
-            return;
+        if w.visible && w.connect.models(&w.c, list) {
+            w.relayout();
         }
-        w.found = list.models.clone().unwrap_or_default();
-        w.note = Some(models_note(list));
+    });
+}
+
+/// A browser sign-in finished: on success the key is in the field and the window comes back to the front.
+pub fn signed_in(id: u32, result: &Result<Secret, String>) {
+    let front = with(|w| {
+        if !w.visible {
+            return None;
+        }
+        let got = w.connect.signed_in(&w.c, id, result);
         w.relayout();
+        got.then_some(w.c.hwnd)
+    })
+    .flatten();
+    if let Some(hwnd) = front {
+        win::force_foreground(hwnd, None);
+    }
+}
+
+/// Local model servers that answered.
+pub fn local(found: &[String]) {
+    with(|w| {
+        w.connect.local(found);
+        if w.visible {
+            w.relayout();
+        }
     });
 }
 
@@ -1333,7 +1350,8 @@ fn close() {
             return None;
         }
         w.visible = false;
-        w.drop = None;
+        w.connect.stop_wait(&w.c);
+        w.connect.close_drop();
         w.recording = None;
         w.hover = None;
         w.pressed = None;
@@ -1362,53 +1380,30 @@ fn save() {
 
 impl Window {
     fn load(&mut self, s: Settings) {
-        let e = &self.c.edits;
-        set_text(e[E_BASE], &s.base_url);
-        set_text(e[E_MODEL], &s.model);
-        set_text(e[E_KEY], "");
-        set_cue(e[E_BASE], "https://…/v1");
-        set_cue(e[E_MODEL], "Model id");
-        set_cue(e[E_KEY], if s.has_key { "•••••••• saved — type to replace" } else { "Paste your API key" });
-        self.reveal = false;
-        reveal(e[E_KEY], false);
-        self.provider = provider_of(&s.base_url);
+        self.connect.load(&self.c, &s);
         self.tab = Tab::Model;
-        self.found = Vec::new();
-        self.note = None;
-        self.drop = None;
         self.recording = None;
         self.hotkey_note = None;
         self.voice_note = None;
-        self.probed = 0;
         self.s = s;
-    }
-
-    fn text(&self, i: usize) -> String {
-        edit_text(self.c.edits[i]).trim().to_string()
     }
 
     /// The window's values as Settings (typed keys included, once).
     fn collect(&self) -> Settings {
-        let typed = |i: usize| Some(self.text(i)).filter(|k| !k.is_empty());
-        Settings {
-            base_url: self.text(E_BASE).trim_end_matches('/').to_string(),
-            model: self.text(E_MODEL),
-            new_key: typed(E_KEY),
-            ..self.s.clone()
-        }
+        self.connect.fill(&self.c, self.s.clone())
     }
 
     /// [`Window::collect`], or None after pointing at what is wrong.
     fn validated(&mut self) -> Option<Settings> {
-        let s = self.collect();
-        let bad_url = |u: &str| !(u.starts_with("https://") || u.starts_with("http://"));
-        if bad_url(&s.base_url) {
+        if let Some(why) = self.connect.problem(&self.c) {
             self.tab = Tab::Model;
-            self.note = Some(("Base URL must start with https://".into(), Tone::Bad));
+            self.connect.picking = false;
+            self.connect.note = Some((why, Tone::Bad));
             self.relayout();
-            self.c.focus(E_BASE);
+            self.c.focus(self.connect.problem_edit());
             return None;
         }
+        let s = self.collect();
         if let Some(why) = voice_hotkey_problem(&s.hotkey, &s.voice_hotkey) {
             self.tab = Tab::Voice;
             self.voice_note = Some((why.into(), Tone::Bad));
@@ -1418,128 +1413,11 @@ impl Window {
         Some(s)
     }
 
-    /// Ask the app to list the models at the endpoints as typed now.
-    fn start_probe(&mut self) {
-        let s = self.collect();
-        if !s.has_key && s.new_key.is_none() {
-            self.note = Some(("Add an API key to see the models".into(), Tone::Muted));
-            self.relayout();
-            return;
-        }
-        self.probe = next_probe();
-        self.probed = signature(&s);
-        self.note = Some(("Checking…".to_string(), Tone::Muted));
-        ui::emit(FaceEvent::ProbeModels { id: self.probe, settings: s });
-        self.relayout();
-    }
-
-    /// Probe again only if an endpoint or key changed since the last probe.
-    fn probe_if_changed(&mut self) {
-        let s = self.collect();
-        if signature(&s) != self.probed && (s.has_key || s.new_key.is_some()) {
-            self.start_probe();
-        }
-    }
-
-    fn pick_provider(&mut self, i: usize) {
-        self.provider = i;
-        let p = PROVIDERS[i];
-        if i != CUSTOM {
-            set_text(self.c.edits[E_BASE], p.base);
-            set_text(self.c.edits[E_MODEL], p.model);
-            self.s.effort.clear();
-            self.found.clear();
-            self.start_probe();
-        } else {
-            self.c.focus(E_BASE);
-        }
-        self.relayout();
-    }
-
-    fn rows(&self) -> Vec<String> {
-        self.drop.as_ref().map(|d| filter_models(&self.found, &d.filter)).unwrap_or_default()
-    }
-
-    fn open_drop(&mut self, filter: String) {
-        let current = self.text(E_MODEL);
-        let mut d = DropList { filter, sel: None, first: 0 };
-        let rows = filter_models(&self.found, &d.filter);
-        d.sel = rows.iter().position(|m| *m == current).or(if d.filter.is_empty() { None } else { Some(0) });
-        if rows.is_empty() {
-            d.sel = None;
-        }
-        self.drop = Some(d);
-        self.relayout();
-        self.keep_sel_visible();
-        self.c.focus(E_MODEL);
-    }
-
-    fn close_drop(&mut self) {
-        if self.drop.take().is_some() {
-            self.relayout();
-        }
-    }
-
-    fn pick_row(&mut self, i: usize) {
-        let rows = self.rows();
-        if let (Some(m), true) = (rows.get(i), self.drop.is_some()) {
-            let e = self.c.edits[E_MODEL];
-            set_text(e, m);
-            // SAFETY: caret to the end of our own EDIT.
-            unsafe { SendMessageW(e, EM_SETSEL, Some(WPARAM(m.len())), Some(LPARAM(m.len() as isize))) };
-        }
-        self.close_drop();
-    }
-
-    fn move_sel(&mut self, delta: i32) {
-        let n = self.rows().len();
-        if let Some(d) = self.drop.as_mut()
-            && n > 0
-        {
-            let cur = d.sel.map_or(if delta > 0 { -1 } else { n as i32 }, |s| s as i32);
-            d.sel = Some((cur + delta).clamp(0, n as i32 - 1) as usize);
-        }
-        self.keep_sel_visible();
-        self.relayout();
-    }
-
-    fn visible_rows(&self) -> usize {
-        self.items
-            .iter()
-            .find_map(|it| match it {
-                Item::List { r, row_h, .. } => Some(((r.bottom - r.top - self.c.px(8.0)) / (*row_h).max(1)) as usize),
-                _ => None,
-            })
-            .unwrap_or(1)
-            .max(1)
-    }
-
-    fn keep_sel_visible(&mut self) {
-        let vis = self.visible_rows();
-        if let Some(d) = self.drop.as_mut()
-            && let Some(s) = d.sel
-        {
-            if s < d.first {
-                d.first = s;
-            } else if s >= d.first + vis {
-                d.first = s + 1 - vis;
-            }
-        }
-        self.relayout();
-    }
-
-    fn scroll_drop(&mut self, rows: i32) {
-        let (n, vis) = (self.rows().len(), self.visible_rows());
-        if let Some(d) = self.drop.as_mut() {
-            d.first = (d.first as i32 + rows).clamp(0, n.saturating_sub(vis) as i32) as usize;
-        }
-        self.relayout();
-    }
-
     fn relayout(&mut self) {
         self.items = self.layout();
-        let dropping = self.drop.is_some();
-        self.c.sync_edits(&self.items, |i| dropping && i != E_MODEL);
+        let dropping = self.connect.dropping();
+        let model_tab = self.tab == Tab::Model;
+        self.c.sync_edits(&self.items, |i| !model_tab || (dropping && i != E_MODEL));
         self.c.invalidate();
     }
 
@@ -1573,60 +1451,49 @@ impl Window {
             items.push(Item::Segment { r: rect(l, tabs.top + p(3.0), l + seg_w, tabs.bottom - p(3.0)), s: name.into(), on: self.tab == tab, hot: Hot::Tab(tab) });
         }
         let top = p(112.0);
+        let fy = h - p(68.0);
         match self.tab {
-            Tab::Model => self.layout_model(&mut items, top),
+            Tab::Model => self.layout_model(&mut items, top, fy - p(8.0)),
             Tab::Voice => self.layout_voice(&mut items, top),
             Tab::General => self.layout_general(&mut items, top),
         }
         // Footer.
-        let fy = h - p(68.0);
         items.push(Item::Rule { r: rect(0, fy, w, fy + 1) });
         let (by, bh) = (h - p(52.0), p(36.0));
         let save = rect(x1 - p(88.0), by, x1, by + bh);
         let cancel = rect(save.left - p(8.0) - p(88.0), by, save.left - p(8.0), by + bh);
         items.push(Item::Button { r: cancel, s: "Cancel".into(), style: Btn::Secondary, enabled: true, hot: Hot::Cancel });
         items.push(Item::Button { r: save, s: "Save".into(), style: Btn::Primary, enabled: true, hot: Hot::Save });
-        if self.tab == Tab::Model {
+        if self.tab == Tab::Model && !self.connect.picking {
             let tw = self.c.text_w(F::Semi, "Test connection") + p(28.0);
             items.push(Item::Button { r: rect(x0, by, x0 + tw, by + bh), s: "Test connection".into(), style: Btn::Secondary, enabled: true, hot: Hot::Test });
         }
-        if let Some(list) = self.list_item(&items, fy) {
+        if self.tab == Tab::Model
+            && let Some(list) = self.connect.list_item(&self.c, &items, p(104.0), fy - p(8.0), |i| Hot::C(CHot::Row(i)))
+        {
             items.push(list);
         }
         items
     }
 
-    fn note(&self) -> Option<(String, u32)> {
-        self.note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&self.c.theme)))
-    }
-
-    fn layout_model(&self, items: &mut Vec<Item<Hot>>, y: i32) {
+    fn layout_model(&self, items: &mut Vec<Item<Hot>>, y: i32, bottom: i32) {
         let t = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
-        let fh = p(38.0);
-        let base = self.text(E_BASE);
-        self.label_row(items, y, "Provider", None);
-        let names: Vec<&str> = PROVIDERS.iter().map(|p| p.name).collect();
-        items.extend(self.c.chips(x0, y + p(22.0), &names, self.provider, Hot::Provider));
-        let kind = kind_label(&base);
-        let y = y + p(70.0);
-        self.label_row(items, y, "Base URL", (!kind.is_empty()).then(|| (kind.to_string(), if is_claude(&base) { ACCENT_TEXT } else { t.muted })));
-        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_BASE, button: None });
-        let y = y + p(72.0);
-        self.label_row(items, y, "API key", None);
-        let word = if self.reveal { "Hide" } else { "Show" };
-        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_KEY, button: Some((Glyph::Word(word), Hot::Reveal)) });
-        let y = y + p(72.0);
-        self.label_row(items, y, "Model", self.note());
-        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_MODEL, button: Some((Glyph::Chevron, Hot::Drop)) });
-        let y = y + p(72.0);
-        self.label_row(items, y, "Thinking effort", None);
-        items.extend(self.c.chips(x0, y + p(22.0), &["Low", "Medium", "High"], effort_index(&self.s.effort, &base), Hot::Effort));
-        let y = y + p(64.0);
-        let hint = "Any OpenAI-compatible endpoint works (pick Custom). Changes apply from your next request; keys stay in your Windows user environment.";
-        items.push(Item::Para { r: rect(x0, y, x1, y + p(40.0)), s: hint.into(), font: F::Small, color: t.muted });
+        if self.connect.picking {
+            self.label_row(items, y, "Choose how Foxy thinks", None);
+            self.connect.layout(&self.c, items, (x0, x1, y + p(24.0), bottom), Hot::C);
+            return;
+        }
+        let y = self.connect.layout(&self.c, items, (x0, x1, y, bottom), Hot::C);
+        let base = self.connect.p().base;
+        if y + p(56.0) <= bottom {
+            self.label_row(items, y, "Thinking effort", None);
+            items.extend(self.c.chips(x0, y + p(22.0), &["Low", "Medium", "High"], effort_index(&self.s.effort, base), Hot::Effort));
+        } else {
+            let _ = t;
+        }
     }
 
     fn layout_voice(&self, items: &mut Vec<Item<Hot>>, y: i32) {
@@ -1709,82 +1576,36 @@ impl Window {
         items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(66.0)), s: why.into(), font: F::Small, color: t.muted });
     }
 
-    /// The model list under (or above) its field, filling the space it has.
-    fn list_item(&self, items: &[Item<Hot>], footer: i32) -> Option<Item<Hot>> {
-        let d = self.drop.as_ref()?;
-        let field = items.iter().find_map(|it| match it {
-            Item::Field { r, edit: e, .. } if *e == E_MODEL => Some(*r),
-            _ => None,
-        })?;
-        let p = |x: f64| self.c.px(x);
-        let rows = self.rows();
-        let row_h = p(30.0);
-        let want = (rows.len().max(2) as i32) * row_h + p(8.0);
-        let below = footer - p(8.0) - (field.bottom + p(4.0));
-        let above = field.top - p(4.0) - p(104.0);
-        let r = if want <= below || below >= above {
-            rect(field.left, field.bottom + p(4.0), field.right, field.bottom + p(4.0) + want.min(below))
-        } else {
-            let hgt = want.min(above);
-            rect(field.left, field.top - p(4.0) - hgt, field.right, field.top - p(4.0))
-        };
-        let empty = if self.found.is_empty() {
-            "No models listed yet. Check the key, then press Test connection. You can also type a model id."
-        } else {
-            "No model matches. Keep typing to use it anyway."
-        };
-        Some(Item::List { r, rows, sel: d.sel, first: d.first, row_h, empty: empty.into(), hot: Hot::Row })
-    }
-
-    fn click(&mut self, hot: Hot) {
+    /// A click. Returns the EDIT to focus once the state is released.
+    fn click(&mut self, hot: Hot) -> Option<HWND> {
+        let mut focus = None;
         match hot {
-            Hot::Close | Hot::Cancel | Hot::Save | Hot::Row(_) => {}
+            Hot::Close | Hot::Cancel | Hot::Save => {}
             Hot::Tab(t) => {
                 self.tab = t;
-                self.drop = None;
+                self.connect.close_drop();
                 self.recording = None;
-                self.relayout();
             }
-            Hot::Provider(i) => self.pick_provider(i),
-            Hot::Effort(i) => {
-                self.s.effort = EFFORTS[i].into();
-                self.relayout();
+            Hot::C(ch) => {
+                focus = self.connect.click(&self.c, ch).filter(|_| !matches!(ch, CHot::Row(_))).map(|i| self.c.edits[i]);
+                // Another provider starts from its own default thinking effort.
+                if let CHot::Provider(i) = ch
+                    && i != foxy_core::providers::detect(&self.s.base_url)
+                {
+                    self.s.effort.clear();
+                }
             }
-            Hot::Size(i) => {
-                self.s.fox_size = SIZES[i];
-                self.relayout();
-            }
+            Hot::Effort(i) => self.s.effort = EFFORTS[i].into(),
+            Hot::Size(i) => self.s.fox_size = SIZES[i],
             Hot::Theme(i) => {
                 self.s.theme = THEMES[i].into();
                 self.c.apply_theme(theme_for(&self.s.theme));
                 // Preview on the chat too, so the change shows everywhere at once.
                 crate::popup::restyle_to(theme_for(&self.s.theme));
-                self.relayout();
             }
-            Hot::FullAccess => {
-                self.s.full_access = !self.s.full_access;
-                self.relayout();
-            }
-            Hot::SharedCursor => {
-                self.s.shared_cursor = !self.s.shared_cursor;
-                self.relayout();
-            }
-            Hot::WakeWord => {
-                self.s.wake_word = !self.s.wake_word;
-                self.relayout();
-            }
-            Hot::Reveal => {
-                self.reveal = !self.reveal;
-                reveal(self.c.edits[E_KEY], self.reveal);
-                self.relayout();
-            }
-            Hot::Drop => {
-                if self.drop.is_some() {
-                    self.close_drop();
-                } else {
-                    self.open_drop(String::new());
-                }
-            }
+            Hot::FullAccess => self.s.full_access = !self.s.full_access,
+            Hot::SharedCursor => self.s.shared_cursor = !self.s.shared_cursor,
+            Hot::WakeWord => self.s.wake_word = !self.s.wake_word,
             Hot::Hotkey | Hot::VoiceHotkey => {
                 self.recording = Some(String::new());
                 self.recording_voice = hot == Hot::VoiceHotkey;
@@ -1797,10 +1618,15 @@ impl Window {
                 unsafe {
                     let _ = SetFocus(Some(self.c.hwnd));
                 }
-                self.relayout();
             }
-            Hot::Test => self.start_probe(),
+            Hot::Test => self.connect.start_probe(&self.c),
         }
+        self.relayout();
+        if self.connect.dropping() {
+            self.connect.keep_sel_visible(&self.c, &self.items);
+            self.relayout();
+        }
+        focus
     }
 
     /// A key while the hotkey recorder is active. Returns true when it was used.
@@ -1851,64 +1677,43 @@ impl Window {
 
     /// Enter, Esc, Tab, Up or Down from an EDIT. Returns true when handled.
     fn form_key(&mut self, vk: u16, edit: Option<usize>) -> Option<Action> {
-        let model_edit = edit == Some(E_MODEL);
+        if self.connect.form_key(&self.c, &self.items, vk, edit).is_some() {
+            self.relayout();
+            self.connect.keep_sel_visible(&self.c, &self.items);
+            self.relayout();
+            return Some(Action::None);
+        }
         if vk == VK_RETURN.0 {
-            if let Some(d) = self.drop.as_ref() {
-                if let Some(s) = d.sel {
-                    self.pick_row(s);
-                } else {
-                    self.close_drop();
-                }
-                return Some(Action::None);
-            }
             return Some(Action::Save);
         }
         if vk == VK_ESCAPE.0 {
-            if self.drop.is_some() {
-                self.close_drop();
+            if self.connect.waiting() {
+                self.connect.stop_wait(&self.c);
+                self.connect.note = None;
+                self.relayout();
                 return Some(Action::None);
             }
             return Some(Action::Hide);
         }
         if vk == VK_TAB.0 {
-            self.close_drop();
+            if self.connect.close_drop() {
+                self.relayout();
+            }
             if edit.is_some_and(|e| [E_BASE, E_KEY].contains(&e)) {
-                self.probe_if_changed();
+                self.connect.probe_if_changed(&self.c);
+                self.relayout();
             }
             return Some(self.c.next_edit(edit, key_down(VK_SHIFT)).map_or(Action::None, |n| Action::Focus(self.c.edits[n])));
-        }
-        if model_edit && (vk == VK_DOWN.0 || vk == VK_UP.0) {
-            if self.drop.is_none() {
-                self.open_drop(String::new());
-            } else {
-                self.move_sel(if vk == VK_DOWN.0 { 1 } else { -1 });
-            }
-            return Some(Action::None);
         }
         None
     }
 
     /// EN_CHANGE from EDIT `i`.
     fn changed(&mut self, i: usize) {
-        if i == E_MODEL {
-            if !self.found.is_empty() {
-                let filter = self.text(i);
-                let any = !filter_models(&self.found, &filter).is_empty();
-                match self.drop.as_mut() {
-                    Some(d) => {
-                        d.filter = filter;
-                        d.first = 0;
-                        d.sel = any.then_some(0);
-                        self.relayout();
-                    }
-                    None => self.open_drop(filter),
-                }
-            }
-        } else if i == E_BASE {
-            let p = provider_of(&self.text(E_BASE));
-            if p != CUSTOM || self.provider != CUSTOM {
-                self.provider = p;
-            }
+        self.connect.changed(&self.c, i);
+        self.relayout();
+        if self.connect.dropping() {
+            self.connect.keep_sel_visible(&self.c, &self.items);
             self.relayout();
         }
     }
@@ -1933,19 +1738,12 @@ fn act(a: Option<Action>) {
     }
 }
 
-/// A fingerprint of the endpoints and typed keys, to probe again only when one changed (never stored as text).
-fn signature(s: &Settings) -> u64 {
-    let mut h = DefaultHasher::new();
-    (&s.base_url, &s.new_key).hash(&mut h);
-    h.finish()
-}
-
 unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
-        WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        DefWindowProcW, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
+        WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
         WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT, WM_SETCURSOR, WM_SYSCHAR,
-        WM_SYSKEYDOWN,
+        WM_SYSKEYDOWN, WM_TIMER,
     };
     use windows::Win32::UI::Controls::WM_MOUSELEAVE;
     match msg {
@@ -1968,6 +1766,29 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             caption.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
         }
         WM_NCLBUTTONDBLCLK => LRESULT(0),
+        WM_TIMER if wp.0 == CONNECT_TIMER => {
+            with(|w| {
+                if w.connect.tick(&w.c) {
+                    w.relayout();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            let got = with(|w| {
+                let got = w.connect.clipboard(&w.c);
+                if got {
+                    w.relayout();
+                }
+                got
+            })
+            .unwrap_or(false);
+            if got {
+                // Back to Foxy, with the key filled in.
+                win::force_foreground(hwnd, None);
+            }
+            LRESULT(0)
+        }
         WM_COMMAND => {
             let code = (wp.0 >> 16) as u32;
             let id = (wp.0 & 0xFFFF).wrapping_sub(EDIT_ID);
@@ -1984,7 +1805,8 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                 EN_KILLFOCUS => {
                     with(|w| {
                         if [E_BASE, E_KEY].contains(&id) && w.visible {
-                            w.probe_if_changed();
+                            w.connect.probe_if_changed(&w.c);
+                            w.relayout();
                         }
                         w.c.invalidate();
                     });
@@ -2050,8 +1872,9 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let (x, y) = client_cursor(hwnd);
             let focus = with(|w| {
                 let h = w.c.hit(&w.items, x, y);
-                if w.drop.is_some() && !matches!(h, Some(Hot::Row(_) | Hot::Drop)) && !w.c.on_list(&w.items, x, y) {
-                    w.close_drop();
+                if w.connect.dropping() && !matches!(h, Some(Hot::C(CHot::Row(_) | CHot::Drop))) && !w.c.on_list(&w.items, x, y) {
+                    w.connect.close_drop();
+                    w.relayout();
                 }
                 if w.recording.is_some() && !matches!(h, Some(Hot::Hotkey | Hot::VoiceHotkey)) {
                     w.recording = None;
@@ -2079,11 +1902,10 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             match clicked {
                 Some(Hot::Close | Hot::Cancel) => hide(),
                 Some(Hot::Save) => save(),
-                Some(Hot::Row(i)) => {
-                    with(|w| w.pick_row(i));
-                }
                 Some(h) => {
-                    with(|w| w.click(h));
+                    if let Some(e) = with(|w| w.click(h)).flatten() {
+                        focus_edit(e);
+                    }
                 }
                 None => {}
             }
@@ -2091,7 +1913,10 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
-            with(|w| w.scroll_drop(-delta.signum() * 3));
+            with(|w| {
+                w.connect.wheel(&w.c, &w.items, -delta.signum() * 3);
+                w.relayout();
+            });
             LRESULT(0)
         }
         WM_SETCURSOR => {
@@ -2124,23 +1949,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn presets_round_trip() {
-        for (i, p) in PROVIDERS.iter().enumerate().take(CUSTOM) {
-            assert_eq!(provider_of(p.base), i, "{}", p.name);
-            assert_eq!(provider_of(&format!("{}/", p.base.to_uppercase())), i);
-            assert!(!p.model.is_empty());
+    fn badges_stay_readable_on_both_themes() {
+        for p in foxy_core::providers::PROVIDERS {
+            for t in [theme::DARK, theme::LIGHT] {
+                let (fill, ink, _) = badge_colors(p.color, &t);
+                let (a, b) = (luminance(fill), luminance(ink));
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 2.4, "{} on {}: {contrast}", p.id, if t.dark { "dark" } else { "light" });
+            }
         }
-        assert_eq!(provider_of("https://api.aquadevs.com/v1"), CUSTOM);
-        assert_eq!(provider_of(""), CUSTOM);
-        assert_eq!(PROVIDERS[0].model, "claude-haiku-5-5");
-    }
-
-    #[test]
-    fn endpoint_kind() {
-        assert!(is_claude("https://api.anthropic.com/v1"));
-        assert_eq!(kind_label("https://api.anthropic.com/v1"), "Claude API");
-        assert_eq!(kind_label("https://openrouter.ai/api/v1"), "OpenAI-compatible");
-        assert_eq!(kind_label("  "), "");
+        assert!(badge_colors(0x1A1A1A, &theme::DARK).2, "a black badge gets a ring on the dark theme");
+        assert!(!badge_colors(0x1A1A1A, &theme::LIGHT).2);
     }
 
     #[test]
@@ -2148,14 +1967,6 @@ mod tests {
         assert_eq!(EFFORTS[effort_index("", "https://api.anthropic.com/v1")], "medium");
         assert_eq!(EFFORTS[effort_index("", "https://api.groq.com/openai/v1")], "low");
         assert_eq!(EFFORTS[effort_index("HIGH", "https://api.groq.com/openai/v1")], "high");
-    }
-
-    #[test]
-    fn model_filter_keeps_order() {
-        let all: Vec<String> = ["claude-haiku-5-5", "claude-opus-5-5", "gpt-5-mini"].map(String::from).to_vec();
-        assert_eq!(filter_models(&all, "CLAUDE"), vec!["claude-haiku-5-5", "claude-opus-5-5"]);
-        assert_eq!(filter_models(&all, "").len(), 3);
-        assert!(filter_models(&all, "llama").is_empty());
     }
 
     #[test]
@@ -2171,9 +1982,9 @@ mod tests {
     #[test]
     fn notes_for_model_lists() {
         let ok = ModelList { id: 1, models: Ok(vec!["a".into(), "b".into()]), ms: 120 };
-        assert_eq!(models_note(&ok), ("✓ 2 models · 120 ms".into(), Tone::Ok));
+        assert_eq!(models_note(&ok), ("✓ Connected · 2 models · 120 ms".into(), Tone::Ok));
         let none = ModelList { id: 1, models: Ok(vec![]), ms: 5 };
-        assert_eq!(models_note(&none), ("✓ Connected in 5 ms, no models listed".into(), Tone::Ok));
+        assert_eq!(models_note(&none), ("✓ Connected in 5 ms, no models listed: type the model id".into(), Tone::Ok));
         let bad = ModelList { id: 1, models: Err("HTTP 401: invalid key".into()), ms: 5 };
         assert_eq!(models_note(&bad), ("HTTP 401: invalid key".into(), Tone::Bad));
     }
@@ -2193,14 +2004,5 @@ mod tests {
         assert_eq!(engine_line(VoiceEngine::NotDownloaded { mb: 115 }).0, "115 MB download on first use");
         assert_eq!(engine_line(VoiceEngine::Downloading { percent: 40 }).0, "Downloading… 40%");
         assert_eq!(engine_line(VoiceEngine::Unknown).1, Tone::Muted);
-    }
-
-    #[test]
-    fn probe_signature_tracks_endpoints_and_keys() {
-        let a = Settings { base_url: "https://x/v1".into(), ..Default::default() };
-        let b = Settings { new_key: Some("k".into()), ..a.clone() };
-        let c = Settings { model: "other".into(), ..a.clone() };
-        assert_ne!(signature(&a), signature(&b));
-        assert_eq!(signature(&a), signature(&c));
     }
 }
