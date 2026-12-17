@@ -68,11 +68,9 @@ pub enum FaceCmd {
     /// What the microphone is doing: the chat's mic button and status follow it. Answers every
     /// [`FaceEvent::VoiceStart`] and [`FaceEvent::VoiceStop`] (with [`Mic::Off`] when nothing was started).
     Mic(Mic),
-    /// The wake word (or the user starting to talk) opened the mic: show the quick bar listening, hands-free.
-    /// The app follows with [`FaceCmd::Mic`] as for any take.
+    /// The wake word (or the user starting to talk) opened the mic. Nothing opens: the chat, if it is open, says
+    /// "Listening…"; otherwise Foxy listens from the screen edge once [`FaceCmd::Mic`] says so.
     WakeUp,
-    /// The running task waits while the user talks to Foxy ("Paused — listening…"), or goes on.
-    Paused(bool),
     /// A short voice status line shown in the chat for a few seconds ("I didn't hear anything"), or the download
     /// progress while [`Mic::Transcribing`].
     MicNote(String),
@@ -233,6 +231,12 @@ pub enum VoiceEngine {
 /// Callable from any thread; set it a few times a second while listening.
 pub fn set_mic_level(level: f32) {
     popup::set_level(level);
+}
+
+/// The chat (quick bar or full chat) is on screen, so a voice take shows there; otherwise Foxy listens from the
+/// screen edge and his bubble answers. Callable from any thread.
+pub fn chat_open() -> bool {
+    popup::chat_open()
 }
 
 struct Inner {

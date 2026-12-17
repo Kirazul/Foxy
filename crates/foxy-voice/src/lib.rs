@@ -16,7 +16,7 @@ mod wav;
 use anyhow::Result;
 
 pub use capture::{Meter, Recorder};
-pub use endpoint::{EndOfSpeech, MAX_TAKE, NOTHING_AFTER, PAUSE, Verdict};
+pub use endpoint::{EndOfSpeech, MAX_TAKE, NOTHING_AFTER, PAUSE_LONG, PAUSE_SHORT, Verdict, pause_after};
 
 /// Sample rate of everything Foxy records.
 pub const SAMPLE_RATE: u32 = 16_000;

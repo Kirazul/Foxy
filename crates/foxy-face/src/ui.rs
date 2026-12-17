@@ -182,10 +182,9 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::CancelApproval(id) => card::cancel(id),
         FaceCmd::ShowPopup => popup::show(false),
         FaceCmd::HidePopup => popup::hide(false),
-        FaceCmd::Mic(m) => popup::set_mic(m),
+        FaceCmd::Mic(m) => mic(m),
         FaceCmd::MicNote(note) => popup::set_note(&note),
-        FaceCmd::WakeUp => popup::wake_up(),
-        FaceCmd::Paused(on) => popup::set_paused(on),
+        FaceCmd::WakeUp => popup::listen(),
         FaceCmd::VoiceEngine(e) => settings::voice_engine(e),
         FaceCmd::SetInput(text) => popup::set_input(&text),
         FaceCmd::SendInput => popup::send_input(),
@@ -215,6 +214,25 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::Quit => quit(),
     }
     sync_anchor();
+}
+
+/// The mic changed. The chat always follows it. With the chat closed, Foxy listens from the screen edge instead:
+/// he peeks in with his ears up and his bubble shows "Listening…" with the level, then a short wait while the
+/// words become text; if nothing came of the take (and no task keeps him there), he leaves again.
+fn mic(m: crate::Mic) {
+    use crate::Mic;
+    popup::set_mic(m);
+    match m {
+        Mic::Listening if !popup::is_visible() => {
+            overlay::enter(None);
+            overlay::pose(foxy_core::Pose::Curious);
+            bubble::listening();
+        }
+        Mic::Transcribing if bubble::in_voice() => bubble::transcribing(),
+        // (`end_voice` clears the bubble's "Listening…" and says whether it was still there.)
+        Mic::Off if bubble::end_voice() && !popup::is_busy() => overlay::leave(),
+        _ => {}
+    }
 }
 
 /// Register a new global shortcut; the tray tooltip follows, and Settings shows why if the combo is taken.
