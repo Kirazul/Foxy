@@ -211,6 +211,21 @@ pub fn force_foreground(hwnd: HWND, focus: Option<HWND>) {
             if attached {
                 let _ = AttachThreadInput(me, fg_thread, false);
             }
+            if GetForegroundWindow() != hwnd {
+                // Last resort: Windows lets the process that sent the latest input take the foreground. A tap of
+                // Alt (tagged as Foxy's, so the take-over watch ignores it; Alt alone types nothing) unlocks it.
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_MENU,
+                };
+                let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT { wVk: VK_MENU, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: foxy_core::INPUT_TAG },
+                    },
+                };
+                SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
         let _ = SetFocus(Some(focus.unwrap_or(hwnd)));
     }
