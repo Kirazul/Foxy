@@ -41,7 +41,18 @@ pub fn schema() -> Value {
         tool("focus_window", "Bring a window to the front by (part of) its title.", json!({
             "title": { "type": "string" }
         }), &["title"]),
-        tool("read_text", "Read all text in the foreground window with OCR (for canvases, games, images).", json!({}), &[]),
+        tool("set_value", "Set a slider (volume, seek bar, zoom, brightness…) to a level, or replace a text field's whole \
+            text, by element id: no dragging, and it works on hidden elements (e.g. YouTube's Volume). For a slider give \
+            a number in its range, shown as level=value[min..max] (a time like \"1:30\" means 90 seconds). Foxy reports \
+            the new level.", json!({
+            "id": { "type": "integer" },
+            "value": { "type": "string" }
+        }), &["id", "value"]),
+        tool("read_text", "Read the text of the foreground window: a web page's or document's whole text, including \
+            what is scrolled out of view (fast, exact), else OCR of the visible pixels (canvases, games, images). \
+            Long pages come in parts: pass the offset it gives to read on.", json!({
+            "offset": { "type": "integer", "description": "character to start from (default 0)" }
+        }), &[]),
         tool("see_screen", "Attach a screenshot of the foreground window to the next screen, to look at what the \
             element table can't show (canvases, games, images, layout, colours).", json!({}), &[]),
         tool("wait", "Wait for something: a number of seconds, or (better) until some text appears on screen, e.g. \
@@ -68,6 +79,7 @@ mod tests {
         let s = super::schema();
         let names: Vec<&str> = s.as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"click") && names.contains(&"done") && names.contains(&"see_screen"));
+        assert!(names.contains(&"set_value") && names.contains(&"read_text"));
         for t in s.as_array().unwrap() {
             assert_eq!(t["function"]["parameters"]["type"], "object");
         }

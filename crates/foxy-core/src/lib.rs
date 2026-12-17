@@ -120,6 +120,25 @@ pub struct Element {
     pub automation_id: String,
     /// UIA RuntimeId joined with '.', used to re-find the element.
     pub runtime_id: String,
+    /// Checkbox, switch or toggle button state: Some(true) on, Some(false) off (None: not a toggle, or mixed).
+    pub checked: Option<bool>,
+    /// A drop-down, menu or tree node that is open right now.
+    pub expanded: bool,
+    /// The selected tab, list item or radio button.
+    pub selected: bool,
+    /// Current position of a slider, progress bar or seek bar.
+    pub level: Option<Level>,
+    /// No area on screen (e.g. YouTube's volume slider before hovering): it can't be clicked, but its value can be
+    /// read and set.
+    pub hidden: bool,
+}
+
+/// A range value: where a slider or progress bar is between its minimum and maximum.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Level {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
 }
 
 /// What the model sees: the foreground window as a compact element table.
@@ -137,11 +156,24 @@ pub struct Scene {
     pub cursor: (i32, i32),
     /// Elements that were not listed because of the size budget.
     pub omitted: usize,
+    /// Elements scrolled out of view above and below the window (web pages, long lists): scrolling shows them.
+    pub above: usize,
+    pub below: usize,
 }
 
 impl Scene {
     pub fn element(&self, id: u32) -> Option<&Element> {
         self.elements.iter().find(|e| e.id == id)
+    }
+
+    /// The address of the web page in front, when the window is a browser (the visible document's URL).
+    pub fn page_url(&self) -> Option<&str> {
+        self.elements
+            .iter()
+            .filter(|e| e.role == "document" && !e.hidden)
+            .filter(|e| e.value.as_deref().is_some_and(|v| v.starts_with("http")))
+            .max_by_key(|e| e.rect.w as i64 * e.rect.h as i64)
+            .and_then(|e| e.value.as_deref())
     }
 
     /// The compact text table given to the model.
@@ -152,30 +184,55 @@ impl Scene {
             self.screen.w, self.screen.h, self.cursor.0, self.cursor.1, clip(&self.window_title, 120), self.process,
             self.window_rect.x, self.window_rect.y, self.window_rect.w, self.window_rect.h
         ));
+        let page = self.page_url().map(origin);
         for e in &self.elements {
             s.push_str(&format!("#{} {}", e.id, e.role));
             if !e.name.is_empty() {
                 s.push_str(&format!(" \"{}\"", clip(&e.name, 80)));
             }
             if let Some(v) = e.value.as_deref().filter(|v| !v.is_empty()) {
-                s.push_str(&format!(" value=\"{}\"", if e.password { "•••".into() } else { clip(v, 90) }));
+                let v = if e.password {
+                    "•••".into()
+                } else if e.role == "link" {
+                    clip(&short_url(v, page), 70)
+                } else {
+                    clip(v, 90)
+                };
+                s.push_str(&format!(" value=\"{v}\""));
             }
-            // The centre is all the model needs to click; full rectangles cost ~40% more tokens.
-            let (cx, cy) = e.rect.center();
-            s.push_str(&format!(" @{cx},{cy}"));
-            if e.focused {
-                s.push_str(" focused");
+            if let Some(l) = e.level {
+                s.push_str(&format!(" level={}[{}..{}]", num(l.value), num(l.min), num(l.max)));
             }
-            if !e.enabled {
-                s.push_str(" disabled");
+            if e.hidden {
+                s.push_str(" hidden");
+            } else {
+                // The centre is all the model needs to click; full rectangles cost ~40% more tokens.
+                let (cx, cy) = e.rect.center();
+                s.push_str(&format!(" @{cx},{cy}"));
             }
-            if e.password {
-                s.push_str(" password");
+            for (on, flag) in [
+                (e.checked == Some(true), " on"),
+                (e.checked == Some(false), " off"),
+                (e.expanded, " expanded"),
+                (e.selected, " selected"),
+                (e.focused, " focused"),
+                (!e.enabled, " disabled"),
+                (e.password, " password"),
+            ] {
+                if on {
+                    s.push_str(flag);
+                }
             }
             s.push('\n');
         }
         if self.omitted > 0 {
             s.push_str(&format!("({} more elements not listed)\n", self.omitted));
+        }
+        if self.above + self.below > 0 {
+            s.push_str(&format!(
+                "(scrolled out of view: {} elements above, {} below; scroll to reach them)\n",
+                self.above, self.below
+            ));
         }
         if !self.other_windows.is_empty() {
             s.push_str("other windows: ");
@@ -196,10 +253,37 @@ impl Scene {
             e.role.hash(&mut h);
             e.name.hash(&mut h);
             e.value.hash(&mut h);
+            e.level.map(|l| l.value.to_bits()).hash(&mut h);
+            (e.checked, e.expanded, e.selected).hash(&mut h);
             (e.rect.x, e.rect.y, e.rect.w, e.rect.h, e.focused, e.enabled).hash(&mut h);
         }
         h.finish()
     }
+}
+
+/// A number without useless decimals: 40, 2.5, 0.33.
+fn num(v: f64) -> String {
+    let r = (v * 100.0).round() / 100.0;
+    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r}") }
+}
+
+/// `https://www.example.com/a?b` -> `www.example.com`: the part of a URL that names the site.
+fn origin(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// A link target as short as it can be while staying unambiguous: no scheme, and only the path when it is on
+/// the page's own site.
+fn short_url(url: &str, page_origin: Option<&str>) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    if let Some(o) = page_origin
+        && let Some(path) = rest.strip_prefix(o)
+        && (path.is_empty() || path.starts_with(['/', '?', '#']))
+    {
+        return if path.is_empty() { "/".into() } else { path.into() };
+    }
+    rest.strip_prefix("www.").unwrap_or(rest).to_string()
 }
 
 /// Cut a string to at most `n` characters, adding an ellipsis.
@@ -268,6 +352,64 @@ mod tests {
     }
 
     #[test]
+    fn scene_text_shows_states_levels_and_hidden_elements() {
+        let mut s = Scene::default();
+        let el = |id: u32, role: &str, name: &str| Element {
+            id,
+            role: role.into(),
+            name: name.into(),
+            enabled: true,
+            rect: Rect::new(0, 0, 10, 10),
+            ..Default::default()
+        };
+        s.elements.push(Element {
+            value: Some("40% volume".into()),
+            level: Some(Level { value: 40.0, min: 0.0, max: 100.0 }),
+            hidden: true,
+            ..el(1, "slider", "Volume")
+        });
+        s.elements.push(Element { checked: Some(true), ..el(2, "checkbox", "Autoplay") });
+        s.elements.push(Element { expanded: true, ..el(3, "combobox", "Language") });
+        s.elements.push(Element { selected: true, checked: Some(false), ..el(4, "tabitem", "Home") });
+        s.below = 12;
+        let t = s.to_text();
+        assert!(t.contains("#1 slider \"Volume\" value=\"40% volume\" level=40[0..100] hidden\n"), "{t}");
+        assert!(t.contains("#2 checkbox \"Autoplay\" @5,5 on\n"));
+        assert!(t.contains("#3 combobox \"Language\" @5,5 expanded\n"));
+        assert!(t.contains("#4 tabitem \"Home\" @5,5 off selected\n"));
+        assert!(t.contains("0 elements above, 12 below"));
+    }
+
+    #[test]
+    fn link_targets_are_shortened_against_the_page() {
+        let mut s = Scene::default();
+        s.elements.push(Element {
+            id: 1,
+            role: "document".into(),
+            value: Some("https://www.youtube.com/watch?v=abc".into()),
+            rect: Rect::new(0, 0, 100, 100),
+            ..Default::default()
+        });
+        let link = |id: u32, url: &str| Element {
+            id,
+            role: "link".into(),
+            name: "x".into(),
+            value: Some(url.into()),
+            ..Default::default()
+        };
+        s.elements.push(link(2, "https://www.youtube.com/watch?v=xyz"));
+        s.elements.push(link(3, "https://www.google.com/search?q=a"));
+        s.elements.push(link(4, "https://www.youtube.com.evil.example/"));
+        assert_eq!(s.page_url(), Some("https://www.youtube.com/watch?v=abc"));
+        let t = s.to_text();
+        assert!(t.contains("#2 link \"x\" value=\"/watch?v=xyz\""), "{t}");
+        assert!(t.contains("#3 link \"x\" value=\"google.com/search?q=a\""));
+        assert!(t.contains("#4 link \"x\" value=\"youtube.com.evil.example/\""), "other sites keep their host");
+        assert_eq!(num(2.0), "2");
+        assert_eq!(num(0.333), "0.33");
+    }
+
+    #[test]
     fn fingerprint_changes_with_content() {
         let mut a = Scene::default();
         a.elements.push(Element { id: 1, role: "button".into(), name: "OK".into(), ..Default::default() });
@@ -275,6 +417,9 @@ mod tests {
         assert_eq!(a.fingerprint(), b.fingerprint());
         b.elements[0].name = "Cancel".into();
         assert_ne!(a.fingerprint(), b.fingerprint());
+        let mut c = a.clone();
+        c.elements[0].checked = Some(true);
+        assert_ne!(a.fingerprint(), c.fingerprint(), "a toggle flipping is a change");
     }
 
     #[test]

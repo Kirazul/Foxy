@@ -5,6 +5,8 @@
 //! - [`list_windows`] / [`target_window`] describe the top-level windows.
 //! - [`screenshot_png`] captures pixels with the mouse cursor drawn in, so the model sees the mouse.
 //! - [`ocr`] reads text from pixels with the built-in Windows.Media.Ocr engine.
+//! - [`Eyes::set_value`], [`Eyes::focus`], [`Eyes::invoke`] and [`Eyes::text`] act on or read one element of the
+//!   latest snapshot through UI Automation patterns, without the mouse (sliders, hidden controls, page text).
 //!
 //! All coordinates are physical pixels on the virtual desktop (the app is per-monitor DPI aware v2).
 
@@ -18,5 +20,5 @@ mod win;
 
 pub use capture::screenshot_png;
 pub use ocr::{OcrLine, ocr};
-pub use uia::{Eyes, SnapshotOptions};
+pub use uia::{Eyes, SnapshotOptions, parse_number};
 pub use win::{WindowInfo, list_windows, target_window, virtual_screen};

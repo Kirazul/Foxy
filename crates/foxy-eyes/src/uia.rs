@@ -1,27 +1,37 @@
 //! UI Automation snapshots of one window, read in a single cross-process call.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
-use foxy_core::{Element, Scene};
+use anyhow::{Context, Result, anyhow, bail};
+use foxy_core::{Element, Level, Scene};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
-use windows::Win32::System::Variant::{VARIANT, VT_ARRAY, VT_BSTR, VT_I4, VariantClear};
+use windows::Win32::System::Ole::{
+    SafeArrayAccessData, SafeArrayCreateVector, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData,
+};
+use windows::Win32::System::Variant::{VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_R8, VariantClear};
 use windows::Win32::UI::Accessibility::{
-    AutomationElementMode_None, CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
-    IUIAutomationElement, TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
-    UIA_ControlTypePropertyId, UIA_HasKeyboardFocusPropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
-    UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_RuntimeIdPropertyId, UIA_ValueValuePropertyId,
+    AutomationElementMode_None, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
+    IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
+    IUIAutomationInvokePattern, IUIAutomationRangeValuePattern, IUIAutomationSelectionItemPattern,
+    IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree,
+    UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
+    UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId,
+    UIA_HeadingLevelPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
+    UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_RangeValueMaximumPropertyId,
+    UIA_RangeValueMinimumPropertyId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId, UIA_RuntimeIdPropertyId,
+    UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
+    UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetCursorPos, IsHungAppWindow, IsWindow, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETOBJECT,
 };
-use windows::core::{BOOL, Interface};
+use windows::core::{BOOL, BSTR, Interface};
 
 use crate::com::ensure_com;
 use crate::roles::{Kind, role};
-use crate::select::{Candidate, Ids, budget, keep, to_element};
+use crate::select::{Candidate, Ids, budget, clean_name, keep, repeats_parent, scrolled_away, to_element};
 use crate::win::{WindowInfo, class_name, hwnd, list_windows, target_window, virtual_screen, window_info};
 
 /// UIA's root object id for `WM_GETOBJECT`; asking for it switches Chromium's accessibility tree on.
@@ -31,6 +41,13 @@ const MAX_OTHER_WINDOWS: usize = 14;
 /// Guards against pathological trees.
 const MAX_DEPTH: usize = 64;
 const MAX_VISITED: usize = 20_000;
+/// Chromium may switch its accessibility tree off again when nobody seems to use it: nudge each widget again
+/// after this long.
+const RENUDGE_AFTER: Duration = Duration::from_secs(5);
+/// After waking a Chromium widget for the first time, how long to wait at most for its web page to show up.
+const WAKE_WAIT: Duration = Duration::from_millis(600);
+/// UIA `HeadingLevel_None`; levels 1-9 are the next ids.
+const HEADING_LEVEL_NONE: i32 = 80050;
 
 /// Options for [`Eyes::snapshot`].
 #[derive(Clone, Copy, Debug)]
@@ -53,7 +70,10 @@ pub struct Eyes {
     request: IUIAutomationCacheRequest,
     ids: Ids,
     revision: u64,
-    nudged: HashSet<isize>,
+    /// Chromium render widgets already asked for their accessibility tree, and when.
+    nudged: HashMap<isize, Instant>,
+    /// The window of the latest snapshot: element actions look for the element there.
+    window: isize,
 }
 
 impl Eyes {
@@ -71,7 +91,7 @@ impl Eyes {
             }
         }
         let request = build_request(&automation).context("could not set up the UI Automation cache request")?;
-        Ok(Eyes { automation, request, ids: Ids::default(), revision: 0, nudged: HashSet::new() })
+        Ok(Eyes { automation, request, ids: Ids::default(), revision: 0, nudged: HashMap::new(), window: 0 })
     }
 
     /// Snapshot of the target window (see [`target_window`]).
@@ -101,14 +121,24 @@ impl Eyes {
         if w.minimized {
             return Ok(self.note_scene(w, "window is minimized"));
         }
-        self.nudge_chromium(h);
-
-        // SAFETY: the request was built by this automation object; the handle is a top-level window.
-        let root = unsafe { self.automation.ElementFromHandleBuildCache(h, &self.request) }
-            .with_context(|| format!("UI Automation could not read \"{}\" ({})", w.title, w.process))?;
-        let mut cands = Vec::with_capacity(512);
-        let mut visited = 0usize;
-        walk(&root, 0, &mut visited, &mut cands);
+        let woke = self.nudge_chromium(h);
+        let mut cands = self.read_tree(h, &w)?;
+        // A Chromium page woken just now builds its tree in the background: wait for it rather than showing the
+        // model a browser with no page in it.
+        let started = Instant::now();
+        while woke && !cands.iter().any(|c| c.role == "document") && started.elapsed() < WAKE_WAIT {
+            std::thread::sleep(Duration::from_millis(100));
+            cands = self.read_tree(h, &w)?;
+        }
+        self.window = w.hwnd;
+        let (mut above, mut below) = (0, 0);
+        for c in &cands {
+            match scrolled_away(c, &w.rect) {
+                -1 => above += 1,
+                1 => below += 1,
+                _ => {}
+            }
+        }
         cands.retain(|c| keep(c, &w.rect));
 
         let (picked, omitted) = budget(&cands, opts.max_elements);
@@ -126,7 +156,20 @@ impl Eyes {
         let mut scene = self.base_scene(w);
         scene.elements = elements;
         scene.omitted = omitted;
+        scene.above = above;
+        scene.below = below;
         Ok(scene)
+    }
+
+    /// Every element of the window's tree in reading order, in one cross-process call.
+    fn read_tree(&self, h: HWND, w: &WindowInfo) -> Result<Vec<Candidate>> {
+        // SAFETY: the request was built by this automation object; the handle is a top-level window.
+        let root = unsafe { self.automation.ElementFromHandleBuildCache(h, &self.request) }
+            .with_context(|| format!("UI Automation could not read \"{}\" ({})", w.title, w.process))?;
+        let mut cands = Vec::with_capacity(512);
+        let mut visited = 0usize;
+        walk(&root, ("", ""), 0, &mut visited, &mut cands);
+        Ok(cands)
     }
 
     /// Scene with window info and no tree, e.g. for a hung window.
@@ -163,14 +206,19 @@ impl Eyes {
             other_windows,
             screen: virtual_screen(),
             cursor: cursor_pos(),
-            omitted: 0,
+            ..Default::default()
         }
     }
 
-    /// Chromium and Electron build their accessibility tree only when asked: ask once per render widget.
-    fn nudge_chromium(&mut self, top: HWND) {
+    /// Chromium and Electron build their accessibility tree only when asked: ask each render widget, again every
+    /// few seconds in case it switched the tree off. True when a widget was asked for the first time.
+    fn nudge_chromium(&mut self, top: HWND) -> bool {
+        let mut woke = false;
         for child in chromium_widgets(top) {
-            if self.nudged.insert(child.0 as isize) {
+            let key = child.0 as isize;
+            let due = self.nudged.get(&key).is_none_or(|t| t.elapsed() >= RENUDGE_AFTER);
+            if due {
+                woke |= self.nudged.insert(key, Instant::now()).is_none();
                 let mut result = 0usize;
                 // SAFETY: WM_GETOBJECT with plain integer arguments; the timeout bounds the wait.
                 unsafe {
@@ -189,11 +237,154 @@ impl Eyes {
         if self.nudged.len() > 1024 {
             self.nudged.clear();
         }
+        woke
+    }
+
+    /// The live UIA element behind an element of the latest scene, found again by its RuntimeId.
+    fn live(&self, e: &Element) -> Result<IUIAutomationElement> {
+        if e.runtime_id.is_empty() {
+            bail!("element #{} can't be found again (it has no UI Automation id)", e.id);
+        }
+        let condition = runtime_id_variant(&e.runtime_id)
+            // SAFETY: plain COM call; the VARIANT is valid for the call and cleared afterwards.
+            .and_then(|mut v| {
+                let c = unsafe { self.automation.CreatePropertyCondition(UIA_RuntimeIdPropertyId, &v) };
+                clear(&mut v);
+                c.map_err(Into::into)
+            })?;
+        // A cache request filtered on the RuntimeId: UI Automation searches inside the app's process in one call,
+        // which is far faster than FindFirst asking the app node by node.
+        // SAFETY: plain COM calls on live interfaces.
+        unsafe {
+            let request = self.automation.CreateCacheRequest()?;
+            request.SetTreeScope(TreeScope_Subtree)?;
+            request.SetTreeFilter(&condition)?;
+            let root = self.automation.ElementFromHandleBuildCache(hwnd(self.window), &request)?;
+            let found = root.GetCachedChildren().and_then(|c| c.GetElement(0));
+            found.map_err(|_| anyhow!("element #{} is no longer on screen", e.id))
+        }
+    }
+
+    /// Sets a slider, progress-style control or text field to `value` through UI Automation, without the mouse:
+    /// a number (also "40%", "2,5" or "1:30" for 90 seconds) for a slider, any text for a field. Returns how.
+    pub fn set_value(&self, e: &Element, value: &str) -> Result<String> {
+        let el = self.live(e)?;
+        // SAFETY: plain COM calls on a live element; patterns are only used when the element provides them.
+        unsafe {
+            if let Ok(range) = el.GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId) {
+                let n = parse_number(value).ok_or_else(|| anyhow!("\"{value}\" is not a number for slider #{}", e.id))?;
+                range.SetValue(n).map_err(|err| anyhow!("the slider refused the value: {}", err.message()))?;
+                return Ok(format!("set #{} to {n}", e.id));
+            }
+            if let Ok(field) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+                field.SetValue(&BSTR::from(value)).map_err(|err| anyhow!("the field refused the value: {}", err.message()))?;
+                return Ok(format!("set the text of #{}", e.id));
+            }
+        }
+        bail!("element #{} has no value that can be set", e.id)
+    }
+
+    /// The current level of a slider or progress bar, read live.
+    pub fn level(&self, e: &Element) -> Result<Option<Level>> {
+        let el = self.live(e)?;
+        // SAFETY: reading current properties of a live element.
+        unsafe {
+            let get = |p| el.GetCurrentPropertyValue(p).ok().and_then(|mut v| {
+                let n = variant_f64(&v);
+                clear(&mut v);
+                n
+            });
+            let (value, min, max) =
+                (get(UIA_RangeValueValuePropertyId), get(UIA_RangeValueMinimumPropertyId), get(UIA_RangeValueMaximumPropertyId));
+            Ok(match (value, min, max) {
+                (Some(value), Some(min), Some(max)) if max > min => Some(Level { value, min, max }),
+                _ => None,
+            })
+        }
+    }
+
+    /// Gives an element the keyboard focus through UI Automation (works on hidden elements too).
+    pub fn focus(&self, e: &Element) -> Result<()> {
+        // SAFETY: plain COM call on a live element.
+        unsafe { self.live(e)?.SetFocus() }.map_err(|err| anyhow!("could not focus #{}: {}", e.id, err.message()))
+    }
+
+    /// Activates an element through UI Automation, for elements the mouse can't reach (no area on screen): invoke,
+    /// else toggle, select, or open/close. Returns what was done.
+    pub fn invoke(&self, e: &Element) -> Result<String> {
+        let el = self.live(e)?;
+        // SAFETY: plain COM calls on a live element; patterns are only used when the element provides them.
+        unsafe {
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                p.Invoke()?;
+                return Ok("invoked".into());
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+                p.Toggle()?;
+                return Ok("toggled".into());
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId) {
+                p.Select()?;
+                return Ok("selected".into());
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId) {
+                if p.CurrentExpandCollapseState()? == ExpandCollapseState_Collapsed {
+                    p.Expand()?;
+                    return Ok("expanded".into());
+                }
+                p.Collapse()?;
+                return Ok("collapsed".into());
+            }
+        }
+        bail!("element #{} can't be activated without the mouse", e.id)
+    }
+
+    /// The whole text of a document (a web page, including what is scrolled out of view), at most `max` characters.
+    /// None when the element doesn't expose its text.
+    pub fn text(&self, e: &Element, max: usize) -> Result<Option<String>> {
+        let el = self.live(e)?;
+        // SAFETY: plain COM calls on a live element; the pattern is only used when provided.
+        unsafe {
+            let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) else { return Ok(None) };
+            let text = p.DocumentRange()?.GetText(max.min(i32::MAX as usize) as i32)?;
+            Ok(Some(String::from_utf16_lossy(&text)))
+        }
+    }
+}
+
+/// A number typed by a person or a model: "40", "40%", "2,5", "-3", or a time "1:30" / "1:02:03" in seconds.
+pub fn parse_number(s: &str) -> Option<f64> {
+    let t = s.trim().trim_end_matches('%').trim();
+    if t.contains(':') {
+        return t.split(':').try_fold(0.0, |acc, part| part.trim().parse::<u32>().ok().map(|n| acc * 60.0 + n as f64));
+    }
+    t.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+/// A RuntimeId string ("42.1.7") as the VARIANT (array of i32) a UIA property condition needs.
+fn runtime_id_variant(runtime_id: &str) -> Result<VARIANT> {
+    let ints: Vec<i32> =
+        runtime_id.split('.').map(str::parse).collect::<std::result::Result<_, _>>().context("bad runtime id")?;
+    // SAFETY: the array is created with exactly `ints.len()` i32 slots, filled while locked, then handed to the
+    // VARIANT, which owns it from then on (VariantClear frees it).
+    unsafe {
+        let psa = SafeArrayCreateVector(VT_I4, 0, ints.len() as u32);
+        if psa.is_null() {
+            bail!("out of memory");
+        }
+        let mut data: *mut core::ffi::c_void = std::ptr::null_mut();
+        SafeArrayAccessData(psa, &mut data)?;
+        std::ptr::copy_nonoverlapping(ints.as_ptr(), data as *mut i32, ints.len());
+        SafeArrayUnaccessData(psa)?;
+        let mut v = VARIANT::default();
+        (*v.Anonymous.Anonymous).vt = VARENUM(VT_ARRAY.0 | VT_I4.0);
+        (*v.Anonymous.Anonymous).Anonymous.parray = psa;
+        Ok(v)
     }
 }
 
 fn build_request(automation: &IUIAutomation) -> windows::core::Result<IUIAutomationCacheRequest> {
-    const PROPS: [UIA_PROPERTY_ID; 10] = [
+    const PROPS: [UIA_PROPERTY_ID; 18] = [
         UIA_NamePropertyId,
         UIA_ControlTypePropertyId,
         UIA_BoundingRectanglePropertyId,
@@ -204,6 +395,16 @@ fn build_request(automation: &IUIAutomation) -> windows::core::Result<IUIAutomat
         UIA_IsPasswordPropertyId,
         UIA_ValueValuePropertyId,
         UIA_RuntimeIdPropertyId,
+        // States and levels, so the model sees "on", "expanded", "Volume 40%" without a screenshot.
+        UIA_ToggleToggleStatePropertyId,
+        UIA_ExpandCollapseExpandCollapseStatePropertyId,
+        UIA_SelectionItemIsSelectedPropertyId,
+        UIA_RangeValueValuePropertyId,
+        UIA_RangeValueMinimumPropertyId,
+        UIA_RangeValueMaximumPropertyId,
+        // Web page structure: Chromium reports heading levels, Firefox only the ARIA role.
+        UIA_HeadingLevelPropertyId,
+        UIA_AriaRolePropertyId,
     ];
     // SAFETY: plain COM calls on live interfaces.
     unsafe {
@@ -221,8 +422,8 @@ fn build_request(automation: &IUIAutomation) -> windows::core::Result<IUIAutomat
 }
 
 /// Depth-first walk of the cached tree in reading order. Plumbing (scroll bars, title bars) is skipped with
-/// everything inside it.
-fn walk(el: &IUIAutomationElement, depth: usize, visited: &mut usize, out: &mut Vec<Candidate>) {
+/// everything inside it; a child that only repeats its parent's name is skipped, but not what is inside it.
+fn walk(el: &IUIAutomationElement, parent: (&str, &str), depth: usize, visited: &mut usize, out: &mut Vec<Candidate>) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -241,8 +442,11 @@ fn walk(el: &IUIAutomationElement, depth: usize, visited: &mut usize, out: &mut 
         if c.kind == Some(Kind::Internal) {
             continue;
         }
-        out.push(c);
-        walk(&child, depth + 1, visited, out);
+        let (name, role) = (clean_name(&c.name), c.role);
+        if !repeats_parent(&c, parent.0, parent.1) {
+            out.push(c);
+        }
+        walk(&child, (&name, role), depth + 1, visited, out);
     }
 }
 
@@ -264,7 +468,61 @@ fn read(el: &IUIAutomationElement) -> Candidate {
             password: el.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(false),
             automation_id: el.CachedAutomationId().map(|b| String::from_utf16_lossy(&b)).unwrap_or_default(),
             runtime_id: cached_runtime_id(el),
+            checked: match cached(el, UIA_ToggleToggleStatePropertyId, variant_i32) {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            },
+            expanded: cached(el, UIA_ExpandCollapseExpandCollapseStatePropertyId, variant_i32)
+                == Some(ExpandCollapseState_Expanded.0),
+            selected: cached(el, UIA_SelectionItemIsSelectedPropertyId, variant_bool) == Some(true),
+            level: match (
+                cached(el, UIA_RangeValueValuePropertyId, variant_f64),
+                cached(el, UIA_RangeValueMinimumPropertyId, variant_f64),
+                cached(el, UIA_RangeValueMaximumPropertyId, variant_f64),
+            ) {
+                // Chromium reports 0..0 for things that merely could have a range; only real ranges count.
+                (Some(value), Some(min), Some(max)) if max > min => Some(Level { value, min, max }),
+                _ => None,
+            },
+            heading: cached(el, UIA_HeadingLevelPropertyId, variant_i32).is_some_and(|l| l > HEADING_LEVEL_NONE)
+                || cached_string(el, UIA_AriaRolePropertyId) == "heading",
         }
+    }
+}
+
+/// A cached property read with `get`; None when absent or of another type (UIA's "not supported" marker).
+fn cached<T>(el: &IUIAutomationElement, prop: UIA_PROPERTY_ID, get: fn(&VARIANT) -> Option<T>) -> Option<T> {
+    // SAFETY: the VARIANT comes from UIA and is read by `get` according to its `vt`, then cleared.
+    unsafe {
+        let mut v = el.GetCachedPropertyValue(prop).ok()?;
+        let out = get(&v);
+        clear(&mut v);
+        out
+    }
+}
+
+fn variant_i32(v: &VARIANT) -> Option<i32> {
+    // SAFETY: the union is read only as the member its `vt` names.
+    unsafe {
+        let inner = &v.Anonymous.Anonymous;
+        (inner.vt == VT_I4).then(|| inner.Anonymous.lVal)
+    }
+}
+
+fn variant_f64(v: &VARIANT) -> Option<f64> {
+    // SAFETY: the union is read only as the member its `vt` names.
+    unsafe {
+        let inner = &v.Anonymous.Anonymous;
+        (inner.vt == VT_R8).then(|| inner.Anonymous.dblVal).filter(|n| n.is_finite())
+    }
+}
+
+fn variant_bool(v: &VARIANT) -> Option<bool> {
+    // SAFETY: the union is read only as the member its `vt` names.
+    unsafe {
+        let inner = &v.Anonymous.Anonymous;
+        (inner.vt == VT_BOOL).then(|| inner.Anonymous.boolVal.0 != 0)
     }
 }
 
@@ -332,5 +590,36 @@ fn cursor_pos() -> (i32, i32) {
     match unsafe { GetCursorPos(&mut p) } {
         Ok(()) => (p.x, p.y),
         Err(_) => (0, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_come_in_many_spellings() {
+        assert_eq!(parse_number("40"), Some(40.0));
+        assert_eq!(parse_number(" 40 % "), Some(40.0));
+        assert_eq!(parse_number("2,5"), Some(2.5));
+        assert_eq!(parse_number("-3"), Some(-3.0));
+        assert_eq!(parse_number("1:30"), Some(90.0));
+        assert_eq!(parse_number("1:02:03"), Some(3723.0));
+        assert_eq!(parse_number("loud"), None);
+        assert_eq!(parse_number("NaN"), None);
+        assert_eq!(parse_number("1:x"), None);
+    }
+
+    #[test]
+    fn runtime_ids_become_int_arrays() {
+        let mut v = runtime_id_variant("42.-1.7").unwrap();
+        // SAFETY: test reads back the VARIANT it just built.
+        unsafe {
+            let inner = &v.Anonymous.Anonymous;
+            assert_eq!(inner.vt.0, VT_ARRAY.0 | VT_I4.0);
+            assert_eq!(SafeArrayGetUBound(inner.Anonymous.parray, 1).unwrap(), 2);
+        }
+        clear(&mut v);
+        assert!(runtime_id_variant("4.x").is_err());
     }
 }

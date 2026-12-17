@@ -6,7 +6,7 @@
 mod risk;
 mod takeover;
 
-pub use risk::{Verdict, classify_click, classify_keys, classify_launch, classify_type};
+pub use risk::{Verdict, classify_click, classify_keys, classify_launch, classify_set_value, classify_type};
 pub use takeover::Takeover;
 
 /// Full access mode (`FOXY_FULL_ACCESS=1`): actions that would need approval run without asking (they are still
