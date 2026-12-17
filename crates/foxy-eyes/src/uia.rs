@@ -13,15 +13,16 @@ use windows::Win32::System::Ole::{
 use windows::Win32::System::Variant::{VARENUM, VARIANT, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_R8, VariantClear};
 use windows::Win32::UI::Accessibility::{
     AutomationElementMode_None, CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
-    IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationRangeValuePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree,
+    IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationElement3,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationRangeValuePattern,
+    IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern, IUIAutomationTextPattern,
+    IUIAutomationTogglePattern, IUIAutomationValuePattern, ToggleState_Off, ToggleState_On, TreeScope_Subtree,
     UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
     UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId,
     UIA_HeadingLevelPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
     UIA_IsPasswordPropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_RangeValueMaximumPropertyId,
-    UIA_RangeValueMinimumPropertyId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId, UIA_RuntimeIdPropertyId,
-    UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
+    UIA_PATTERN_ID, UIA_RangeValueMinimumPropertyId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
+    UIA_RuntimeIdPropertyId, UIA_ScrollItemPatternId, UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId,
     UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -29,9 +30,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, BSTR, Interface};
 
+use crate::act::{Action, Check, value_check};
 use crate::com::ensure_com;
+use crate::ground::{OCR_ROLE, uncovered};
+use crate::ocr::OcrLine;
 use crate::roles::{Kind, role};
-use crate::select::{Candidate, Ids, budget, clean_name, keep, repeats_parent, scrolled_away, to_element};
+use crate::select::{
+    Candidate, Ids, budget, clean_name, collapse_tabs, is_browser, keep, repeats_parent, scrolled_away, to_element,
+};
 use crate::win::{WindowInfo, class_name, hwnd, list_windows, target_window, virtual_screen, window_info};
 
 /// UIA's root object id for `WM_GETOBJECT`; asking for it switches Chromium's accessibility tree on.
@@ -74,6 +80,8 @@ pub struct Eyes {
     nudged: HashMap<isize, Instant>,
     /// The window of the latest snapshot: element actions look for the element there.
     window: isize,
+    /// Fold a browser's many background tabs into one note line (on by default).
+    collapse_tabs: bool,
 }
 
 impl Eyes {
@@ -91,7 +99,21 @@ impl Eyes {
             }
         }
         let request = build_request(&automation).context("could not set up the UI Automation cache request")?;
-        Ok(Eyes { automation, request, ids: Ids::default(), revision: 0, nudged: HashMap::new(), window: 0 })
+        Ok(Eyes {
+            automation,
+            request,
+            ids: Ids::default(),
+            revision: 0,
+            nudged: HashMap::new(),
+            window: 0,
+            collapse_tabs: true,
+        })
+    }
+
+    /// Whether a browser's background tabs are folded into one note line when there are many (default: yes). Off,
+    /// every tab is listed with an id, e.g. to click one.
+    pub fn set_collapse_tabs(&mut self, on: bool) {
+        self.collapse_tabs = on;
     }
 
     /// Snapshot of the target window (see [`target_window`]).
@@ -140,16 +162,21 @@ impl Eyes {
             }
         }
         cands.retain(|c| keep(c, &w.rect));
+        let tabs_note = if self.collapse_tabs && is_browser(&w.process) { collapse_tabs(&mut cands) } else { None };
 
         let (picked, omitted) = budget(&cands, opts.max_elements);
         self.ids.begin(w.hwnd);
-        let elements: Vec<Element> = picked
+        let mut elements: Vec<Element> = picked
             .iter()
             .map(|&i| {
                 let id = self.ids.id(&cands[i]);
                 to_element(&cands[i], id)
             })
             .collect();
+        if let Some(note) = tabs_note {
+            // A note, not an element: id 0 and no area, so nothing can act on it.
+            elements.push(Element { id: 0, role: "note".into(), name: note, enabled: true, hidden: true, ..Default::default() });
+        }
         let live: Vec<u32> = elements.iter().map(|e| e.id).collect();
         self.ids.prune(&live);
 
@@ -168,7 +195,7 @@ impl Eyes {
             .with_context(|| format!("UI Automation could not read \"{}\" ({})", w.title, w.process))?;
         let mut cands = Vec::with_capacity(512);
         let mut visited = 0usize;
-        walk(&root, ("", ""), 0, &mut visited, &mut cands);
+        walk(&root, ("", ""), false, 0, &mut visited, &mut cands);
         Ok(cands)
     }
 
@@ -350,6 +377,160 @@ impl Eyes {
             Ok(Some(String::from_utf16_lossy(&text)))
         }
     }
+
+    /// Adds the OCR lines the UI Automation tree misses to `scene` (see `ground`), as elements with the role
+    /// [`OCR_ROLE`] and their own ids. Call it right after the snapshot it extends, with lines read from the same
+    /// window. Returns how many were added.
+    pub fn add_ocr(&mut self, scene: &mut Scene, lines: &[OcrLine]) -> usize {
+        let new: Vec<Element> = uncovered(scene, lines)
+            .into_iter()
+            .map(|l| {
+                let c = Candidate { role: OCR_ROLE, name: l.text.trim().to_string(), rect: l.rect, enabled: true, ..Default::default() };
+                to_element(&c, self.ids.id(&c))
+            })
+            .collect();
+        let added = new.len();
+        scene.elements.extend(new);
+        added
+    }
+
+    /// The accessibility actions element `e` offers right now (see [`Eyes::perform`]).
+    pub fn actions(&self, e: &Element) -> Result<Vec<Action>> {
+        let el = self.live(e)?;
+        let has = |id: UIA_PATTERN_ID| {
+            // SAFETY: plain COM call on a live element.
+            unsafe { el.GetCurrentPattern(id) }.is_ok_and(|p| !p.as_raw().is_null())
+        };
+        let expandable = has(UIA_ExpandCollapsePatternId);
+        Ok(Action::ALL
+            .into_iter()
+            .filter(|a| match a {
+                Action::Invoke => has(UIA_InvokePatternId),
+                Action::Toggle => has(UIA_TogglePatternId),
+                Action::Select => has(UIA_SelectionItemPatternId),
+                Action::Expand | Action::Collapse => expandable,
+                Action::ScrollIntoView => has(UIA_ScrollItemPatternId),
+                Action::Focus => e.enabled,
+                Action::ContextMenu => el.cast::<IUIAutomationElement3>().is_ok(),
+            })
+            .collect())
+    }
+
+    /// Does `action` on element `e` through UI Automation (no mouse, works on covered or background windows when
+    /// the app allows it), then reads the new state back. Returns what was done and how it was checked.
+    pub fn perform(&self, e: &Element, action: Action) -> Result<(String, Check)> {
+        let el = self.live(e)?;
+        let unasserted = || Check::Unverified("accessibility action unasserted".into());
+        let missing = || anyhow!("element #{} doesn't support \"{}\"", e.id, action.name());
+        // SAFETY: plain COM calls on a live element; each pattern is used only when the element provides it.
+        unsafe {
+            match action {
+                Action::Invoke => {
+                    let p = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).map_err(|_| missing())?;
+                    p.Invoke()?;
+                    Ok(("invoked".into(), unasserted()))
+                }
+                Action::Toggle => {
+                    let p = el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).map_err(|_| missing())?;
+                    let before = p.CurrentToggleState().ok();
+                    p.Toggle()?;
+                    let check = match (before, p.CurrentToggleState().ok()) {
+                        (Some(b), Some(a)) if a != b => Check::Verified(format!("now {}", toggle_word(a.0))),
+                        (_, Some(a)) => Check::Unverified(format!("still {}", toggle_word(a.0))),
+                        _ => unasserted(),
+                    };
+                    Ok(("toggled".into(), check))
+                }
+                Action::Select => {
+                    let p = el
+                        .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                        .map_err(|_| missing())?;
+                    p.Select()?;
+                    let check = match p.CurrentIsSelected() {
+                        Ok(b) if b.as_bool() => Check::Verified("now selected".into()),
+                        Ok(_) => Check::Unverified("not selected afterwards".into()),
+                        Err(_) => unasserted(),
+                    };
+                    Ok(("selected".into(), check))
+                }
+                Action::Expand | Action::Collapse => {
+                    let p = el
+                        .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+                        .map_err(|_| missing())?;
+                    let open = action == Action::Expand;
+                    if open { p.Expand()? } else { p.Collapse()? }
+                    let want = if open { ExpandCollapseState_Expanded } else { ExpandCollapseState_Collapsed };
+                    let check = match p.CurrentExpandCollapseState() {
+                        Ok(s) if s == want => Check::Verified(format!("now {}", if open { "expanded" } else { "collapsed" })),
+                        Ok(_) => Check::Unverified("its state didn't change (it may open asynchronously)".into()),
+                        Err(_) => unasserted(),
+                    };
+                    Ok((if open { "expanded" } else { "collapsed" }.into(), check))
+                }
+                Action::ScrollIntoView => {
+                    let p = el.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId).map_err(|_| missing())?;
+                    p.ScrollIntoView()?;
+                    let check = match el.CurrentIsOffscreen() {
+                        Ok(off) if !off.as_bool() => Check::Verified("now on screen".into()),
+                        Ok(_) => Check::Unverified("still reported off screen".into()),
+                        Err(_) => unasserted(),
+                    };
+                    Ok(("scrolled into view".into(), check))
+                }
+                Action::Focus => {
+                    el.SetFocus().map_err(|err| anyhow!("could not focus #{}: {}", e.id, err.message()))?;
+                    let check = match el.CurrentHasKeyboardFocus() {
+                        Ok(f) if f.as_bool() => Check::Verified("has keyboard focus".into()),
+                        Ok(_) => Check::Unverified("the focus went elsewhere".into()),
+                        Err(_) => unasserted(),
+                    };
+                    Ok(("focused".into(), check))
+                }
+                Action::ContextMenu => {
+                    let el3 = el.cast::<IUIAutomationElement3>().map_err(|_| missing())?;
+                    el3.ShowContextMenu()?;
+                    Ok(("opened its context menu".into(), unasserted()))
+                }
+            }
+        }
+    }
+
+    /// Sets a field's text or a slider's level like [`Eyes::set_value`], then reads it back.
+    pub fn set_value_checked(&self, e: &Element, value: &str) -> Result<(String, Check)> {
+        let how = self.set_value(e, value)?;
+        if let Some(level) = self.level(e).ok().flatten() {
+            let wanted = parse_number(value);
+            let check = match wanted {
+                Some(w) if (level.value - w).abs() <= (level.max - level.min).abs() * 0.01 + 1e-9 => {
+                    Check::Verified(format!("level read back: {}", level.value))
+                }
+                _ => Check::Unverified(format!("the level is now {}", level.value)),
+            };
+            return Ok((how, check));
+        }
+        Ok((how, value_check(value, self.current_value(e).ok().flatten().as_deref())))
+    }
+
+    /// The current text of a field (Value pattern), read live; None when it has none.
+    pub fn current_value(&self, e: &Element) -> Result<Option<String>> {
+        let el = self.live(e)?;
+        // SAFETY: plain COM calls on a live element; the pattern is only used when provided.
+        unsafe {
+            let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) else { return Ok(None) };
+            Ok(Some(String::from_utf16_lossy(&p.CurrentValue()?)))
+        }
+    }
+}
+
+/// "on", "off" or "mixed" for a UIA toggle state.
+fn toggle_word(state: i32) -> &'static str {
+    if state == ToggleState_On.0 {
+        "on"
+    } else if state == ToggleState_Off.0 {
+        "off"
+    } else {
+        "mixed"
+    }
 }
 
 /// A number typed by a person or a model: "40", "40%", "2,5", "-3", or a time "1:30" / "1:02:03" in seconds.
@@ -423,7 +604,14 @@ fn build_request(automation: &IUIAutomation) -> windows::core::Result<IUIAutomat
 
 /// Depth-first walk of the cached tree in reading order. Plumbing (scroll bars, title bars) is skipped with
 /// everything inside it; a child that only repeats its parent's name is skipped, but not what is inside it.
-fn walk(el: &IUIAutomationElement, parent: (&str, &str), depth: usize, visited: &mut usize, out: &mut Vec<Candidate>) {
+fn walk(
+    el: &IUIAutomationElement,
+    parent: (&str, &str),
+    in_page: bool,
+    depth: usize,
+    visited: &mut usize,
+    out: &mut Vec<Candidate>,
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -438,15 +626,17 @@ fn walk(el: &IUIAutomationElement, parent: (&str, &str), depth: usize, visited: 
         *visited += 1;
         // SAFETY: index is within Length().
         let Ok(child) = (unsafe { children.GetElement(i) }) else { continue };
-        let c = read(&child);
+        let mut c = read(&child);
         if c.kind == Some(Kind::Internal) {
             continue;
         }
+        c.in_page = in_page;
         let (name, role) = (clean_name(&c.name), c.role);
+        let child_in_page = in_page || role == "document";
         if !repeats_parent(&c, parent.0, parent.1) {
             out.push(c);
         }
-        walk(&child, (&name, role), depth + 1, visited, out);
+        walk(&child, (&name, role), child_in_page, depth + 1, visited, out);
     }
 }
 
@@ -487,6 +677,7 @@ fn read(el: &IUIAutomationElement) -> Candidate {
             },
             heading: cached(el, UIA_HeadingLevelPropertyId, variant_i32).is_some_and(|l| l > HEADING_LEVEL_NONE)
                 || cached_string(el, UIA_AriaRolePropertyId) == "heading",
+            in_page: false,
         }
     }
 }

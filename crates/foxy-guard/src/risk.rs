@@ -51,9 +51,10 @@ const COMMIT_WORDS: &[&str] = &[
 /// Roles that commit an action when clicked.
 const CLICKABLE: &[&str] = &["button", "menuitem", "link", "splitbutton", "listitem", "dataitem", "treeitem"];
 
-/// Roles that are often clickable in practice (web pages and custom UIs draw buttons as text, images or groups).
-/// Flagged only when the name is short, so a paragraph that mentions "delete" is not a button.
-const LABEL_ROLES: &[&str] = &["text", "custom", "image", "group", "pane"];
+/// Roles that are often clickable in practice (web pages and custom UIs draw buttons as text, images or groups;
+/// "ocrtext" is text found only in pixels). Flagged only when the name is short, so a paragraph that mentions
+/// "delete" is not a button.
+const LABEL_ROLES: &[&str] = &["text", "custom", "image", "group", "pane", "ocrtext"];
 const LABEL_MAX_CHARS: usize = 40;
 
 /// Program stems (file name without extension, lowercase) that are risky to start on the user's behalf.
@@ -243,6 +244,19 @@ pub fn classify_click(target: Option<&Element>, scene: &Scene) -> Verdict {
         return Verdict::new(Risk::Approve, format!("\"{}\" looks like it commits something (\"{w}\")", e.name));
     }
     Verdict::safe()
+}
+
+/// Dragging from one element (or point) to another. Drops onto the Recycle Bin delete; drags inside security apps
+/// ask, like clicks there; anything else is worth a notice (it moves or copies things).
+pub fn classify_drag(from: Option<&Element>, to: Option<&Element>, scene: &Scene) -> Verdict {
+    if is_sensitive(scene) {
+        return Verdict::new(Risk::Approve, format!("dragging inside {}, a security app", scene.process));
+    }
+    if let Some(bin) = to.filter(|e| has_word(&e.name, &["recycle bin", "corbeille"]).is_some()) {
+        return Verdict::new(Risk::Approve, format!("dropping onto \"{}\" deletes", bin.name));
+    }
+    let what = from.map_or("something".to_string(), |e| format!("\"{}\"", foxy_core::clip(&e.name, 40)));
+    Verdict::new(Risk::Notice, format!("drag {what}"))
 }
 
 /// Typing `text`, into `target` if known.
@@ -930,6 +944,18 @@ mod tests {
         let docs = Element { value: Some("https://docs.google.com/document/d/1".into()), ..el("link", "Le document") };
         assert_eq!(classify_click(Some(&docs), &scene_with("olk.exe", None)).risk, Risk::Safe);
         assert_eq!(classify_launch("https://paypal.com@evil.example/").risk, Risk::Approve);
+    }
+
+    #[test]
+    fn drags_onto_the_recycle_bin_need_approval() {
+        let s = scene_with("explorer.exe", None);
+        let file = el("listitem", "report.xlsx");
+        assert_eq!(classify_drag(Some(&file), Some(&el("listitem", "Corbeille")), &s).risk, Risk::Approve);
+        assert_eq!(classify_drag(Some(&file), Some(&el("listitem", "Recycle Bin")), &s).risk, Risk::Approve);
+        assert_eq!(classify_drag(Some(&file), Some(&el("treeitem", "Documents")), &s).risk, Risk::Notice);
+        assert_eq!(classify_drag(None, None, &scene_with("KeePassXC.exe", None)).risk, Risk::Approve);
+        // Text found only by OCR is judged like a label.
+        assert_eq!(classify_click(Some(&el("ocrtext", "Envoyer")), &Scene::default()).risk, Risk::Approve);
     }
 
     #[test]
