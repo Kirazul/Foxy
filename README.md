@@ -236,4 +236,4 @@ the CPU. A take of a few seconds is text in about 0.1–0.5 s after you let go.
 
 ## License
 
-[Apache-2.0](LICENSE). Foxy's artwork in `brand/` was made with Google Gemini and edited by hand.
+[Apache-2.0](LICENSE).

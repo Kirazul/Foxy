@@ -1,11 +1,11 @@
-"""Cuts Foxy poses out of a Gemini image with a flat #00FF00 background.
+"""Cuts Foxy poses out of a source sheet with a flat #00FF00 background.
 
     python brand/foxy/tools/cutout.py SOURCE OUT_DIR NAME[@EDGE],NAME[@EDGE],...
 
 One name: the whole picture is one pose. Several names: the picture is a sheet; poses are found as separate
 shapes and named in reading order (row by row, left to right). Use "-" to skip a pose.
 EDGE (right|left|top|bottom): the side where the pose is cut by the screen edge. That side becomes a perfectly
-straight cut, flush with the image border; a drawn edge line, if Gemini added one, is removed."""
+straight cut, flush with the image border; a drawn edge line, if the sheet has one, is removed."""
 import argparse
 import pathlib
 
