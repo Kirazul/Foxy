@@ -254,6 +254,8 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     let mut tips_sent = HashSet::new();
 
     let mut acted_since_check = false;
+    // An action since the last check whose effect wasn't verified (the check round is then needed).
+    let mut unconfirmed = false;
     let mut nudged = false;
     let mut unchanged_steps = 0;
     // One signature per round of actions, to notice the agent going in circles.
@@ -374,9 +376,11 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             if call.name == "done" {
                 let summary = call.arguments["summary"].as_str().unwrap_or("Done.").to_string();
                 let success = call.arguments["success"].as_bool().unwrap_or(true);
-                // Never accept "success" on faith: after acting, the result must be visible on a fresh screen.
-                if success && acted_since_check {
+                // Never accept "success" on faith: after acting, the result must be visible on a fresh screen,
+                // unless every action since the last check was verified by its effect (no extra model call then).
+                if success && acted_since_check && unconfirmed {
                     acted_since_check = false;
+                    unconfirmed = false;
                     checking = true;
                     host.say("Checking the result…");
                     messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": CHECK_DONE }));
@@ -393,12 +397,20 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             let result = if run.cancelled() { Err(Cancelled.into()) } else { run.execute(call) };
             run.acted_at = Some(Instant::now());
             let content = match result {
-                Ok(text) => text,
+                Ok(text) => {
+                    if ACTING_TOOLS.contains(&call.name.as_str()) && !confirmed(&text) {
+                        unconfirmed = true;
+                    }
+                    text
+                }
                 Err(e) if e.downcast_ref::<Cancelled>().is_some() || run.cancelled() => {
                     host.driving(false);
                     return end(false, "Stopped: you took over.".into(), step, tokens);
                 }
-                Err(e) => format!("error: {e}"),
+                Err(e) => {
+                    unconfirmed = true;
+                    format!("error: {e}")
+                }
             };
             host.result(&call.name, &content);
             messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
@@ -531,6 +543,12 @@ fn context_message(language: &str) -> Value {
          local time: {}. Reply language if my message is too short to tell: {language}.",
         foxy_eyes::local_time()
     ) })
+}
+
+/// True when an action's result says its effect was verified (read back, or the screen changed as expected).
+fn confirmed(result: &str) -> bool {
+    let r = result.to_lowercase();
+    r.contains("verified") && !r.contains("unverified") && !r.contains("unasserted") && !r.contains("but the field shows")
 }
 
 /// What the user said while Foxy worked, as a message the model re-plans with.
@@ -1334,6 +1352,15 @@ mod tests {
             assert!(drive(&host, tool), "{tool}");
         }
         assert_eq!(host.0.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn only_verified_results_skip_the_final_check() {
+        assert!(confirmed("typed 11 characters; verified: the field now shows it exactly"));
+        assert!(confirmed("invoked \"Sept\" through UI Automation; verified: the screen changed"));
+        assert!(!confirmed("pressed ctrl+a with the real keyboard for 66 ms; unverified: nothing visibly changed yet"));
+        assert!(!confirmed("invoked X; unasserted: the call succeeded but nothing visibly changed yet"));
+        assert!(!confirmed("clicked X"));
     }
 
     #[test]

@@ -355,6 +355,7 @@ impl Run<'_> {
         if let Some(e) = el.as_ref().filter(|e| FIELD_ROLES.contains(&e.role.as_str())) {
             self.desk().last_field = Some(e.runtime_id.clone());
         }
+        self.note_focus();
         let seen = self.observe(&before, Path::Input);
         Ok(format!("clicked {what} with the real mouse for {} ms (your pointer put back); {seen}", info.held.as_millis()))
     }
@@ -379,7 +380,10 @@ impl Run<'_> {
         let count = text.chars().count();
         // 1. A classic edit box: EM_REPLACESEL, at its caret (or after its text when Foxy picks it by id).
         if !password && let Some(control) = self.text_control(target.as_ref(), given) {
-            let at_end = given && !target.as_ref().is_some_and(|t| t.focused);
+            // A field Foxy hasn't touched yet gets the text after what it holds; one he clicked or pressed keys in
+            // keeps its caret and selection (so "select all, then type" replaces).
+            let touched = self.desk.as_ref().is_some_and(|d| d.last_control == Some(control));
+            let at_end = given && !touched && !target.as_ref().is_some_and(|t| t.focused);
             let t = Instant::now();
             match post::insert_text(control, text, at_end) {
                 Ok(()) => {
@@ -459,6 +463,14 @@ impl Run<'_> {
         last.or_else(|| post::focused_control(work).filter(|&c| is_text(c)))
     }
 
+    /// After real input in Foxy's window: the classic control that has its focus now gets the next posted keys
+    /// and keeps its caret for typing.
+    fn note_focus(&mut self) {
+        if let Some(c) = self.work().and_then(post::focused_control) {
+            self.desk().last_control = Some(c);
+        }
+    }
+
     pub(super) fn shared_keys(&mut self, keys: &str) -> Result<String> {
         let kind = foxy_hands::key_kind(keys)?;
         let app = self.app();
@@ -492,6 +504,7 @@ impl Run<'_> {
             Some(_) => foxy_hands::press_keys_into(foxy_hands::foreground_top(), keys, flag),
             None => foxy_hands::press_keys(keys, flag),
         })?;
+        self.note_focus();
         let seen = self.observe(&before, Path::Input);
         Ok(format!("pressed {keys} with the real keyboard for {} ms; {seen}", info.held.as_millis()))
     }

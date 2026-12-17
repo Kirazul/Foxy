@@ -59,6 +59,8 @@ pub fn class_of(h: isize) -> String {
 /// Classic edit and rich-edit controls: they take text with `EM_REPLACESEL`, at the caret, without focus.
 pub fn is_text_control(class: &str) -> bool {
     let c = class.to_ascii_lowercase();
+    // WinForms wraps the same controls: "WindowsForms10.EDIT.app.0.…", "WindowsForms10.RichEdit20W.app.…".
+    let c = c.strip_prefix("windowsforms10.").map_or(c.as_str(), |rest| rest.split('.').next().unwrap_or(""));
     c == "edit" || c.starts_with("richedit")
 }
 
@@ -208,6 +210,8 @@ mod tests {
     fn classic_controls_are_recognised() {
         assert!(is_text_control("Edit") && is_text_control("RichEdit20W") && is_text_control("RICHEDIT50W"));
         assert!(is_text_control("RichEditD2DPT"));
+        assert!(is_text_control("WindowsForms10.EDIT.app.0.141b42a_r9_ad1") && is_text_control("WindowsForms10.RichEdit20W.app.0.1"));
+        assert!(!is_text_control("WindowsForms10.BUTTON.app.0.1"));
         assert!(!is_text_control("Chrome_RenderWidgetHostHWND"));
         assert!(takes_posted_keys("SysListView32") && takes_posted_keys("edit"));
         assert!(!takes_posted_keys("Windows.UI.Core.CoreWindow"));

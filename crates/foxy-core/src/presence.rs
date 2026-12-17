@@ -28,14 +28,17 @@ pub fn user_input() {
     }
 }
 
-/// How long the user's hands have been still (since Foxy started, if they haven't touched anything yet).
+/// How long the user's hands have been still ([`Duration::MAX`] if they haven't touched anything yet).
 pub fn idle() -> Duration {
     idle_between(LAST_INPUT.load(Ordering::SeqCst), now_ms())
 }
 
 /// Stillness from the stored last-input mark and the current time, both in ms after the epoch.
 pub fn idle_between(last_mark: u64, now: u64) -> Duration {
-    let last = last_mark.saturating_sub(1);
+    if last_mark == 0 {
+        return Duration::MAX;
+    }
+    let last = last_mark - 1;
     Duration::from_millis(now.saturating_sub(last))
 }
 
@@ -84,7 +87,7 @@ mod tests {
 
     #[test]
     fn idle_counts_from_the_last_event() {
-        assert_eq!(idle_between(0, 5000), Duration::from_millis(5000), "no event yet: idle since start");
+        assert_eq!(idle_between(0, 5000), Duration::MAX, "no event yet: idle");
         assert_eq!(idle_between(1001, 1400), Duration::from_millis(400));
         assert_eq!(idle_between(2001, 1500), Duration::ZERO, "a clock read before the event");
     }

@@ -113,8 +113,9 @@ pub fn borrow<T>(work: Option<isize>, cancel: &AtomicBool, act: impl FnOnce(&Ato
         act(flag)
     })();
     let now = foreground_top();
-    let interrupted = presence::end_borrow();
     let held = started.elapsed();
+    // Everything is put back while the borrow still holds the user's input back: a key they press meanwhile
+    // must not land in Foxy's window before theirs is in front again.
     if let Some((x, y)) = pointer
         && cursor_pos() != Some((x, y))
     {
@@ -124,6 +125,7 @@ pub fn borrow<T>(work: Option<isize>, cancel: &AtomicBool, act: impl FnOnce(&Ato
     if give_back(user, window_process_id(user) == me, work, now, opened) && is_window(user) {
         let _ = focus_window(user);
     }
+    let interrupted = presence::end_borrow();
     let info = Borrowed { opened, waited, held };
     match outcome {
         Ok(v) => Ok((v, info)),
