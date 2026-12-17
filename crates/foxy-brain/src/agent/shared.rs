@@ -235,14 +235,19 @@ pub(super) enum Path {
     Input,
 }
 
-/// The certainty and the visible change of an action, e.g. "verified: now in window \"Save as\"".
+/// The certainty and the visible change of an action, e.g. "verified: now in window \"Save as\"". Synthetic input
+/// is never more than unverified: the screen changing doesn't prove it did the right thing.
 pub(super) fn describe_effect(changed: bool, window: Option<&str>, focus: Option<&str>, path: Path) -> String {
-    match (changed, window, focus) {
-        (true, Some(t), _) => format!("verified: now in window \"{}\"", clip(t, 60)),
-        (true, None, Some(f)) => format!("verified: focus now on {f}"),
-        (true, None, None) => "verified: the screen changed".into(),
-        (false, ..) if path == Path::Direct => "unasserted: the call succeeded but nothing visibly changed yet".into(),
-        (false, ..) => "unverified: nothing visibly changed yet".into(),
+    let what = match (window, focus) {
+        (Some(t), _) => format!("now in window \"{}\"", clip(t, 60)),
+        (None, Some(f)) => format!("focus now on {f}"),
+        (None, None) => "the screen changed".into(),
+    };
+    match (changed, path) {
+        (true, Path::Direct) => format!("verified: {what}"),
+        (true, Path::Input) => format!("unverified (synthetic input; screen changed: {what})"),
+        (false, Path::Direct) => "unasserted: the call succeeded but nothing visibly changed yet".into(),
+        (false, Path::Input) => "unverified (synthetic input; nothing changed yet)".into(),
     }
 }
 
@@ -657,7 +662,11 @@ mod tests {
 
     #[test]
     fn results_say_how_sure_foxy_is() {
-        assert_eq!(describe_effect(true, Some("Enregistrer sous"), None, Path::Input), "verified: now in window \"Enregistrer sous\"");
+        assert_eq!(describe_effect(true, Some("Enregistrer sous"), None, Path::Direct), "verified: now in window \"Enregistrer sous\"");
+        assert_eq!(
+            describe_effect(true, Some("Enregistrer sous"), None, Path::Input),
+            "unverified (synthetic input; screen changed: now in window \"Enregistrer sous\")"
+        );
         assert_eq!(describe_effect(true, None, Some("\"Nom\""), Path::Direct), "verified: focus now on \"Nom\"");
         assert!(describe_effect(false, None, None, Path::Direct).starts_with("unasserted"));
         assert!(describe_effect(false, None, None, Path::Input).starts_with("unverified"));

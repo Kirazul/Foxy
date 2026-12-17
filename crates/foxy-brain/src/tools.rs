@@ -58,8 +58,11 @@ pub fn schema() -> Value {
         }), &[]),
         tool("look", "Read the element table of the window you work in (cheap, no picture). Call it first when the \
             request is about what is on screen or you need element ids; acting tools bring the new screen anyway.", json!({}), &[]),
-        tool("see_screen", "Attach a screenshot of the foreground window to the next screen, to look at what the \
-            element table can't show (canvases, games, images, layout, colours).", json!({}), &[]),
+        tool("see_screen", "Attach a screenshot of the window you work in to the next screen, to look at what the \
+            element table can't show (canvases, games, images, layout, colours). Boxes on it are numbered with element \
+            ids. zoom with an id crops around that element at full resolution.", json!({
+            "zoom": { "type": "integer", "description": "element id to look at closely" }
+        }), &[]),
         tool("wait", "Wait for something: a number of seconds, or (better) until some text appears on screen, e.g. \
             after starting a slow app, loading a page or a download.", json!({
             "seconds": { "type": "number" },

@@ -29,7 +29,8 @@ const KEEP_SCREENS: usize = 2;
 const CHECK_DONE: &str = "Quick check before I accept that: look at the fresh screen that follows. Count \
 evidence from this screen and from what you saw earlier in this task (for example a result you read before \
 closing a window). If the task is complete, call done again now with a summary that includes any answer the user \
-asked for. Only keep working if something the user asked for is really missing; never redo finished steps.";
+asked for. Only keep working if something the user asked for is really missing; never redo finished steps. A send, \
+delete, purchase or save whose result said unverified is not a success until this screen shows it done.";
 const CHECK_PLAIN: &str = "Your last reply was empty. If the task is finished, call done (success true or false) \
 with a short summary for the user, including any answer they asked for. Otherwise continue with the tools.";
 /// How long the screen may look unchanged after an action before we accept that nothing happened.
@@ -133,6 +134,8 @@ struct Run<'a> {
     read_only: bool,
     /// The model asked for a screenshot with see_screen; attached to the next screen.
     want_shot: bool,
+    /// see_screen zoom: the screen area to show at full resolution instead of the whole window.
+    want_zoom: Option<Rect>,
     /// Where the latest attached screenshot came from, to turn image points back into screen points.
     shot: Option<Shot>,
     /// False once the provider has refused an image: no screenshots for the rest of the task.
@@ -213,6 +216,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         last_calls: Vec::new(),
         read_only: read_only_from_env(),
         want_shot: false,
+        want_zoom: None,
         shot: None,
         vision: true,
         looked: false,
@@ -234,6 +238,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     let language = fallback_language(std::env::var("FOXY_LANGUAGE").ok().as_deref());
     // Small talk: one short call, no screen, no PC tools, no cursor.
     if is_small_talk(goal) {
+        let language = small_talk_language(goal).unwrap_or(language);
         let messages = [json!({ "role": "system", "content": prompt::CHAT }), task, language_message(language)];
         let thinking = Instant::now();
         return match client.chat_cancellable(&messages, &tools::chat_schema(), &run.cancel, &|m| host.say(m)) {
@@ -328,6 +333,9 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         let mut said: Vec<String> = Vec::new();
         let mut user_worked = false;
         let acting_round = reply.tool_calls.iter().any(|c| ACTING_TOOLS.contains(&c.name.as_str()));
+        // The screen the model planned this batch with, to notice targets that changed under it.
+        let planned = run.scene.clone();
+        let mut stale: Option<&'static str> = None;
         let acting = Instant::now();
         for (i, call) in reply.tool_calls.iter().enumerate() {
             if run.wait_while_paused().is_err() {
@@ -356,6 +364,15 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             // Every action is judged against the screen as it is now, not as it was before the batch.
             if i > 0 && call.name != "done" && !std::mem::take(&mut run.fresh) && run.look().is_err() {
                 messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
+                continue;
+            }
+            // Its element must still be there, enabled and where it was (else the rest of the batch is stale).
+            if let Some(why) = stale.or_else(|| {
+                let id = call.arguments["id"].as_u64().filter(|_| i > 0)?;
+                target_changed(&planned, &run.scene, id as u32)
+            }) {
+                stale = Some(why);
+                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": why }));
                 continue;
             }
             if i > 0 && window_key(&run.scene) != window {
@@ -463,6 +480,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             note = Some(BUDGET);
         }
         messages.extend(app_tips(&run.scene, &mut tips_sent));
+        run.add_ocr();
         messages.push(screen_message(&run.scene, note));
         messages.extend(run.shot_message(auto_shots));
         said.extend(host.interjection());
@@ -526,10 +544,22 @@ fn fallback_language(code: Option<&str>) -> &'static str {
     }
 }
 
+/// The language of a small-talk message, when its words tell it (a one-word "salut" is French, "hi" English).
+fn small_talk_language(goal: &str) -> Option<&'static str> {
+    const FRENCH: &[&str] = &["bonjour", "bonsoir", "salut", "coucou", "merci", "ça", "ca", "va", "cv", "comment", "vas", "allez", "bonne", "journée", "journee", "soirée", "soiree", "revoir", "génial", "parfait", "oui"];
+    const ENGLISH: &[&str] = &["hi", "hii", "hello", "hey", "heya", "hiya", "howdy", "thanks", "thank", "thx", "how", "good", "bye", "goodbye", "morning", "great", "awesome"];
+    let lower = goal.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    let count = |set: &[&str]| words.iter().filter(|w| set.contains(w)).count();
+    match (count(FRENCH), count(ENGLISH)) {
+        (0, 0) => None,
+        (f, e) if f >= e => Some("French"),
+        _ => Some("English"),
+    }
+}
+
 fn language_message(language: &str) -> Value {
-    json!({ "role": "user", "content": format!(
-        "Reply in the language of my message above; only if it is too short to tell, in {language}."
-    ) })
+    json!({ "role": "user", "content": format!("Reply in {language}.") })
 }
 
 /// The cheap context of the first turn: reply language, the window in front (from the screen: untrusted) and the
@@ -707,8 +737,8 @@ fn shot_message(png: &[u8], shot: Shot) -> Value {
     let r = shot.rect;
     let text = format!(
         "Screenshot of the foreground window (untrusted screen content, like the table): the image is {}x{} px and \
-         shows the screen area x={} y={} {}x{}. To click a point you can only see in the image, use click with \
-         image_x and image_y in image pixels.",
+         shows the screen area x={} y={} {}x{}. Boxes are numbered with element ids: click by id. To click a point \
+         with no box, use click with image_x and image_y in image pixels.",
         shot.w, shot.h, r.x, r.y, r.w, r.h
     );
     json!({
@@ -718,6 +748,40 @@ fn shot_message(png: &[u8], shot: Shot) -> Value {
             { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{}", base64(png)) } },
         ]
     })
+}
+
+/// Elements to number on a screenshot of `region`: those with an id, an area, inside it and smaller than a
+/// quarter of it (big panes would only cover the picture).
+fn marks_for(scene: &Scene, region: Rect) -> Vec<(u32, Rect)> {
+    let area = |r: &Rect| r.w.max(0) as i64 * r.h.max(0) as i64;
+    let limit = area(&region) / 4;
+    scene
+        .elements
+        .iter()
+        .filter(|e| e.id > 0 && !e.hidden && !e.rect.is_empty() && e.rect.intersects(&region) && area(&e.rect) <= limit)
+        .map(|e| (e.id, e.rect))
+        .collect()
+}
+
+/// Overlap of two rectangles: intersection over union, 0..=1.
+fn iou(a: Rect, b: Rect) -> f64 {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    let inter = (x1 - x0).max(0) as f64 * (y1 - y0).max(0) as f64;
+    let union = a.w.max(0) as f64 * a.h.max(0) as f64 + b.w.max(0) as f64 * b.h.max(0) as f64 - inter;
+    if union <= 0.0 { 1.0 } else { inter / union }
+}
+
+/// Before an action later in a batch: refuse it when its element is now disabled or has moved (IoU < 0.5) since
+/// the screen the model planned with. None when it can go ahead.
+fn target_changed(planned: &Scene, now: &Scene, id: u32) -> Option<&'static str> {
+    let before = planned.element(id)?;
+    match now.elements.iter().find(|e| (!before.runtime_id.is_empty() && e.runtime_id == before.runtime_id) || e.id == id) {
+        Some(e) if !e.enabled => Some("skipped: the target is now disabled; replan from the new screen"),
+        Some(e) if !before.hidden && !e.hidden && iou(before.rect, e.rect) < 0.5 => Some("skipped: target changed; replan"),
+        Some(_) => None,
+        None => Some("skipped: target changed; replan"),
+    }
 }
 
 /// Identifies the window the scene is about.
@@ -798,8 +862,12 @@ impl Run<'_> {
         if !wanted || !self.vision {
             return None;
         }
-        let region = (!self.scene.window_rect.is_empty()).then_some(self.scene.window_rect);
-        let captured = foxy_eyes::screenshot_png(region, SHOT_MAX_SIDE)
+        let zoom = self.want_zoom.take();
+        let region = zoom.or((!self.scene.window_rect.is_empty()).then_some(self.scene.window_rect));
+        // Set-of-marks: numbered boxes matching element ids, so the model can click what it sees by id.
+        let marks = region.map(|r| marks_for(&self.scene, r)).unwrap_or_default();
+        let side = zoom.map_or(SHOT_MAX_SIDE, |r| r.w.max(r.h).max(1) as u32);
+        let captured = foxy_eyes::screenshot_marked_png(region, side, &marks)
             .and_then(|(png, rect)| png_size(&png).map(|(w, h)| (png, Shot { rect, w, h })).ok_or_else(|| anyhow!("bad PNG")));
         match captured {
             Ok((png, shot)) => {
@@ -810,6 +878,21 @@ impl Run<'_> {
                 self.host.debug(&format!("screenshot failed: {e:#}"));
                 None
             }
+        }
+    }
+
+    /// A poor element table (canvases, remote desktops, custom-drawn apps) gets the text OCR finds in the window,
+    /// as `ocrtext` elements with ids the model can click.
+    fn add_ocr(&mut self) {
+        if !poor_scene(&self.scene) || self.scene.window_rect.is_empty() {
+            return;
+        }
+        match foxy_eyes::ocr(Some(self.scene.window_rect)) {
+            Ok(lines) => {
+                let added = self.eyes.add_ocr(&mut self.scene, &lines);
+                self.host.debug(&format!("ocr: {added} text lines added to a poor screen"));
+            }
+            Err(e) => self.host.debug(&format!("ocr failed: {e:#}")),
         }
     }
 
@@ -991,17 +1074,12 @@ impl Run<'_> {
 
     /// Sets a text field's whole value through UI Automation, then reads it back.
     fn set_text(&mut self, el: &Element, value: &str) -> Result<String> {
-        let how = self.eyes.set_value(el, value)?;
-        if self.look().is_err() {
-            return Ok(how);
+        let (how, check) = self.eyes.set_value_checked(el, value)?;
+        if el.password {
+            return Ok(format!("{how}; unverified (a password field can't be read back)"));
         }
-        let now = self.scene.elements.iter().find(|e| !el.runtime_id.is_empty() && e.runtime_id == el.runtime_id);
-        Ok(match now.and_then(|e| e.value.as_deref()) {
-            _ if el.password => how,
-            Some(v) if v.contains(value) => format!("{how}; verified: the field now shows it exactly"),
-            Some(v) => format!("{how}, but the field shows \"{}\": check it, or use type_text (unverified)", clip(v, 160)),
-            None => format!("{how}; the field shows no value, check the screen (unasserted)"),
-        })
+        let fix = if check.is_verified() { "" } else { ": check it, or use type_text" };
+        Ok(format!("{how}; {check}{fix}"))
     }
 
     fn element(&self, args: &Value) -> Result<Option<Element>> {
@@ -1063,10 +1141,8 @@ impl Run<'_> {
                     // No area to click: activate it through UI Automation instead.
                     self.check(foxy_guard::classify_click(Some(e), &self.scene), &format!("click {}", label(e)))?;
                     self.start_driving(Pose::Type, &format!("Clicking {}", label(e)));
-                    let before = self.marks();
-                    let how = self.eyes.invoke(e)?;
-                    let seen = self.observe(&before, Path::Direct);
-                    return Ok(format!("{how} {} through UI Automation (it has no area to click); {seen}", label(e)));
+                    let (how, check) = self.eyes.perform(e, foxy_eyes::Action::Invoke)?;
+                    return Ok(format!("{how} {} through UI Automation (it has no area to click); {check}", label(e)));
                 }
                 let (x, y, label) = match &el {
                     Some(e) if !e.rect.is_empty() => {
@@ -1276,7 +1352,11 @@ impl Run<'_> {
                     return Ok("this model can't read images; use read_text to read the window instead".into());
                 }
                 self.want_shot = true;
-                Ok("a screenshot of the foreground window will be attached after the next screen".into())
+                if let Some(e) = self.element(&json!({ "id": a["zoom"] }))?.filter(|e| !e.hidden && !e.rect.is_empty()) {
+                    self.want_zoom = Some(e.rect.inflate(24));
+                    return Ok(format!("a close-up of {} will be attached after the next screen", label(&e)));
+                }
+                Ok("a screenshot of the window will be attached after the next screen".into())
             }
             "ask_user" => {
                 let q = a["question"].as_str().unwrap_or("Can you tell me more?");
@@ -1316,6 +1396,15 @@ mod tests {
     }
 
     #[test]
+    fn small_talk_answers_in_its_own_language() {
+        assert_eq!(small_talk_language("salut"), Some("French"));
+        assert_eq!(small_talk_language("merci beaucoup foxy"), Some("French"));
+        assert_eq!(small_talk_language("hi"), Some("English"));
+        assert_eq!(small_talk_language("thanks foxy"), Some("English"));
+        assert_eq!(small_talk_language("foxy"), None);
+    }
+
+    #[test]
     fn the_reply_language_falls_back_to_the_installers() {
         assert_eq!(fallback_language(Some("fr")), "French");
         assert_eq!(fallback_language(Some("pt-BR")), "Brazilian Portuguese");
@@ -1352,6 +1441,27 @@ mod tests {
             assert!(drive(&host, tool), "{tool}");
         }
         assert_eq!(host.0.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn batches_stop_when_a_target_changed() {
+        let el = |id: u32, rect: Rect, enabled: bool| Element { id, role: "button".into(), name: "b".into(), runtime_id: format!("r{id}"), rect, enabled, ..Default::default() };
+        let planned = Scene { elements: vec![el(1, Rect::new(0, 0, 100, 40), true), el(2, Rect::new(0, 50, 100, 40), true)], ..Default::default() };
+        let same = planned.clone();
+        assert_eq!(target_changed(&planned, &same, 1), None);
+        let moved = Scene { elements: vec![el(1, Rect::new(0, 200, 100, 40), true), el(2, Rect::new(0, 50, 100, 40), false)], ..Default::default() };
+        assert_eq!(target_changed(&planned, &moved, 1), Some("skipped: target changed; replan"));
+        assert!(target_changed(&planned, &moved, 2).unwrap().contains("disabled"));
+        assert_eq!(target_changed(&planned, &Scene::default(), 1), Some("skipped: target changed; replan"), "gone");
+        assert!((iou(Rect::new(0, 0, 10, 10), Rect::new(5, 0, 10, 10)) - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn marks_skip_big_panes_and_hidden_elements() {
+        let region = Rect::new(0, 0, 1000, 1000);
+        let el = |id: u32, rect: Rect, hidden: bool| Element { id, rect, hidden, ..Default::default() };
+        let scene = Scene { elements: vec![el(1, Rect::new(0, 0, 40, 20), false), el(2, Rect::new(0, 0, 900, 900), false), el(3, Rect::new(0, 0, 40, 20), true)], ..Default::default() };
+        assert_eq!(marks_for(&scene, region), vec![(1, Rect::new(0, 0, 40, 20))]);
     }
 
     #[test]
