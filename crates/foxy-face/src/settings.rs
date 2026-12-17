@@ -1139,6 +1139,7 @@ enum Hot {
     Size(usize),
     Theme(usize),
     FullAccess,
+    WakeWord,
     /// Show/hide the key.
     Reveal,
     /// Open the model list.
@@ -1662,7 +1663,13 @@ impl Window {
         }
         let main = if self.s.hotkey.is_empty() { "Foxy's hotkey".to_string() } else { self.s.hotkey.clone() };
         let more = format!("Holding {main} talks too, and so does the mic button next to Send in the chat. Esc cancels.");
-        items.push(Item::Para { r: rect(x0, y + p(60.0), x1, y + p(100.0)), s: more, font: F::Small, color: t.muted });
+        items.push(Item::Para { r: rect(x0, y + p(56.0), x1, y + p(92.0)), s: more, font: F::Small, color: t.muted });
+        // The wake word.
+        let y = y + p(102.0);
+        items.push(Item::Toggle { r: rect(x0, y, x1, y + p(24.0)), on: self.s.wake_word, hot: Hot::WakeWord });
+        items.push(Item::Text { r: rect(x0, y, x1 - p(48.0), y + p(24.0)), s: "Wake word: say \u{201c}Foxy\u{201d}".into(), font: F::Semi, color: t.text, align: DT_LEFT });
+        let why = "He listens for his name on this PC only. Talk while he works to pause him; say \u{201c}continue\u{201d} or \u{201c}stop\u{201d}.";
+        items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(76.0)), s: why.into(), font: F::Small, color: t.muted });
     }
 
     fn layout_general(&self, items: &mut Vec<Item<Hot>>, y: i32) {
@@ -1750,6 +1757,10 @@ impl Window {
             }
             Hot::FullAccess => {
                 self.s.full_access = !self.s.full_access;
+                self.relayout();
+            }
+            Hot::WakeWord => {
+                self.s.wake_word = !self.s.wake_word;
                 self.relayout();
             }
             Hot::Reveal => {

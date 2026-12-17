@@ -104,9 +104,10 @@ pub fn install(progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// Download whatever is missing into `dir` (the release build fills the installer's copy this way).
+/// Download whatever is missing into `dir`, the wake word model included (the release build fills the
+/// installer's copy this way).
 pub fn install_into(dir: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
-    fetch::install(dir, &ARTIFACTS, progress)
+    fetch::install(dir, &[&RUNTIME, &MODEL, &crate::wake::MODEL], progress)
 }
 
 /// A path the C library can open: UTF-8, or the 8.3 short form when the path has non-ASCII characters (ONNX
@@ -144,7 +145,7 @@ fn engine() -> MutexGuard<'static, Option<Engine>> {
 }
 
 /// The C library, loaded once per process from the first folder used.
-fn api(dir: &Path) -> Result<&'static Api> {
+pub(crate) fn api(dir: &Path) -> Result<&'static Api> {
     static API: OnceLock<std::result::Result<Api, String>> = OnceLock::new();
     API.get_or_init(|| Api::load(dir).map_err(|e| format!("{e:#}"))).as_ref().map_err(|e| anyhow!("{e}"))
 }

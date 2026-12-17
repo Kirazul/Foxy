@@ -3,13 +3,14 @@
 //! Capture uses waveIn (winmm) at 16 kHz mono 16-bit, in ~100 ms buffers on its own thread. Audio stays in memory
 //! and is never written to disk. Transcription runs offline ([`local`]: sherpa-onnx, loaded at run time so
 //! foxy.exe stays small): no key, no internet, nothing leaves the PC. [`EndOfSpeech`] tells when a hands-free take
-//! is over.
+//! is over, and [`wake`] listens for "Foxy" (and for the user starting to talk).
 
 mod capture;
 mod endpoint;
 mod fetch;
 pub mod local;
 mod sherpa;
+pub mod wake;
 mod wav;
 
 use anyhow::Result;

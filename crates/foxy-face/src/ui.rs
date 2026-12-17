@@ -184,6 +184,8 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::HidePopup => popup::hide(false),
         FaceCmd::Mic(m) => popup::set_mic(m),
         FaceCmd::MicNote(note) => popup::set_note(&note),
+        FaceCmd::WakeUp => popup::wake_up(),
+        FaceCmd::Paused(on) => popup::set_paused(on),
         FaceCmd::VoiceEngine(e) => settings::voice_engine(e),
         FaceCmd::SetInput(text) => popup::set_input(&text),
         FaceCmd::SendInput => popup::send_input(),

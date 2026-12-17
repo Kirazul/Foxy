@@ -36,6 +36,7 @@ SETTINGS (the Settings window saves these in your user environment; setx works t
   FOXY_HOTKEY                   e.g. Ctrl+Alt+F (default Win+Shift+F)
   FOXY_VOICE_HOTKEY             voice shortcut (default Ctrl+Alt+Space, else Ctrl+Alt+V); speech is
                                 always recognised offline on this PC
+  FOXY_WAKE_WORD=0              don't listen for \"Foxy\" (on by default; the mic is then released)
   FOXY_FOX_SIZE / FOXY_THEME    small|medium|large, system|dark|light
   FOXY_FULL_ACCESS=1            risky steps run without asking (still logged; takeover and hard blocks stay)
   FOXY_READ_ONLY=1              Foxy can look but never act

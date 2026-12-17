@@ -34,6 +34,27 @@ fn local_voice() -> bool {
     }
 }
 
+/// The wake word: on or off, and whether its model loads (it needs the speech engine's runtime).
+fn wake_word() -> bool {
+    use foxy_voice::wake;
+    const WHAT: &str = "wake word (\"Foxy\")";
+    if !crate::config::wake_word() {
+        return line(true, WHAT, "off (Settings › Voice)");
+    }
+    if foxy_voice::local::installed().is_none() {
+        return line(true, WHAT, "on; starts once the voice engine is downloaded");
+    }
+    if wake::model_folder().is_none() {
+        let mb = wake::download_size() / 1_000_000;
+        return line(true, WHAT, &format!("on; Foxy fetches its model once ({mb} MB) when he starts"));
+    }
+    let t = Instant::now();
+    match wake::Detector::new() {
+        Ok(_) => line(true, WHAT, &format!("on; model loads in {} ms", t.elapsed().as_millis())),
+        Err(e) => line(false, WHAT, &format!("{e:#}")),
+    }
+}
+
 pub fn run() -> Result<i32> {
     println!("Foxy doctor ({})\n", env!("CARGO_PKG_VERSION"));
     let mut all = true;
@@ -59,6 +80,7 @@ pub fn run() -> Result<i32> {
     }
 
     all &= local_voice(); // offline: needs no key
+    all &= wake_word();
 
     // Screen reading.
     match foxy_eyes::Eyes::new() {

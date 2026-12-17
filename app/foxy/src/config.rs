@@ -126,6 +126,24 @@ fn truthy(v: Option<String>) -> bool {
     v.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
+/// The wake word is on unless turned off. The spotter sleeps behind a noise gate: measured on a quiet PC it
+/// costs well under 1% of one core while idle (about 1.5% while someone talks), so it can be on by default.
+pub const WAKE_WORD_DEFAULT: bool = true;
+
+/// FOXY_WAKE_WORD read from a lookup: "1"/"0" (yes/no, on/off), else [`WAKE_WORD_DEFAULT`].
+fn wake_word_from(v: Option<String>) -> bool {
+    match v.map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if matches!(v.as_str(), "1" | "true" | "yes" | "on") => true,
+        Some(v) if matches!(v.as_str(), "0" | "false" | "no" | "off") => false,
+        _ => WAKE_WORD_DEFAULT,
+    }
+}
+
+/// Saying "Foxy" starts listening (Settings › Voice).
+pub fn wake_word() -> bool {
+    wake_word_from(get("FOXY_WAKE_WORD"))
+}
+
 /// What the Settings window shows, from a lookup. Keys are only reported as present, never copied. `hotkey` and
 /// `voice_hotkey` are the shortcuts registered right now.
 pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize, hotkey: String, voice_hotkey: String) -> Settings {
@@ -143,6 +161,7 @@ pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize,
         full_access: truthy(get("FOXY_FULL_ACCESS")),
         hotkey,
         voice_hotkey,
+        wake_word: wake_word_from(get("FOXY_WAKE_WORD")),
     }
 }
 
@@ -165,6 +184,8 @@ pub fn changes(s: &Settings) -> Vec<Change> {
         ("FOXY_FULL_ACCESS", s.full_access.then(|| "1".to_string())),
         ("FOXY_HOTKEY", opt(&s.hotkey)),
         ("FOXY_VOICE_HOTKEY", opt(&s.voice_hotkey)),
+        // Stored only when it differs from the default, so a later default still reaches untouched installs.
+        ("FOXY_WAKE_WORD", (s.wake_word != WAKE_WORD_DEFAULT).then(|| if s.wake_word { "1" } else { "0" }.to_string())),
     ];
     if let Some(k) = s.new_key.as_deref().and_then(opt) {
         out.push(("FOXY_API_KEY", Some(k)));
@@ -321,6 +342,23 @@ mod tests {
         assert!(ch.contains(&("FOXY_THEME", None)));
         assert!(ch.contains(&("FOXY_FULL_ACCESS", None)));
         assert!(ch.contains(&("FOXY_VOICE_HOTKEY", None)), "no voice shortcut: the default is used");
+    }
+
+    #[test]
+    fn the_wake_word_follows_its_default_unless_set() {
+        let s = settings_from(env(&[]), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(s.wake_word, WAKE_WORD_DEFAULT);
+        let ch = changes(&s);
+        assert!(ch.contains(&("FOXY_WAKE_WORD", None)), "the default is not written down");
+        let flipped = Settings { wake_word: !WAKE_WORD_DEFAULT, ..s };
+        let ch = changes(&flipped);
+        let stored = if WAKE_WORD_DEFAULT { "0" } else { "1" };
+        assert!(ch.contains(&("FOXY_WAKE_WORD", Some(stored.into()))));
+        let back = settings_from(|k| lookup_with(&ch, k, env(&[])), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(back.wake_word, !WAKE_WORD_DEFAULT);
+        for (v, on) in [("off", false), ("no", false), ("0", false), ("1", true), ("On", true), ("maybe", WAKE_WORD_DEFAULT)] {
+            assert_eq!(wake_word_from(Some(v.into())), on, "{v}");
+        }
     }
 
     #[test]

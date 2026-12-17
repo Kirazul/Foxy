@@ -65,6 +65,11 @@ pub enum FaceCmd {
     /// What the microphone is doing: the chat's mic button and status follow it. Answers every
     /// [`FaceEvent::VoiceStart`] and [`FaceEvent::VoiceStop`] (with [`Mic::Off`] when nothing was started).
     Mic(Mic),
+    /// The wake word (or the user starting to talk) opened the mic: show the quick bar listening, hands-free.
+    /// The app follows with [`FaceCmd::Mic`] as for any take.
+    WakeUp,
+    /// The running task waits while the user talks to Foxy ("Paused — listening…"), or goes on.
+    Paused(bool),
     /// A short voice status line shown in the chat for a few seconds ("I didn't hear anything"), or the download
     /// progress while [`Mic::Transcribing`].
     MicNote(String),
@@ -157,6 +162,8 @@ pub struct Settings {
     pub hotkey: String,
     /// The voice shortcut, e.g. "Ctrl+Alt+Space" (FOXY_VOICE_HOTKEY).
     pub voice_hotkey: String,
+    /// Saying "Foxy" starts listening (FOXY_WAKE_WORD).
+    pub wake_word: bool,
 }
 
 impl std::fmt::Debug for Settings {
@@ -174,6 +181,7 @@ impl std::fmt::Debug for Settings {
             .field("full_access", &self.full_access)
             .field("hotkey", &self.hotkey)
             .field("voice_hotkey", &self.voice_hotkey)
+            .field("wake_word", &self.wake_word)
             .finish()
     }
 }

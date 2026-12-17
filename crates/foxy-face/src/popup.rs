@@ -59,6 +59,10 @@ const NOTE_FOR: Duration = Duration::from_secs(4);
 pub const UNTIL_CLICK: &str = "Listening… click to send";
 pub const UNTIL_RELEASE: &str = "Listening… let go to send";
 pub const UNTIL_TAP: &str = "Listening… tap again to send";
+/// A take the wake word started: it ends after a pause.
+const UNTIL_PAUSE: &str = "Listening… pause to send";
+/// The status while the running task waits for the user.
+const PAUSED: &str = "Paused — listening…";
 const LISTENING: &str = "Listening…";
 const TRANSCRIBING: &str = "Transcribing…";
 /// One-click starters shown in the empty full chat.
@@ -162,6 +166,8 @@ struct Popup {
     until: &'static str,
     /// A voice note and when it arrived.
     note: Option<(String, Instant)>,
+    /// The running task waits while the user talks.
+    paused: bool,
     /// The level ring's radius share, 0..1, eased towards the live level.
     level: f32,
     visible: bool,
@@ -253,6 +259,7 @@ pub fn init() -> anyhow::Result<()> {
             busy: false,
             mic: Mic::Off,
             until: LISTENING,
+            paused: false,
             note: None,
             level: 0.0,
             visible: false,
@@ -444,6 +451,20 @@ pub fn set_mic(m: Mic) {
     ui::wake();
 }
 
+/// The wake word opened the mic: the quick bar shows up listening, and the take ends after a pause.
+pub fn wake_up() {
+    listen();
+    until(UNTIL_PAUSE);
+}
+
+/// The running task waits for the user (or goes on): see [`crate::FaceCmd::Paused`].
+pub fn set_paused(on: bool) {
+    with(|p| {
+        p.paused = on;
+        p.relayout();
+    });
+}
+
 /// How the running take ends, for the status line ([`UNTIL_CLICK`], [`UNTIL_RELEASE`], [`UNTIL_TAP`]).
 pub fn until(how: &'static str) {
     with(|p| {
@@ -494,8 +515,9 @@ fn cancel_listening() -> bool {
 
 /// The composer's voice status: what listening waits for, the transcription (or download) progress, or a recent
 /// note. `None` leaves the whole width to the input.
-fn status_text(mic: Mic, until: &str, note: Option<&str>) -> Option<String> {
+fn status_text(mic: Mic, until: &str, note: Option<&str>, paused: bool) -> Option<String> {
     match mic {
+        Mic::Listening if paused => Some(PAUSED.to_string()),
         Mic::Listening => Some(until.to_string()),
         Mic::Transcribing => Some(note.unwrap_or(TRANSCRIBING).to_string()),
         Mic::Off => note.map(str::to_string),
@@ -692,7 +714,7 @@ impl Popup {
     /// [`status_text`] for now: a note counts while it is fresh, or for as long as a transcription runs.
     fn status(&self) -> Option<String> {
         let note = self.note.as_ref().filter(|(_, t)| self.mic == Mic::Transcribing || t.elapsed() < NOTE_FOR).map(|(n, _)| n.as_str());
-        status_text(self.mic, self.until, note)
+        status_text(self.mic, self.until, note, self.paused)
     }
 
     fn apply_theme(&mut self, t: Theme) {
@@ -1031,6 +1053,7 @@ impl Popup {
             let name = RECT { left: x, top: hd.top, right: x + name_w + 2, bottom: hd.bottom };
             text::draw_line(dcm, fonts.semi.0, "Foxy", name, t.text, DT_LEFT);
             let status = match (self.mic, self.busy) {
+                (Mic::Listening, true) if self.paused => PAUSED,
                 (Mic::Listening, _) => LISTENING,
                 (Mic::Transcribing, _) => TRANSCRIBING,
                 (Mic::Off, true) => "Working · Esc to stop",
@@ -1596,11 +1619,13 @@ mod tests {
 
     #[test]
     fn voice_status_line() {
-        assert_eq!(status_text(Mic::Listening, UNTIL_CLICK, Some("old note")).as_deref(), Some(UNTIL_CLICK));
-        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, None).as_deref(), Some(TRANSCRIBING));
-        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, Some("Getting voice ready: 40%")).as_deref(), Some("Getting voice ready: 40%"));
-        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, Some("I didn't hear anything")).as_deref(), Some("I didn't hear anything"));
-        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, None), None, "idle: the input gets the whole width");
+        assert_eq!(status_text(Mic::Listening, UNTIL_CLICK, Some("old note"), false).as_deref(), Some(UNTIL_CLICK));
+        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, None, false).as_deref(), Some(TRANSCRIBING));
+        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, Some("Getting voice ready: 40%"), false).as_deref(), Some("Getting voice ready: 40%"));
+        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, Some("I didn't hear anything"), false).as_deref(), Some("I didn't hear anything"));
+        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, None, false), None, "idle: the input gets the whole width");
+        assert_eq!(status_text(Mic::Listening, UNTIL_PAUSE, None, true).as_deref(), Some(PAUSED), "a task waits while the user talks");
+        assert_eq!(status_text(Mic::Transcribing, UNTIL_PAUSE, None, true).as_deref(), Some(TRANSCRIBING));
     }
 
     #[test]
