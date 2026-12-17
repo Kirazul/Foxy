@@ -26,8 +26,8 @@ click. Foxy is built the other way round:
 - **You can see what it does.** The real cursor moves along a human-like path, and Foxy's orange cursor with a
   halo follows it, with a ripple on every click. Foxy himself peeks in from the nearest screen edge (small,
   medium or large) and answers in his speech bubble. He is hidden from screenshots, so the model never sees him.
-- **Knows common apps.** Built-in tips for 27 apps (browsers, Explorer, Office, Settings, Teams, Spotify, VS
-  Code…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
+- **Knows common apps.** Built-in tips for 32 apps and 27 web sites (browsers, Explorer, Office, Settings, Teams,
+  Spotify, VS Code, Photoshop, Gmail, YouTube…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
 - **Any model.** Claude (native Messages API) or any OpenAI-compatible endpoint: OpenAI, Groq, OpenRouter,
   DeepSeek, LM Studio, llama.cpp… Settings lists the endpoint's models for you.
 
@@ -83,9 +83,11 @@ Prints every step. Risky steps are refused in this mode, because nobody is there
 claude mcp add foxy -- C:\path\to\foxy.exe mcp
 ```
 
-Tools: `scene`, `screenshot`, `click`, `type_text`, `press_keys`, `scroll`, `launch_app`, `focus_window`,
-`read_text`, `wait`. Every acting tool goes through the same guard; approvals pop up on your screen. Each
-action returns the settled new screen, so the client needs no extra call.
+Tools: `scene`, `list_windows`, `app_state`, `screenshot` (with numbered element boxes or a zoom on one element),
+`click`, `type_text`, `paste_text`, `press_keys`, `scroll`, `drag`, `set_value`, `perform_action` (invoke, toggle,
+expand… without the mouse), `launch_app`, `focus_window`, `read_text`, `wait`. Every acting tool goes through the
+same guard; approvals pop up on your screen. Each action returns a `verification:` line (verified only when the
+new state was read back) and the settled new screen, so the client needs no extra call.
 
 ### Settings
 

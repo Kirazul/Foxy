@@ -32,6 +32,8 @@ pub(crate) struct Candidate {
     pub level: Option<Level>,
     /// A heading on a web page (shown with the role "heading").
     pub heading: bool,
+    /// Inside a web page (a `document`), as opposed to the app's own chrome (tab strip, toolbar).
+    pub in_page: bool,
 }
 
 impl Candidate {
@@ -97,6 +99,47 @@ pub(crate) fn scrolled_away(c: &Candidate, window: &Rect) -> i8 {
 pub(crate) fn repeats_parent(c: &Candidate, parent_name: &str, parent_role: &str) -> bool {
     let plain = c.kind() == Kind::Other || (c.role == parent_role && c.checked.is_none() && c.level.is_none());
     plain && !parent_name.is_empty() && clean_name(&c.name) == parent_name
+}
+
+/// Browser processes whose tab strip is collapsed (lowercase exe names).
+const BROWSERS: &[&str] = &[
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "zen.exe", "arc.exe",
+    "chromium.exe", "librewolf.exe", "floorp.exe", "waterfox.exe",
+];
+/// Background tabs listed one by one up to this many; more are folded into one note line.
+const MAX_LISTED_TABS: usize = 6;
+/// Tab titles named in the note, and their length.
+const NOTE_TABS: usize = 12;
+const NOTE_TAB_CHARS: usize = 28;
+
+/// True for a web browser's process name (any case).
+pub(crate) fn is_browser(process: &str) -> bool {
+    BROWSERS.contains(&process.trim().to_lowercase().as_str())
+}
+
+/// In a browser with many tabs, the background tabs of the tab strip cost a line each and are rarely needed:
+/// removes them from `cands` and returns one note naming them (the selected tab, and tabs inside web pages, stay).
+/// None when there are few enough to list.
+pub(crate) fn collapse_tabs(cands: &mut Vec<Candidate>) -> Option<String> {
+    let strip_tab = |c: &Candidate| c.role == "tabitem" && !c.in_page && !c.selected && !c.focused;
+    let count = cands.iter().filter(|c| strip_tab(c)).count();
+    if count <= MAX_LISTED_TABS {
+        return None;
+    }
+    let names: Vec<String> = cands
+        .iter()
+        .filter(|c| strip_tab(c))
+        .map(|c| foxy_core::clip(&clean_name(&c.name), NOTE_TAB_CHARS))
+        .filter(|n| !n.is_empty())
+        .take(NOTE_TABS)
+        .collect();
+    cands.retain(|c| !strip_tab(c));
+    let more = if count > names.len() { " | …" } else { "" };
+    Some(format!(
+        "{count} other browser tabs not listed: {}{more} (ctrl+tab / ctrl+shift+tab cycle, ctrl+1..8 jump; or \
+         focus_window by the tab title)",
+        names.join(" | ")
+    ))
 }
 
 /// Priority tier: lower is more important.
@@ -340,6 +383,26 @@ mod tests {
         assert_eq!(to_element(&c, 1).value, None);
         c.value = "Password".into(); // same as the name: redundant
         assert_eq!(to_element(&c, 1).value, None);
+    }
+
+    #[test]
+    fn many_background_browser_tabs_fold_into_one_note() {
+        let tab = |name: &str| cand("tabitem", Kind::Interactive, name);
+        let mut cands: Vec<Candidate> = (0..9).map(|i| tab(&format!("Page {i}"))).collect();
+        cands[3].selected = true;
+        let mut in_page = tab("Overview");
+        in_page.in_page = true;
+        cands.push(in_page);
+        cands.push(cand("button", Kind::Interactive, "Reload"));
+        let note = collapse_tabs(&mut cands).unwrap();
+        assert!(note.starts_with("8 other browser tabs not listed: Page 0 | Page 1 | Page 2 | Page 4"), "{note}");
+        let left: Vec<&str> = cands.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(left, ["Page 3", "Overview", "Reload"], "the selected tab and page tabs stay");
+
+        let mut few: Vec<Candidate> = (0..6).map(|i| tab(&format!("Tab {i}"))).collect();
+        assert!(collapse_tabs(&mut few).is_none());
+        assert_eq!(few.len(), 6);
+        assert!(is_browser(" MSEdge.exe") && !is_browser("code.exe"));
     }
 
     #[test]
