@@ -27,7 +27,8 @@ static OVERRIDES: Mutex<BTreeMap<&'static str, Option<String>>> = Mutex::new(BTr
 
 /// Settings read with `std::env::var` by other crates (guard, brain, face). They are also set in this process's
 /// environment on save so they apply at once.
-const PROCESS_ENV: &[&str] = &["FOXY_REASONING", "FOXY_FULL_ACCESS", "FOXY_THEME", "FOXY_FOX_SIZE", "FOXY_HOTKEY"];
+const PROCESS_ENV: &[&str] =
+    &["FOXY_REASONING", "FOXY_FULL_ACCESS", "FOXY_SHARED_CURSOR", "FOXY_THEME", "FOXY_FOX_SIZE", "FOXY_HOTKEY"];
 
 /// Read a value from `HKCU\<subkey>`.
 fn read_reg(subkey: &str, name: &str) -> Option<String> {
@@ -138,6 +139,7 @@ pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize,
         fox_size,
         theme: theme.unwrap_or_else(|| "system".into()),
         full_access: truthy(get("FOXY_FULL_ACCESS")),
+        shared_cursor: foxy_core::ghost::enabled_from(get("FOXY_SHARED_CURSOR").as_deref()),
         hotkey,
     }
 }
@@ -161,6 +163,8 @@ pub fn changes(s: &Settings) -> Vec<Change> {
         ("FOXY_FOX_SIZE", Some(s.fox_size.label().to_string())),
         ("FOXY_THEME", opt(&s.theme).filter(|t| t != "system")),
         ("FOXY_FULL_ACCESS", s.full_access.then(|| "1".to_string())),
+        // On is the default: only "off" is stored.
+        ("FOXY_SHARED_CURSOR", (!s.shared_cursor).then(|| "0".to_string())),
         ("FOXY_HOTKEY", opt(&s.hotkey)),
     ];
     if let Some(k) = s.new_key.as_deref().and_then(opt) {
@@ -231,6 +235,7 @@ pub fn user_name() -> Option<String> {
 /// didn't inherit them (e.g. a shell started before `setx`).
 const SETTINGS: &[&str] = &[
     "FOXY_FULL_ACCESS",
+    "FOXY_SHARED_CURSOR",
     "FOXY_READ_ONLY",
     "FOXY_SHOW_IN_CAPTURE",
     "FOXY_THEME",
@@ -281,6 +286,7 @@ mod tests {
         assert_eq!(s.stt_model, DEFAULT_STT_MODEL);
         assert_eq!(s.theme, "system");
         assert!(!s.full_access);
+        assert!(s.shared_cursor, "the shared cursor is on by default");
         assert!(!settings_from(env(&[]), FoxSize::Medium, String::new()).has_key);
     }
 
@@ -293,6 +299,7 @@ mod tests {
             ("FOXY_REASONING", "High"),
             ("FOXY_THEME", "dark"),
             ("FOXY_FULL_ACCESS", "yes"),
+            ("FOXY_SHARED_CURSOR", "off"),
             ("FOXY_STT_BASE_URL", "https://api.groq.com/openai/v1"),
             ("FOXY_STT_MODEL", "whisper-large-v3-turbo"),
         ]);
@@ -308,6 +315,8 @@ mod tests {
         assert_eq!(get("FOXY_REASONING"), Some(Some("high".into())));
         assert_eq!(get("FOXY_THEME"), Some(Some("dark".into())));
         assert_eq!(get("FOXY_FULL_ACCESS"), Some(Some("1".into())));
+        assert!(!s.shared_cursor);
+        assert_eq!(get("FOXY_SHARED_CURSOR"), Some(Some("0".into())));
         assert_eq!(get("FOXY_FOX_SIZE"), Some(Some("small".into())));
         assert_eq!(get("FOXY_HOTKEY"), Some(Some("Win+Shift+F".into())));
         // Applying the changes over the saved values gives the same Settings back.
@@ -323,9 +332,11 @@ mod tests {
             stt_new_key: Some("ignored".into()),
             theme: "system".into(),
             full_access: false,
+            shared_cursor: true,
             ..Default::default()
         };
         let ch = changes(&s);
+        assert!(ch.contains(&("FOXY_SHARED_CURSOR", None)), "on is the default, nothing stored");
         assert!(ch.contains(&("FOXY_API_KEY", Some("sk-new".into()))));
         assert!(ch.contains(&("FOXY_STT_API_KEY", None)));
         assert!(ch.contains(&("FOXY_STT_BASE_URL", None)));

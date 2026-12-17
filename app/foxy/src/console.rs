@@ -17,6 +17,8 @@ pub fn attach() {
 /// Prints instead of showing Foxy. Risky actions are refused (nobody is there to approve).
 struct ConsoleHost {
     takeover: Takeover,
+    /// Foxy's cursor overlay, on a thread of its own, from his first action to the end of the task.
+    overlay: std::sync::Mutex<Option<foxy_face::CursorOverlay>>,
 }
 
 impl Host for ConsoleHost {
@@ -34,7 +36,15 @@ impl Host for ConsoleHost {
         None
     }
     fn driving(&self, on: bool) {
-        self.takeover.arm(on);
+        // With the shared cursor the watch (for a real Esc) runs from Foxy's first action to the end of the task.
+        if on || !self.takeover.is_shared() {
+            self.takeover.arm(on);
+        }
+        if on && let Ok(mut overlay) = self.overlay.lock()
+            && overlay.is_none()
+        {
+            *overlay = foxy_face::cursor_overlay();
+        }
     }
     fn debug(&self, text: &str) {
         if std::env::var_os("FOXY_DEBUG").is_some() {
@@ -55,8 +65,11 @@ pub fn run_task(goal: &str) -> Result<i32> {
     let client = Client::new(cfg);
     let mut eyes = foxy_eyes::Eyes::new()?;
     let takeover = Takeover::start();
-    let host = ConsoleHost { takeover: takeover.clone() };
+    let host = ConsoleHost { takeover: takeover.clone(), overlay: Default::default() };
     let out = foxy_brain::run_task(goal, &client, &mut eyes, &host, &takeover);
+    if let Ok(mut overlay) = host.overlay.lock() {
+        overlay.take();
+    }
     takeover.arm(false);
     if !out.success && !takeover.reason().is_empty() && out.summary.starts_with("Stopped") {
         println!("  (what stopped it: {})", takeover.reason());

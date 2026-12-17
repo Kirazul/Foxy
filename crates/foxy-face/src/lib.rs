@@ -38,7 +38,7 @@ use std::thread::JoinHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-pub use cursor::restore_system_cursors;
+pub use cursor::{Standalone as CursorOverlay, restore_system_cursors, standalone as cursor_overlay};
 pub use edge::{FoxSize, fox_size, set_fox_size};
 
 /// What the app asks the face to do.
@@ -72,7 +72,8 @@ pub enum FaceCmd {
     Log(String),
     /// A task is running: show Stop in the popup.
     Busy(bool),
-    /// Orange cursor on/off.
+    /// Foxy's cursor overlay on/off: his own orange pointer with the shared cursor, else a halo and name tag
+    /// following the real pointer. The user's pointer itself is never changed.
     CursorSkin(bool),
     /// Open the Settings window (or bring it forward) showing these values.
     ShowSettings(Settings),
@@ -145,6 +146,8 @@ pub struct Settings {
     pub theme: String,
     /// Risky steps run without asking (FOXY_FULL_ACCESS=1).
     pub full_access: bool,
+    /// Foxy has his own pointer and works next to the user (FOXY_SHARED_CURSOR, on unless "0").
+    pub shared_cursor: bool,
     /// The global hotkey, e.g. "Ctrl+Alt+F" (FOXY_HOTKEY).
     pub hotkey: String,
 }
@@ -166,6 +169,7 @@ impl std::fmt::Debug for Settings {
             .field("fox_size", &self.fox_size)
             .field("theme", &self.theme)
             .field("full_access", &self.full_access)
+            .field("shared_cursor", &self.shared_cursor)
             .field("hotkey", &self.hotkey)
             .finish()
     }
