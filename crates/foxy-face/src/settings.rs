@@ -35,6 +35,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use foxy_core::i18n::{self, Lang, Msg, t, tf};
+
 use crate::assets::{self, Image};
 use crate::connect::{CHot, Connect, TIMER as CONNECT_TIMER};
 use crate::gfx::{self, RectF};
@@ -107,27 +109,27 @@ pub(crate) fn mods_label(ctrl: bool, alt: bool, shift: bool, win: bool) -> Strin
 
 /// Why `voice` can't be the voice shortcut next to Foxy's `main` hotkey (both are labels or specs), if it can't.
 pub(crate) fn voice_hotkey_problem(main: &str, voice: &str) -> Option<&'static str> {
-    hotkey::same(main, voice).then_some("That is already Foxy's hotkey: pick another")
+    hotkey::same(main, voice).then(|| t(Msg::HotkeyClashMain))
 }
 
 /// The offline engine's state as Settings › Voice shows it, and how it reads.
 pub(crate) fn engine_line(e: VoiceEngine) -> (String, Tone) {
     match e {
-        VoiceEngine::Ready => ("✓ Installed on this PC".into(), Tone::Ok),
-        VoiceEngine::NotDownloaded { mb } => (format!("{mb} MB download on first use"), Tone::Muted),
-        VoiceEngine::Downloading { percent } => (format!("Downloading… {percent}%"), Tone::Ok),
-        VoiceEngine::Unknown => ("Checking…".into(), Tone::Muted),
+        VoiceEngine::Ready => (t(Msg::EngineReady).into(), Tone::Ok),
+        VoiceEngine::NotDownloaded { mb } => (tf(Msg::EngineNotDownloaded, &[("mb", &mb)]), Tone::Muted),
+        VoiceEngine::Downloading { percent } => (tf(Msg::EngineDownloading, &[("percent", &percent)]), Tone::Ok),
+        VoiceEngine::Unknown => (t(Msg::Checking).into(), Tone::Muted),
     }
 }
 
 /// A recorded key combination as a hotkey label ("Ctrl+Alt+F"), or why it can't be one.
 pub(crate) fn recorded_hotkey(ctrl: bool, alt: bool, shift: bool, win: bool, vk: u32) -> Result<String, &'static str> {
     if !(ctrl || alt || win) {
-        return Err("Hold Ctrl, Alt or Win with the key");
+        return Err(t(Msg::HotkeyNeedsModifier));
     }
-    let key = key_name(vk).ok_or("Use a letter, digit, F-key or Space")?;
+    let key = key_name(vk).ok_or_else(|| t(Msg::HotkeyNeedsKey))?;
     let mods = mods_label(ctrl, alt, shift, win);
-    let (m, k) = hotkey::parse(&format!("{mods}+{key}")).ok_or("That shortcut can't be used")?;
+    let (m, k) = hotkey::parse(&format!("{mods}+{key}")).ok_or_else(|| t(Msg::HotkeyUnusable))?;
     Ok(hotkey::label(m, k))
 }
 
@@ -141,8 +143,9 @@ pub(crate) fn next_probe() -> u32 {
 /// The status line for a model list: "✓ 14 models · 230 ms", "no models listed", or the error.
 pub(crate) fn models_note(list: &ModelList) -> (String, Tone) {
     match &list.models {
-        Ok(m) if m.is_empty() => (format!("✓ Connected in {} ms, no models listed: type the model id", list.ms), Tone::Ok),
-        Ok(m) => (format!("✓ Connected · {} model{} · {} ms", m.len(), if m.len() == 1 { "" } else { "s" }, list.ms), Tone::Ok),
+        Ok(m) if m.is_empty() => (tf(Msg::ConnectedNoList, &[("ms", &list.ms)]), Tone::Ok),
+        Ok(m) if m.len() == 1 => (tf(Msg::ConnectedOne, &[("ms", &list.ms)]), Tone::Ok),
+        Ok(m) => (tf(Msg::ConnectedMany, &[("n", &m.len()), ("ms", &list.ms)]), Tone::Ok),
         Err(e) => (e.clone(), Tone::Bad),
     }
 }
@@ -326,6 +329,8 @@ pub(crate) struct Chrome {
     pub dpi: u32,
     pub theme: Theme,
     fonts: Option<Fonts>,
+    /// The language the fonts were made for (it picks the face).
+    font_lang: Lang,
     brush: HBRUSH,
     colors: &'static LocalKey<Cell<Colors>>,
     icons: [HICON; 2],
@@ -385,6 +390,7 @@ impl Chrome {
             dpi: 0,
             theme: theme::DARK,
             fonts: None,
+            font_lang: Lang::Auto,
             brush: HBRUSH::default(),
             colors,
             icons: [HICON::default(); 2],
@@ -461,10 +467,11 @@ impl Chrome {
     }
 
     pub fn apply_dpi(&mut self, dpi: u32) {
-        if dpi == self.dpi && self.fonts.is_some() {
+        if dpi == self.dpi && self.fonts.is_some() && self.font_lang == win::font_key() {
             return;
         }
         self.dpi = dpi;
+        self.font_lang = win::font_key();
         let fonts = Fonts::new(dpi);
         for &e in &self.edits {
             // SAFETY: the font outlives the EDITs' use of it: it stays in self.fonts until replaced, after the
@@ -475,6 +482,19 @@ impl Chrome {
             }
         }
         self.fonts = Some(fonts);
+    }
+
+    /// The interface language changed: the title (taskbar, Alt+Tab) and the fonts follow.
+    pub fn relanguage(&mut self, title: &str) {
+        let w = win::wide(title);
+        // SAFETY: our own window; w is null-terminated.
+        unsafe {
+            let _ = SetWindowTextW(self.hwnd, PCWSTR(w.as_ptr()));
+        }
+        if self.dpi != 0 {
+            self.apply_dpi(self.dpi);
+        }
+        self.invalidate();
     }
 
     pub fn px(&self, dip: f64) -> i32 {
@@ -537,6 +557,13 @@ impl Chrome {
         let Some(d) = Dib::new(1, 1) else { return 0 };
         let _s = crate::text::Select::font(d.dc, fonts.get(f));
         crate::text::width(d.dc, s)
+    }
+
+    /// Height of `s` wrapped at `w` pixels in style `f` (at least one line).
+    pub fn para_h(&self, f: F, s: &str, w: i32) -> i32 {
+        let Some(fonts) = self.fonts.as_ref() else { return self.px(20.0) };
+        let Some(d) = Dib::new(1, 1) else { return self.px(20.0) };
+        crate::text::wrap(d.dc, fonts.get(f), s, w.max(1)).h()
     }
 
     fn line_h(&self, f: F) -> i32 {
@@ -1159,6 +1186,10 @@ enum Hot {
     WakeWord,
     Hotkey,
     VoiceHotkey,
+    /// The language box (opens or closes its list).
+    Language,
+    /// A row of the language list: 0 is Automatic, then [`Lang::ALL`].
+    LangRow(usize),
     Test,
     Cancel,
     Save,
@@ -1175,6 +1206,10 @@ struct Window {
     recording_voice: bool,
     hotkey_note: Option<(String, Tone)>,
     voice_note: Option<(String, Tone)>,
+    /// The language list is open, scrolled to this row.
+    lang_list: Option<usize>,
+    /// The language saved when the window opened (Cancel goes back to it).
+    lang_saved: Lang,
     hover: Option<Hot>,
     pressed: Option<Hot>,
     items: Vec<Item<Hot>>,
@@ -1193,7 +1228,7 @@ fn with<R>(f: impl FnOnce(&mut Window) -> R) -> Option<R> {
 }
 
 pub fn init() -> anyhow::Result<()> {
-    let c = Chrome::new("FoxyFaceSettings", "Foxy settings", Some(settings_proc), &PASSWORDS, &COLORS)?;
+    let c = Chrome::new("FoxyFaceSettings", t(Msg::SettingsTitle), Some(settings_proc), &PASSWORDS, &COLORS)?;
     STATE.with(|s| {
         *s.borrow_mut() = Some(Window {
             c,
@@ -1205,6 +1240,8 @@ pub fn init() -> anyhow::Result<()> {
             recording_voice: false,
             hotkey_note: None,
             voice_note: None,
+            lang_list: None,
+            lang_saved: Lang::Auto,
             hover: None,
             pressed: None,
             items: Vec::new(),
@@ -1338,10 +1375,38 @@ pub fn voice_engine(e: VoiceEngine) {
     });
 }
 
-/// Close without saving: the chat goes back to the saved theme if the user was previewing another one.
+/// Close without saving: everything goes back to the saved theme and language if the user was previewing others.
 fn hide() {
+    let saved = with(|w| w.lang_saved);
     close();
     crate::popup::restyle();
+    if let Some(lang) = saved
+        && lang.resolve() != i18n::current()
+    {
+        i18n::set(lang);
+        ui::relanguage();
+    }
+}
+
+/// The interface language changed: new title, fonts and words.
+pub fn relanguage() {
+    with(|w| {
+        w.c.relanguage(t(Msg::SettingsTitle));
+        w.connect.relanguage(&w.c);
+        if w.visible {
+            w.relayout();
+        }
+    });
+}
+
+/// The choices of the language list: Automatic, then every language.
+fn lang_choices() -> Vec<Lang> {
+    std::iter::once(Lang::Auto).chain(Lang::ALL).collect()
+}
+
+/// How a language choice reads: its own name, or "Automatic (Windows language)".
+fn lang_label(l: Lang) -> String {
+    if l == Lang::Auto { t(Msg::LanguageAuto).to_string() } else { l.native_name().to_string() }
 }
 
 fn close() {
@@ -1353,6 +1418,7 @@ fn close() {
         w.connect.stop_wait(&w.c);
         w.connect.close_drop();
         w.recording = None;
+        w.lang_list = None;
         w.hover = None;
         w.pressed = None;
         // Typed keys are not kept around once the window closes.
@@ -1385,7 +1451,25 @@ impl Window {
         self.recording = None;
         self.hotkey_note = None;
         self.voice_note = None;
+        self.lang_list = None;
+        // Without a saved choice (Settings built elsewhere), Cancel keeps the language in use now.
+        let empty = s.language.trim().is_empty();
+        self.lang_saved = if empty { i18n::current() } else { i18n::from_setting(Some(&s.language)) };
         self.s = s;
+        if !empty {
+            self.s.language = self.lang_saved.code().to_string();
+        }
+        // Opened on another tab for a demo or a screenshot (FOXY_SETTINGS_TAB=voice|general|language, the last
+        // with the language list open).
+        self.tab = match std::env::var("FOXY_SETTINGS_TAB").unwrap_or_default().to_ascii_lowercase().as_str() {
+            "voice" => Tab::Voice,
+            "general" => Tab::General,
+            "language" => {
+                self.lang_list = Some(0);
+                Tab::General
+            }
+            _ => Tab::Model,
+        };
     }
 
     /// The window's values as Settings (typed keys included, once).
@@ -1434,21 +1518,21 @@ impl Window {
     }
 
     fn layout(&self) -> Vec<Item<Hot>> {
-        let t = self.c.theme;
+        let t_ = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, h) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
         let mut items = Vec::new();
         // Title bar.
-        items.push(Item::Text { r: rect(x0, 0, x1 - p(40.0), p(TITLE_H)), s: "Settings".into(), font: F::Title, color: t.text, align: DT_LEFT });
+        items.push(Item::Text { r: rect(x0, 0, x1 - p(40.0), p(TITLE_H)), s: t(Msg::Settings).into(), font: F::Title, color: t_.text, align: DT_LEFT });
         items.push(Item::Icon { r: rect(w - p(48.0), p(12.0), w - p(16.0), p(44.0)), glyph: Glyph::Close, hot: Hot::Close });
         // Tabs.
         let tabs = rect(x0, p(TITLE_H), x1, p(TITLE_H + 36.0));
         items.push(Item::Panel { r: tabs });
         let seg_w = (tabs.right - tabs.left - p(6.0)) / 3;
-        for (i, (tab, name)) in [(Tab::Model, "Model"), (Tab::Voice, "Voice"), (Tab::General, "General")].into_iter().enumerate() {
+        for (i, (tab, name)) in [(Tab::Model, Msg::Model), (Tab::Voice, Msg::TabVoice), (Tab::General, Msg::TabGeneral)].into_iter().enumerate() {
             let l = tabs.left + p(3.0) + i as i32 * seg_w;
-            items.push(Item::Segment { r: rect(l, tabs.top + p(3.0), l + seg_w, tabs.bottom - p(3.0)), s: name.into(), on: self.tab == tab, hot: Hot::Tab(tab) });
+            items.push(Item::Segment { r: rect(l, tabs.top + p(3.0), l + seg_w, tabs.bottom - p(3.0)), s: t(name).into(), on: self.tab == tab, hot: Hot::Tab(tab) });
         }
         let top = p(112.0);
         let fy = h - p(68.0);
@@ -1457,19 +1541,26 @@ impl Window {
             Tab::Voice => self.layout_voice(&mut items, top),
             Tab::General => self.layout_general(&mut items, top),
         }
-        // Footer.
+        // Footer: buttons as wide as their words (88 DIP at least).
         items.push(Item::Rule { r: rect(0, fy, w, fy + 1) });
         let (by, bh) = (h - p(52.0), p(36.0));
-        let save = rect(x1 - p(88.0), by, x1, by + bh);
-        let cancel = rect(save.left - p(8.0) - p(88.0), by, save.left - p(8.0), by + bh);
-        items.push(Item::Button { r: cancel, s: "Cancel".into(), style: Btn::Secondary, enabled: true, hot: Hot::Cancel });
-        items.push(Item::Button { r: save, s: "Save".into(), style: Btn::Primary, enabled: true, hot: Hot::Save });
+        let bw = |s: &str| p(88.0).max(self.c.text_w(F::Semi, s) + p(28.0));
+        let save = rect(x1 - bw(t(Msg::Save)), by, x1, by + bh);
+        let cancel = rect(save.left - p(8.0) - bw(t(Msg::Cancel)), by, save.left - p(8.0), by + bh);
+        items.push(Item::Button { r: cancel, s: t(Msg::Cancel).into(), style: Btn::Secondary, enabled: true, hot: Hot::Cancel });
+        items.push(Item::Button { r: save, s: t(Msg::Save).into(), style: Btn::Primary, enabled: true, hot: Hot::Save });
         if self.tab == Tab::Model && !self.connect.picking {
-            let tw = self.c.text_w(F::Semi, "Test connection") + p(28.0);
-            items.push(Item::Button { r: rect(x0, by, x0 + tw, by + bh), s: "Test connection".into(), style: Btn::Secondary, enabled: true, hot: Hot::Test });
+            let test = t(Msg::TestConnection);
+            let tw = (self.c.text_w(F::Semi, test) + p(28.0)).min(cancel.left - p(8.0) - x0);
+            items.push(Item::Button { r: rect(x0, by, x0 + tw, by + bh), s: test.into(), style: Btn::Secondary, enabled: true, hot: Hot::Test });
         }
         if self.tab == Tab::Model
             && let Some(list) = self.connect.list_item(&self.c, &items, p(104.0), fy - p(8.0), |i| Hot::C(CHot::Row(i)))
+        {
+            items.push(list);
+        }
+        if self.tab == Tab::General
+            && let Some(list) = self.lang_list_item(&items, fy - p(8.0))
         {
             items.push(list);
         }
@@ -1477,103 +1568,166 @@ impl Window {
     }
 
     fn layout_model(&self, items: &mut Vec<Item<Hot>>, y: i32, bottom: i32) {
-        let t = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
         if self.connect.picking {
-            self.label_row(items, y, "Choose how Foxy thinks", None);
+            self.label_row(items, y, t(Msg::ChooseBrain), None);
             self.connect.layout(&self.c, items, (x0, x1, y + p(24.0), bottom), Hot::C);
             return;
         }
         let y = self.connect.layout(&self.c, items, (x0, x1, y, bottom), Hot::C);
         let base = self.connect.p().base;
         if y + p(56.0) <= bottom {
-            self.label_row(items, y, "Thinking effort", None);
-            items.extend(self.c.chips(x0, y + p(22.0), &["Low", "Medium", "High"], effort_index(&self.s.effort, base), Hot::Effort));
-        } else {
-            let _ = t;
+            self.label_row(items, y, t(Msg::ThinkingEffort), None);
+            let names = [t(Msg::EffortLow), t(Msg::EffortMedium), t(Msg::EffortHigh)];
+            items.extend(self.c.chips(x0, y + p(22.0), &names, effort_index(&self.s.effort, base), Hot::Effort));
         }
+    }
+
+    /// A toggle row with its title and the paragraph under it. Returns where the next row starts.
+    fn toggle_row(&self, items: &mut Vec<Item<Hot>>, y: i32, on: bool, hot: Hot, title: &str, why: &str) -> i32 {
+        let t_ = self.c.theme;
+        let p = |d: f64| self.c.px(d);
+        let (w, _) = self.c.client();
+        let (x0, x1) = (p(24.0), w - p(24.0));
+        items.push(Item::Toggle { r: rect(x0, y, x1, y + p(24.0)), on, hot });
+        items.push(Item::Text { r: rect(x0, y, x1 - p(48.0), y + p(24.0)), s: title.into(), font: F::Semi, color: t_.text, align: DT_LEFT });
+        let ph = self.c.para_h(F::Small, why, x1 - p(48.0) - x0);
+        items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(28.0) + ph), s: why.into(), font: F::Small, color: t_.muted });
+        y + p(28.0) + ph + p(12.0)
     }
 
     fn layout_voice(&self, items: &mut Vec<Item<Hot>>, y: i32) {
-        let t = self.c.theme;
+        let t_ = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
-        // What it is and where it stands, in one panel.
+        // What it is and where it stands, in one panel (as tall as its text).
         let (state, tone) = engine_line(ENGINE.with(Cell::get));
-        self.label_row(items, y, "Offline voice", Some((state, if tone == Tone::Ok { ACCENT_TEXT } else { tone.color(&t) })));
-        let panel = rect(x0, y + p(26.0), x1, y + p(136.0));
+        self.label_row(items, y, t(Msg::OfflineVoice), Some((state, if tone == Tone::Ok { ACCENT_TEXT } else { tone.color(&t_) })));
+        let what = t(Msg::VoiceAbout);
+        let inner = (x1 - x0) - p(32.0);
+        let what_h = self.c.para_h(F::Label, what, inner);
+        let panel = rect(x0, y + p(26.0), x1, y + p(26.0) + p(14.0) + what_h + p(40.0));
         items.push(Item::Panel { r: panel });
-        let what = "Speech recognition runs offline on this PC — free and private. English, French, German, Spanish; \
-                    the language is detected automatically.";
-        items.push(Item::Para { r: rect(panel.left + p(16.0), panel.top + p(14.0), panel.right - p(16.0), panel.top + p(66.0)), s: what.into(), font: F::Label, color: t.text });
-        let model = "NVIDIA FastConformer · nothing you say leaves this PC";
-        items.push(Item::Text { r: rect(panel.left + p(16.0), panel.bottom - p(32.0), panel.right - p(16.0), panel.bottom - p(10.0)), s: model.into(), font: F::Small, color: t.muted, align: DT_LEFT });
+        items.push(Item::Para { r: rect(panel.left + p(16.0), panel.top + p(14.0), panel.right - p(16.0), panel.top + p(14.0) + what_h), s: what.into(), font: F::Label, color: t_.text });
+        let model = format!("NVIDIA FastConformer · {}", t(Msg::VoicePrivate));
+        items.push(Item::Text { r: rect(panel.left + p(16.0), panel.bottom - p(32.0), panel.right - p(16.0), panel.bottom - p(10.0)), s: model, font: F::Small, color: t_.muted, align: DT_LEFT });
         // The voice shortcut, recorded like the main hotkey.
-        let y = panel.bottom + p(22.0);
-        let note = self.voice_note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&t)));
-        self.label_row(items, y, "Voice shortcut", note);
+        let y = panel.bottom + p(18.0);
+        let note = self.voice_note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&t_)));
+        self.label_row(items, y, t(Msg::VoiceShortcut), note);
         let (s, active) = match &self.recording {
-            Some(partial) if self.recording_voice && partial.is_empty() => ("Press a shortcut… (Esc cancels)".to_string(), true),
+            Some(partial) if self.recording_voice && partial.is_empty() => (t(Msg::HotkeyPress).to_string(), true),
             Some(partial) if self.recording_voice => (format!("{partial}+…"), true),
-            _ if self.s.voice_hotkey.is_empty() => ("Click, then press a shortcut".to_string(), false),
+            _ if self.s.voice_hotkey.is_empty() => (t(Msg::HotkeyClickToSet).to_string(), false),
             _ => (self.s.voice_hotkey.clone(), false),
         };
-        items.push(Item::Pick { r: rect(x0, y + p(22.0), x1, y + p(60.0)), s, active, hot: Hot::VoiceHotkey });
-        let y = y + p(70.0);
-        let rows = [("Hold", "Talk, and let go to send"), ("Tap", "Talk hands-free: stop talking, or tap again, to send")];
-        for (i, (k, what)) in rows.iter().enumerate() {
-            let ry = y + i as i32 * p(24.0);
-            items.push(Item::Text { r: rect(x0, ry, x0 + p(56.0), ry + p(22.0)), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });
-            items.push(Item::Text { r: rect(x0 + p(56.0), ry, x1, ry + p(22.0)), s: what.to_string(), font: F::Label, color: t.secondary, align: DT_LEFT });
+        items.push(Item::Pick { r: rect(x0, y + p(22.0), x1, y + p(58.0)), s, active, hot: Hot::VoiceHotkey });
+        let y = y + p(66.0);
+        let rows = [(t(Msg::Hold), t(Msg::HoldToTalk)), (t(Msg::Tap), t(Msg::TapToTalk))];
+        // The gesture column is as wide as its longest word.
+        let kw = rows.iter().map(|(k, _)| self.c.text_w(F::Semi, k)).max().unwrap_or(0).max(p(44.0)) + p(12.0);
+        // Each explanation wraps when it is long (German, Russian…), pushing the next row down.
+        let mut y = y;
+        for (k, what) in rows {
+            let wh = self.c.para_h(F::Label, what, x1 - x0 - kw).max(p(22.0));
+            items.push(Item::Text { r: rect(x0, y, x0 + kw, y + p(22.0)), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });
+            items.push(Item::Para { r: rect(x0 + kw, y + p(2.0), x1, y + p(2.0) + wh), s: what.to_string(), font: F::Label, color: t_.secondary });
+            y += wh + p(2.0);
         }
-        let main = if self.s.hotkey.is_empty() { "Foxy's hotkey".to_string() } else { self.s.hotkey.clone() };
-        let more = format!("Holding {main} talks too, and so does the mic button next to Send in the chat. Esc cancels.");
-        items.push(Item::Para { r: rect(x0, y + p(56.0), x1, y + p(92.0)), s: more, font: F::Small, color: t.muted });
+        let main = if self.s.hotkey.is_empty() { t(Msg::FoxysHotkey).to_string() } else { self.s.hotkey.clone() };
+        let more = tf(Msg::HoldingTalks, &[("key", &main)]);
+        let more_h = self.c.para_h(F::Small, &more, x1 - x0);
+        let y = y + p(6.0);
+        items.push(Item::Para { r: rect(x0, y, x1, y + more_h), s: more, font: F::Small, color: t_.muted });
         // The wake word.
-        let y = y + p(102.0);
-        items.push(Item::Toggle { r: rect(x0, y, x1, y + p(24.0)), on: self.s.wake_word, hot: Hot::WakeWord });
-        items.push(Item::Text { r: rect(x0, y, x1 - p(48.0), y + p(24.0)), s: "Wake word: say \u{201c}Foxy\u{201d}".into(), font: F::Semi, color: t.text, align: DT_LEFT });
-        let why = "He listens for his name on this PC only. Talk while he works to pause him; say \u{201c}continue\u{201d} or \u{201c}stop\u{201d}.";
-        items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(76.0)), s: why.into(), font: F::Small, color: t.muted });
+        let y = y + more_h + p(14.0);
+        self.toggle_row(items, y, self.s.wake_word, Hot::WakeWord, t(Msg::WakeWord), t(Msg::WakeWordWhy));
     }
 
     fn layout_general(&self, items: &mut Vec<Item<Hot>>, y: i32) {
-        let t = self.c.theme;
+        let t_ = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
-        self.label_row(items, y, "Fox size", None);
+        // Language: a box that opens the list of languages, each in its own name.
+        self.label_row(items, y, t(Msg::Language), None);
+        let lang = i18n::from_setting(Some(&self.s.language));
+        let pick = rect(x0, y + p(22.0), x1, y + p(56.0));
+        items.push(Item::Pick { r: pick, s: lang_label(lang), active: self.lang_list.is_some(), hot: Hot::Language });
+        items.push(Item::Icon { r: rect(pick.right - p(34.0), pick.top + p(3.0), pick.right - p(4.0), pick.bottom - p(3.0)), glyph: Glyph::Chevron, hot: Hot::Language });
+        let y = y + p(66.0);
+        self.label_row(items, y, t(Msg::FoxSize), None);
         let size = SIZES.iter().position(|s| *s == self.s.fox_size).unwrap_or(1);
-        items.extend(self.c.chips(x0, y + p(22.0), &["Small", "Medium", "Large"], size, Hot::Size));
-        let y = y + p(70.0);
-        self.label_row(items, y, "Theme", None);
-        items.extend(self.c.chips(x0, y + p(22.0), &["System", "Dark", "Light"], theme_index(&self.s.theme), Hot::Theme));
-        let y = y + p(70.0);
-        let note = self.hotkey_note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&t)));
-        self.label_row(items, y, "Hotkey", note);
+        let sizes = [t(Msg::SizeSmall), t(Msg::SizeMedium), t(Msg::SizeLarge)];
+        items.extend(self.c.chips(x0, y + p(22.0), &sizes, size, Hot::Size));
+        let y = y + p(64.0);
+        self.label_row(items, y, t(Msg::Theme), None);
+        let themes = [t(Msg::ThemeSystem), t(Msg::ThemeDark), t(Msg::ThemeLight)];
+        items.extend(self.c.chips(x0, y + p(22.0), &themes, theme_index(&self.s.theme), Hot::Theme));
+        let y = y + p(64.0);
+        let note = self.hotkey_note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&t_)));
+        self.label_row(items, y, t(Msg::Hotkey), note);
         let (s, active) = match &self.recording {
-            Some(partial) if partial.is_empty() => ("Press a shortcut… (Esc cancels)".to_string(), true),
+            Some(partial) if partial.is_empty() => (t(Msg::HotkeyPress).to_string(), true),
             Some(partial) => (format!("{partial}+…"), true),
-            None if self.s.hotkey.is_empty() => ("Click, then press a shortcut".to_string(), false),
+            None if self.s.hotkey.is_empty() => (t(Msg::HotkeyClickToSet).to_string(), false),
             None => (self.s.hotkey.clone(), false),
         };
-        items.push(Item::Pick { r: rect(x0, y + p(22.0), x1, y + p(60.0)), s, active, hot: Hot::Hotkey });
-        let y = y + p(66.0);
-        let tip = "Tap: quick bar · Double-tap: full chat · Hold: talk";
-        items.push(Item::Text { r: rect(x0, y, x1, y + p(18.0)), s: tip.into(), font: F::Small, color: t.muted, align: DT_LEFT });
-        let y = y + p(32.0);
-        items.push(Item::Toggle { r: rect(x0, y, x1, y + p(24.0)), on: self.s.full_access, hot: Hot::FullAccess });
-        items.push(Item::Text { r: rect(x0, y, x1 - p(48.0), y + p(24.0)), s: "Full access".into(), font: F::Semi, color: t.text, align: DT_LEFT });
-        let why = "Risky steps run without asking. They are still logged, a click, Esc or Stop still stops Foxy, and hard blocks stay.";
-        items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(66.0)), s: why.into(), font: F::Small, color: t.muted });
-        let y = y + p(76.0);
-        items.push(Item::Toggle { r: rect(x0, y, x1, y + p(24.0)), on: self.s.shared_cursor, hot: Hot::SharedCursor });
-        items.push(Item::Text { r: rect(x0, y, x1 - p(48.0), y + p(24.0)), s: "Shared cursor".into(), font: F::Semi, color: t.text, align: DT_LEFT });
-        let why = "Foxy uses his own pointer: move, scroll and type freely. A click or Esc stops him.";
-        items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(66.0)), s: why.into(), font: F::Small, color: t.muted });
+        items.push(Item::Pick { r: rect(x0, y + p(22.0), x1, y + p(56.0)), s, active, hot: Hot::Hotkey });
+        let y = y + p(62.0);
+        items.push(Item::Text { r: rect(x0, y, x1, y + p(18.0)), s: t(Msg::HotkeyGestures).into(), font: F::Small, color: t_.muted, align: DT_LEFT });
+        let y = y + p(28.0);
+        let y = self.toggle_row(items, y, self.s.full_access, Hot::FullAccess, t(Msg::FullAccess), t(Msg::FullAccessWhy));
+        self.toggle_row(items, y, self.s.shared_cursor, Hot::SharedCursor, t(Msg::SharedCursor), t(Msg::SharedCursorWhy));
+    }
+
+    /// The open language list under the language box, down to `bottom` (scrolls with the wheel).
+    fn lang_list_item(&self, items: &[Item<Hot>], bottom: i32) -> Option<Item<Hot>> {
+        let first = self.lang_list?;
+        let field = items.iter().find_map(|it| match it {
+            Item::Pick { r, hot: Hot::Language, .. } => Some(*r),
+            _ => None,
+        })?;
+        let p = |d: f64| self.c.px(d);
+        let choices = lang_choices();
+        let rows: Vec<String> = choices.iter().map(|&l| lang_label(l)).collect();
+        let row_h = p(30.0);
+        let want = rows.len() as i32 * row_h + p(8.0);
+        let top = field.bottom + p(4.0);
+        let r = rect(field.left, top, field.right, top + want.min(bottom - top));
+        let current = i18n::from_setting(Some(&self.s.language));
+        let sel = choices.iter().position(|&l| l == current);
+        Some(Item::List { r, rows, sel, first, row_h, empty: String::new(), hot: Hot::LangRow })
+    }
+
+    /// Rows of the language list that fit on screen.
+    fn lang_visible(&self) -> usize {
+        self.items
+            .iter()
+            .find_map(|it| match it {
+                Item::List { r, row_h, hot, .. } if hot(0) == Hot::LangRow(0) => Some(((r.bottom - r.top - self.c.px(8.0)) / (*row_h).max(1)) as usize),
+                _ => None,
+            })
+            .unwrap_or(1)
+            .max(1)
+    }
+
+    /// Preview a language choice everywhere at once (Save keeps it, Cancel goes back).
+    fn choose_language(&mut self, lang: Lang) {
+        self.s.language = lang.code().to_string();
+        self.lang_list = None;
+        if lang.resolve() != i18n::current() {
+            i18n::set(lang);
+            self.c.relanguage(t(Msg::SettingsTitle));
+            self.connect.relanguage(&self.c);
+            // The other windows have their own state, free while this one is borrowed.
+            crate::popup::relanguage();
+            crate::onboarding::relanguage();
+            crate::tray::refresh();
+        }
     }
 
     /// A click. Returns the EDIT to focus once the state is released.
@@ -1581,10 +1735,26 @@ impl Window {
         let mut focus = None;
         match hot {
             Hot::Close | Hot::Cancel | Hot::Save => {}
-            Hot::Tab(t) => {
-                self.tab = t;
+            Hot::Tab(tab) => {
+                self.tab = tab;
                 self.connect.close_drop();
                 self.recording = None;
+                self.lang_list = None;
+            }
+            Hot::Language => {
+                self.lang_list = match self.lang_list {
+                    Some(_) => None,
+                    // Open with the current choice in view.
+                    None => {
+                        let current = i18n::from_setting(Some(&self.s.language));
+                        Some(lang_choices().iter().position(|&l| l == current).unwrap_or(0).saturating_sub(4))
+                    }
+                };
+            }
+            Hot::LangRow(i) => {
+                if let Some(&lang) = lang_choices().get(i) {
+                    self.choose_language(lang);
+                }
             }
             Hot::C(ch) => {
                 focus = self.connect.click(&self.c, ch).filter(|_| !matches!(ch, CHot::Row(_))).map(|i| self.c.edits[i]);
@@ -1659,14 +1829,14 @@ impl Window {
             let clash = if voice { voice_hotkey_problem(other, &label) } else { voice_hotkey_problem(&label, other) };
             match clash {
                 Some(why) if voice => Err(why),
-                Some(_) => Err("That is already the voice shortcut: pick another"),
+                Some(_) => Err(t(Msg::HotkeyClashVoice)),
                 None => Ok(label),
             }
         });
         let note = match result {
             Ok(label) => {
                 self.recording = None;
-                let note = (label != hotkey::current_label(which)).then(|| ("Applies when you press Save".to_string(), Tone::Muted));
+                let note = (label != hotkey::current_label(which)).then(|| (t(Msg::AppliesOnSave).to_string(), Tone::Muted));
                 *if voice { &mut self.s.voice_hotkey } else { &mut self.s.hotkey } = label;
                 note
             }
@@ -1687,6 +1857,10 @@ impl Window {
             return Some(Action::Save);
         }
         if vk == VK_ESCAPE.0 {
+            if self.lang_list.take().is_some() {
+                self.relayout();
+                return Some(Action::None);
+            }
             if self.connect.waiting() {
                 self.connect.stop_wait(&self.c);
                 self.connect.note = None;
@@ -1876,6 +2050,10 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                     w.connect.close_drop();
                     w.relayout();
                 }
+                if w.lang_list.is_some() && !matches!(h, Some(Hot::Language | Hot::LangRow(_))) && !w.c.on_list(&w.items, x, y) {
+                    w.lang_list = None;
+                    w.relayout();
+                }
                 if w.recording.is_some() && !matches!(h, Some(Hot::Hotkey | Hot::VoiceHotkey)) {
                     w.recording = None;
                     w.relayout();
@@ -1914,7 +2092,12 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
             with(|w| {
-                w.connect.wheel(&w.c, &w.items, -delta.signum() * 3);
+                if let Some(first) = w.lang_list {
+                    let max = lang_choices().len().saturating_sub(w.lang_visible());
+                    w.lang_list = Some((first as i32 - delta.signum() * 2).clamp(0, max as i32) as usize);
+                } else {
+                    w.connect.wheel(&w.c, &w.items, -delta.signum() * 3);
+                }
                 w.relayout();
             });
             LRESULT(0)

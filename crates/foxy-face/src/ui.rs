@@ -209,7 +209,10 @@ fn handle(cmd: FaceCmd) {
         }
         FaceCmd::SetHotkey(spec) => set_hotkey(hotkey::Which::Main, &spec),
         FaceCmd::SetVoiceHotkey(spec) => set_hotkey(hotkey::Which::Voice, &spec),
-        FaceCmd::Restyle => popup::restyle(),
+        FaceCmd::Restyle => {
+            popup::restyle();
+            relanguage();
+        }
         FaceCmd::ShowWelcome(s) => onboarding::show(s),
         FaceCmd::SignedIn { id, result } => {
             settings::signed_in(id, &result);
@@ -260,6 +263,14 @@ pub fn sync_anchor() {
 }
 
 /// Shut everything down: cursor, tray, hotkey, windows, then the message loop. Runs once.
+/// The interface language changed: every window takes the new words (and fonts) now.
+pub fn relanguage() {
+    popup::relanguage();
+    settings::relanguage();
+    onboarding::relanguage();
+    tray::refresh();
+}
+
 pub fn quit() {
     if QUITTING.with(|q| q.replace(true)) {
         return;

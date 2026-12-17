@@ -9,6 +9,7 @@
 
 use std::time::{Duration, Instant};
 
+use foxy_core::i18n::{self, Msg, t, tf};
 use foxy_core::providers::{self, Auth, Group, PROVIDERS, Provider, STYLES};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{DT_LEFT, DT_RIGHT};
@@ -96,7 +97,8 @@ pub(crate) fn model_row(id: &str, recommended: bool) -> String {
     let name = providers::friendly(id);
     let mut row = if name == id { id.to_string() } else { format!("{name}  ·  {id}") };
     if recommended {
-        row.push_str("  — recommended");
+        row.push_str("  — ");
+        row.push_str(t(Msg::Recommended));
     }
     row
 }
@@ -180,9 +182,7 @@ impl Connect {
         set_text(c.edits[self.e_base], &s.base_url);
         set_text(c.edits[self.e_model], &s.model);
         set_text(c.edits[self.e_key], "");
-        set_cue(c.edits[self.e_base], "https://…/v1");
-        set_cue(c.edits[self.e_model], "Model id");
-        self.cue_key(c, s);
+        self.cues(c, s);
         self.revealed = false;
         reveal(c.edits[self.e_key], false);
         self.found.clear();
@@ -198,17 +198,29 @@ impl Connect {
         self.loaded.keys.iter().any(|k| k == self.p().id)
     }
 
+    /// The grey hints in the empty fields.
+    fn cues(&self, c: &Chrome, s: &Settings) {
+        set_cue(c.edits[self.e_base], "https://…/v1");
+        set_cue(c.edits[self.e_model], t(Msg::ModelCue));
+        self.cue_key(c, s);
+    }
+
+    /// The interface language changed: the field hints follow (the rest is laid out again by the window).
+    pub fn relanguage(&self, c: &Chrome) {
+        self.cues(c, &self.loaded);
+    }
+
     fn cue_key(&self, c: &Chrome, s: &Settings) {
         let p = self.p();
         let saved = s.keys.iter().any(|k| k == p.id);
         let cue = if saved {
-            "•••••••• saved — paste a new key to replace it".to_string()
+            t(Msg::KeyCueSaved).to_string()
         } else if p.is_custom() {
-            "Optional".to_string()
+            t(Msg::KeyCueOptional).to_string()
         } else if p.key_hint.is_empty() {
-            "Paste your API key".to_string()
+            t(Msg::KeyCue).to_string()
         } else {
-            format!("Paste your key ({})", p.key_hint)
+            tf(Msg::KeyCueHint, &[("hint", &p.key_hint_text())])
         };
         set_cue(c.edits[self.e_key], &cue);
     }
@@ -242,11 +254,11 @@ impl Connect {
         let p = self.p();
         if p.is_custom() {
             let u = self.text(c, self.e_base);
-            return (!(u.starts_with("https://") || u.starts_with("http://"))).then(|| "The endpoint URL must start with https://".into());
+            return (!(u.starts_with("https://") || u.starts_with("http://"))).then(|| t(Msg::NeedHttps).into());
         }
         (!self.ready(c)).then(|| match p.auth {
-            Auth::Browser => format!("Sign in with {} or paste a key first", p.name),
-            _ => format!("Paste a key for {} first (Get a key opens the page)", p.name),
+            Auth::Browser => tf(Msg::NeedSignIn, &[("name", &p.display_name())]),
+            _ => tf(Msg::NeedKey, &[("name", &p.display_name())]),
         })
     }
 
@@ -320,13 +332,13 @@ impl Connect {
     /// Ask the app to list the models with what is typed now.
     pub fn start_probe(&mut self, c: &Chrome) {
         if !self.ready(c) {
-            self.note = Some(("Add an API key to see the models".into(), Tone::Muted));
+            self.note = Some((t(Msg::NeedKeyForModels).into(), Tone::Muted));
             return;
         }
         let s = self.fill(c, self.loaded.clone());
         self.probe = next_probe();
         self.probed = signature(&s);
-        self.note = Some(("Checking…".into(), Tone::Muted));
+        self.note = Some((t(Msg::Checking).into(), Tone::Muted));
         ui::emit(FaceEvent::ProbeModels { id: self.probe, settings: s });
     }
 
@@ -422,7 +434,8 @@ impl Connect {
             Ok(key) => {
                 set_text(c.edits[self.e_key], &key.0);
                 self.start_probe(c);
-                self.note = Some((format!("✓ Signed in to {} · key {} · checking…", self.p().name, providers::mask(&key.0)), Tone::Ok));
+                let note = tf(Msg::SignedIn, &[("name", &self.p().display_name()), ("key", &providers::mask(&key.0))]);
+                self.note = Some((note, Tone::Ok));
                 true
             }
             Err(e) => {
@@ -438,7 +451,7 @@ impl Connect {
             self.start_wait(c, Waiting::Clipboard, CLIPBOARD_WAIT);
             self.note = None;
         } else {
-            self.note = Some((format!("Couldn't open the browser. Go to {}", p.page), Tone::Bad));
+            self.note = Some((tf(Msg::CantOpenBrowserAt, &[("url", &p.page)]), Tone::Bad));
         }
     }
 
@@ -457,7 +470,7 @@ impl Connect {
         self.stop_wait(c);
         set_text(c.edits[self.e_key], &key);
         self.start_probe(c);
-        self.note = Some((format!("✓ Key {} filled in from your clipboard · checking…", providers::mask(&key)), Tone::Ok));
+        self.note = Some((tf(Msg::KeyFromClipboard, &[("key", &providers::mask(&key))]), Tone::Ok));
         true
     }
 
@@ -470,8 +483,8 @@ impl Connect {
         let what = w.what;
         self.stop_wait(c);
         self.note = Some(match what {
-            Waiting::Clipboard => ("Stopped watching the clipboard. Paste the key here yourself.".into(), Tone::Muted),
-            Waiting::Browser(_) => ("No answer from the browser. Try again, or paste a key.".into(), Tone::Bad),
+            Waiting::Clipboard => (t(Msg::ClipboardStopped).into(), Tone::Muted),
+            Waiting::Browser(_) => (t(Msg::BrowserNoAnswer).into(), Tone::Bad),
         });
         true
     }
@@ -658,14 +671,14 @@ impl Connect {
     fn status(&self, i: usize) -> Option<(String, Tone, bool)> {
         let p = &PROVIDERS[i];
         if i == self.saved_provider && self.loaded.has_key {
-            return Some(("In use".into(), Tone::Ok, true));
+            return Some((t(Msg::InUse).into(), Tone::Ok, true));
         }
         if p.auth == Auth::Local {
             return self.local.as_ref().map(|l| {
-                if l.iter().any(|x| x == p.id) { ("● Running".into(), Tone::Ok, true) } else { ("Not running".into(), Tone::Muted, false) }
+                if l.iter().any(|x| x == p.id) { (t(Msg::Running).into(), Tone::Ok, true) } else { (t(Msg::NotRunning).into(), Tone::Muted, false) }
             });
         }
-        self.loaded.keys.iter().any(|k| k == p.id).then(|| ("Key saved".into(), Tone::Muted, false))
+        self.loaded.keys.iter().any(|k| k == p.id).then(|| (t(Msg::KeySaved).into(), Tone::Muted, false))
     }
 
     fn badge<H>(&self, c: &Chrome, items: &mut Vec<Item<H>>, i: usize, x: i32, cy: i32, size: f64) {
@@ -702,7 +715,7 @@ impl Connect {
                     let tx = r.left + p(52.0);
                     let status = self.status(i);
                     let sw = status.as_ref().map_or(0, |(s, ..)| c.text_w(F::Small, s) + p(12.0));
-                    items.push(Item::Text { r: rect(tx, r.top + p(5.0), r.right - sw - p(8.0), cy + p(1.0)), s: pr.name.into(), font: F::Semi, color: t.text, align: DT_LEFT });
+                    items.push(Item::Text { r: rect(tx, r.top + p(5.0), r.right - sw - p(8.0), cy + p(1.0)), s: pr.display_name().into(), font: F::Semi, color: t.text, align: DT_LEFT });
                     items.push(Item::Text { r: rect(tx, cy + p(1.0), r.right - sw - p(8.0), r.bottom - p(5.0)), s: pr.hint().into(), font: F::Small, color: t.muted, align: DT_LEFT });
                     if let Some((s, tone, accent)) = status {
                         let color = if accent { ACCENT_TEXT } else { tone.color(&t) };
@@ -725,6 +738,7 @@ impl Connect {
 
     /// The connect area from `top` (at most down to `bottom`). Returns where it ends.
     pub fn layout<H: Copy>(&self, c: &Chrome, items: &mut Vec<Item<H>>, (x0, x1, top, bottom): (i32, i32, i32, i32), map: impl Fn(CHot) -> H) -> i32 {
+        let tr = t;
         if self.picking {
             self.layout_list(c, items, (x0, x1, top, bottom), &map);
             return bottom;
@@ -746,48 +760,49 @@ impl Connect {
         items.push(Item::Panel { r: head });
         let cy = (head.top + head.bottom) / 2;
         self.badge(c, items, self.provider, head.left + p(12.0), cy, 32.0);
-        let cw = c.text_w(F::Label, "Change") + p(20.0);
+        let cw = c.text_w(F::Label, i18n::t(Msg::Change)) + p(20.0);
         let tx = head.left + p(56.0);
-        items.push(Item::Text { r: rect(tx, head.top + p(7.0), head.right - cw, cy + p(1.0)), s: pr.name.into(), font: F::Semi, color: t.text, align: DT_LEFT });
-        let sub = match pr.auth {
-            Auth::Browser => "Sign in with your browser, or paste a key",
-            Auth::Key => "Paste an API key from your account",
-            Auth::Local => "Runs on this PC: free, private, no key",
-            Auth::Custom => "Any OpenAI-compatible endpoint",
-        };
+        items.push(Item::Text { r: rect(tx, head.top + p(7.0), head.right - cw, cy + p(1.0)), s: pr.display_name().into(), font: F::Semi, color: t.text, align: DT_LEFT });
+        let sub = tr(match pr.auth {
+            Auth::Browser => Msg::SubBrowser,
+            Auth::Key => Msg::SubKey,
+            Auth::Local => Msg::SubLocal,
+            Auth::Custom => Msg::SubCustom,
+        });
         items.push(Item::Text { r: rect(tx, cy + p(1.0), head.right - cw, head.bottom - p(7.0)), s: sub.into(), font: F::Small, color: t.muted, align: DT_LEFT });
-        items.push(Item::Button { r: rect(head.right - cw - p(6.0), head.top + p(11.0), head.right - p(6.0), head.bottom - p(11.0)), s: "Change".into(), style: Btn::Link, enabled: true, hot: map(CHot::Change) });
+        items.push(Item::Button { r: rect(head.right - cw - p(6.0), head.top + p(11.0), head.right - p(6.0), head.bottom - p(11.0)), s: tr(Msg::Change).into(), style: Btn::Link, enabled: true, hot: map(CHot::Change) });
         let mut y = head.bottom + p(16.0);
 
         let key_field = |items: &mut Vec<Item<H>>, y: i32| {
-            let word = if self.revealed { "Hide" } else { "Show" };
+            let word = tr(if self.revealed { Msg::Hide } else { Msg::Show });
             items.push(Item::Field { r: rect(x0, y, x1, y + fh), edit: self.e_key, button: Some((Glyph::Word(word), map(CHot::Reveal))) });
         };
         match pr.auth {
             Auth::Browser => {
                 match (&self.wait, &left) {
                     (Some(Wait { what: Waiting::Browser(_), .. }), Some(left)) => {
-                        let s = format!("Waiting for your browser… {left}   ·   Cancel");
+                        let s = tf(Msg::WaitingBrowser, &[("time", left)]);
                         items.push(Item::Button { r: rect(x0, y, x1, y + fh), s, style: Btn::Secondary, enabled: true, hot: map(CHot::StopWait) });
                     }
                     _ => {
-                        let s = format!("Sign in with {}", pr.name);
+                        let s = tf(Msg::SignInWith, &[("name", &pr.display_name())]);
                         items.push(Item::Button { r: rect(x0, y, x1, y + fh), s, style: Btn::Primary, enabled: true, hot: map(CHot::SignIn) });
                     }
                 }
                 y += fh + p(8.0);
-                let why = "Opens openrouter.ai in your browser. Foxy gets its own key, which you can revoke there.";
-                items.push(Item::Para { r: rect(x0, y, x1, y + p(34.0)), s: why.into(), font: F::Small, color: t.muted });
-                y += p(48.0);
-                label(items, y, "Or paste a key");
-                link_right(items, y, "Get a key ↗", CHot::GetKey);
+                let why = tr(Msg::SignInWhy);
+                let wh = c.para_h(F::Small, why, x1 - x0);
+                items.push(Item::Para { r: rect(x0, y, x1, y + wh), s: why.into(), font: F::Small, color: t.muted });
+                y += wh.max(p(34.0)) + p(14.0);
+                label(items, y, tr(Msg::OrPasteKey));
+                link_right(items, y, tr(Msg::GetKey), CHot::GetKey);
                 key_field(items, y + p(22.0));
                 y += p(22.0) + fh + p(8.0);
                 y = self.wait_line(c, items, y, (x0, x1), &left, &map);
             }
             Auth::Key => {
-                label(items, y, "API key");
-                link_right(items, y, "Get a key ↗", CHot::GetKey);
+                label(items, y, tr(Msg::ApiKey));
+                link_right(items, y, tr(Msg::GetKey), CHot::GetKey);
                 key_field(items, y + p(22.0));
                 y += p(22.0) + fh + p(8.0);
                 y = self.wait_line(c, items, y, (x0, x1), &left, &map);
@@ -796,40 +811,40 @@ impl Connect {
                 let running = self.local.as_ref().map(|l| l.iter().any(|x| x == pr.id));
                 let (s, tone) = match (&self.note, running) {
                     (Some((n, Tone::Bad)), _) => (n.clone(), Tone::Bad),
-                    (_, Some(true)) => (format!("● {} is running on this PC", pr.name), Tone::Ok),
-                    (_, Some(false)) => (format!("{} isn't running. Start it, then press Retry.", pr.name), Tone::Bad),
-                    (_, None) => ("Looking for it on this PC…".into(), Tone::Muted),
+                    (_, Some(true)) => (tf(Msg::LocalRunning, &[("name", &pr.name)]), Tone::Ok),
+                    (_, Some(false)) => (tf(Msg::LocalNotRunning, &[("name", &pr.name)]), Tone::Bad),
+                    (_, None) => (tr(Msg::LocalLooking).into(), Tone::Muted),
                 };
                 let color = if tone == Tone::Ok { ACCENT_TEXT } else { tone.color(&t) };
                 items.push(Item::Para { r: rect(x0, y, x1, y + p(36.0)), s, font: F::Label, color });
                 y += p(40.0);
-                let rw = c.text_w(F::Semi, "Retry") + p(32.0);
-                items.push(Item::Button { r: rect(x0, y, x0 + rw, y + p(32.0)), s: "Retry".into(), style: Btn::Secondary, enabled: true, hot: map(CHot::Retry) });
-                let get = format!("Get {} ↗", pr.name);
+                let rw = c.text_w(F::Semi, tr(Msg::Retry)) + p(32.0);
+                items.push(Item::Button { r: rect(x0, y, x0 + rw, y + p(32.0)), s: tr(Msg::Retry).into(), style: Btn::Secondary, enabled: true, hot: map(CHot::Retry) });
+                let get = tf(Msg::GetApp, &[("name", &pr.name)]);
                 let gw = c.text_w(F::Label, &get) + p(16.0);
                 items.push(Item::Button { r: rect(x0 + rw + p(8.0), y, x0 + rw + p(8.0) + gw, y + p(32.0)), s: get, style: Btn::Link, enabled: true, hot: map(CHot::GetKey) });
                 y += p(44.0);
             }
             Auth::Custom => {
-                label(items, y, "Endpoint URL");
+                label(items, y, tr(Msg::EndpointUrl));
                 items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: self.e_base, button: None });
                 y += p(22.0) + fh + p(12.0);
-                label(items, y, "API key");
+                label(items, y, tr(Msg::ApiKey));
                 key_field(items, y + p(22.0));
                 y += p(22.0) + fh + p(12.0);
-                label(items, y, "API style");
-                let names: Vec<&str> = STYLES.iter().map(|s| s.1).collect();
+                label(items, y, tr(Msg::ApiStyle));
+                let names: Vec<&str> = STYLES.iter().map(|s| if s.0.is_empty() { tr(Msg::StyleAuto) } else { s.1 }).collect();
                 let on = STYLES.iter().position(|s| s.0.eq_ignore_ascii_case(self.api_style.trim())).unwrap_or(0);
                 items.extend(c.chips(x0, y + p(22.0), &names, on, |i| map(CHot::Style(i))));
                 y += p(22.0) + p(32.0) + p(12.0);
             }
         }
         // The model, from the endpoint's own list, with the name people know it by.
-        label(items, y, "Model");
+        label(items, y, tr(Msg::Model));
         let id = self.text(c, self.e_model);
         let name = providers::friendly(&id);
         if name != id {
-            let lw = c.text_w(F::Semi, "Model") + p(16.0);
+            let lw = c.text_w(F::Semi, tr(Msg::Model)) + p(16.0);
             items.push(Item::Text { r: rect(x0 + lw, y, x1, y + p(20.0)), s: name, font: F::Small, color: t.muted, align: DT_RIGHT });
         }
         items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: self.e_model, button: Some((Glyph::Chevron, map(CHot::Drop))) });
@@ -849,15 +864,15 @@ impl Connect {
         let p = |d: f64| c.px(d);
         let pr = self.p();
         if let (Some(Wait { what: Waiting::Clipboard, .. }), Some(left)) = (&self.wait, left) {
-            let s = format!("Copy your new key in the browser: I'll fill it in · {left}");
-            let sw = c.text_w(F::Label, "Stop") + p(12.0);
+            let s = tf(Msg::CopyKeyNow, &[("time", left)]);
+            let sw = c.text_w(F::Label, i18n::t(Msg::Stop)) + p(12.0);
             items.push(Item::Text { r: rect(x0, y, x1 - sw - p(4.0), y + p(20.0)), s, font: F::Small, color: ACCENT_TEXT, align: DT_LEFT });
-            items.push(Item::Button { r: rect(x1 - sw, y - p(3.0), x1 + p(4.0), y + p(23.0)), s: "Stop".into(), style: Btn::Link, enabled: true, hot: map(CHot::StopWait) });
+            items.push(Item::Button { r: rect(x1 - sw, y - p(3.0), x1 + p(4.0), y + p(23.0)), s: i18n::t(Msg::Stop).into(), style: Btn::Link, enabled: true, hot: map(CHot::StopWait) });
         } else {
             let s = if self.has_saved_key() {
-                "A key is saved. Paste a new one only to replace it.".to_string()
+                i18n::t(Msg::KeyIsSaved).to_string()
             } else {
-                format!("Stays on this PC, in your Windows user environment. Keys look like {}", pr.key_hint)
+                tf(Msg::KeyStays, &[("hint", &pr.key_hint_text())])
             };
             items.push(Item::Text { r: rect(x0, y, x1, y + p(20.0)), s, font: F::Small, color: t.muted, align: DT_LEFT });
         }
@@ -884,11 +899,7 @@ impl Connect {
         } else {
             rect(field.left, field.top - p(4.0) - want.min(above), field.right, field.top - p(4.0))
         };
-        let empty = if self.found.is_empty() {
-            "No models listed yet. Check the key, then press Test connection. You can also type a model id."
-        } else {
-            "No model matches. Keep typing to use it anyway."
-        };
+        let empty = t(if self.found.is_empty() { Msg::NoModelsYet } else { Msg::NoModelMatch });
         Some(Item::List { r, rows, sel: d.sel, first: d.first, row_h, empty: empty.into(), hot })
     }
 }

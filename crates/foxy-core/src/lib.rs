@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod ghost;
+pub mod i18n;
 pub mod presence;
 pub mod providers;
 

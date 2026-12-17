@@ -274,10 +274,29 @@ pub fn restore_foreground(hwnd: HWND) {
     }
 }
 
-/// The best UI face available: Segoe UI Variable on Windows 11, Segoe UI before that.
+/// The best UI face for the interface language: Segoe UI Variable on Windows 11 (Segoe UI before that) for Latin
+/// and Cyrillic, Segoe UI for Arabic, and the Windows UI font made for Japanese, Korean or Chinese, which have
+/// those glyphs (Segoe UI then falls back to them anyway, but with mismatched metrics).
 pub fn ui_face() -> &'static str {
-    static FACE: OnceLock<&'static str> = OnceLock::new();
-    FACE.get_or_init(|| if face_exists("Segoe UI Variable Text") { "Segoe UI Variable Text" } else { "Segoe UI" })
+    use foxy_core::i18n::{self, Lang};
+    static VARIABLE: OnceLock<bool> = OnceLock::new();
+    static CJK: [OnceLock<&'static str>; 4] = [const { OnceLock::new() }; 4];
+    let cjk = |k: usize, faces: [&'static str; 2]| *CJK[k].get_or_init(|| faces.into_iter().find(|f| face_exists(f)).unwrap_or("Segoe UI"));
+    match i18n::current() {
+        Lang::Ja => cjk(0, ["Yu Gothic UI", "Meiryo UI"]),
+        Lang::Ko => cjk(1, ["Malgun Gothic", "Gulim"]),
+        Lang::ZhCn => cjk(2, ["Microsoft YaHei UI", "Microsoft YaHei"]),
+        Lang::ZhTw => cjk(3, ["Microsoft JhengHei UI", "Microsoft JhengHei"]),
+        Lang::Ar => "Segoe UI",
+        _ if *VARIABLE.get_or_init(|| face_exists("Segoe UI Variable Text")) => "Segoe UI Variable Text",
+        _ => "Segoe UI",
+    }
+}
+
+/// What the current fonts were made for: windows recreate their fonts when this changes (the language picks the
+/// face, see [`ui_face`]).
+pub fn font_key() -> foxy_core::i18n::Lang {
+    foxy_core::i18n::current()
 }
 
 fn raw_font(face: &str, height: i32, weight: i32) -> HFONT {
@@ -386,9 +405,13 @@ fn face_exists(want: &str) -> bool {
     }
 }
 
-/// Georgia, else Cambria.
+/// Georgia, else Cambria; the UI face for scripts they lack (Arabic, Japanese, Korean, Chinese).
 pub fn serif_face() -> &'static str {
+    use foxy_core::i18n::{self, Lang};
     static FACE: OnceLock<&'static str> = OnceLock::new();
+    if matches!(i18n::current(), Lang::Ar | Lang::Ja | Lang::Ko | Lang::ZhCn | Lang::ZhTw) {
+        return ui_face();
+    }
     FACE.get_or_init(|| if face_exists("Georgia") { "Georgia" } else { "Cambria" })
 }
 

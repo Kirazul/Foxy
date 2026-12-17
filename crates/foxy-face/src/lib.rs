@@ -98,7 +98,8 @@ pub enum FaceCmd {
     SetHotkey(String),
     /// Register a new voice shortcut ("Ctrl+Alt+Space"), the same way.
     SetVoiceHotkey(String),
-    /// The theme setting changed: restyle the open windows now.
+    /// The theme or language setting changed: restyle and re-word the open windows now (set the language with
+    /// [`foxy_core::i18n::set`] first).
     Restyle,
     /// The first-run welcome window: name, model key (skippable), how to use Foxy. Answered with
     /// [`FaceEvent::Welcome`].
@@ -186,6 +187,9 @@ pub struct Settings {
     pub voice_hotkey: String,
     /// Saying "Foxy" starts listening (FOXY_WAKE_WORD).
     pub wake_word: bool,
+    /// Interface language (FOXY_LANGUAGE): "auto" (the Windows display language) or an installer code such as
+    /// "fr" or "zhtw" (see [`foxy_core::i18n::Lang`]). Settings previews a choice at once and reverts on Cancel.
+    pub language: String,
 }
 
 impl std::fmt::Debug for Settings {
@@ -207,6 +211,7 @@ impl std::fmt::Debug for Settings {
             .field("hotkey", &self.hotkey)
             .field("voice_hotkey", &self.voice_hotkey)
             .field("wake_word", &self.wake_word)
+            .field("language", &self.language)
             .finish()
     }
 }

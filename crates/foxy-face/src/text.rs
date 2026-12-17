@@ -2,11 +2,27 @@
 
 use windows::Win32::Foundation::{RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DrawTextW, GetTextExtentPoint32W, GetTextMetricsW, HDC,
+    DRAW_TEXT_FORMAT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_RTLREADING, DT_SINGLELINE, DT_VCENTER, DrawTextW, GetTextExtentPoint32W, GetTextMetricsW, HDC,
     HFONT, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
 };
 
 use crate::win::{rgb, utf16};
+
+/// True when `s` reads right to left: its first letter is Arabic or Hebrew (the Unicode rule for a paragraph's
+/// direction), so Arabic shows correctly whatever the interface language.
+pub fn is_rtl(s: &str) -> bool {
+    s.chars().find(|c| c.is_alphabetic()).is_some_and(rtl_char)
+}
+
+fn rtl_char(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// DT_RTLREADING for right-to-left text: text that starts with Arabic, or any text with Arabic in it while the
+/// interface is Arabic (“Foxy يحتاج…” starts with a Latin word but is an Arabic sentence).
+fn direction(s: &str) -> DRAW_TEXT_FORMAT {
+    if is_rtl(s) || (foxy_core::i18n::rtl() && s.chars().any(rtl_char)) { DT_RTLREADING } else { DRAW_TEXT_FORMAT(0) }
+}
 
 /// Text broken into lines that fit a width.
 #[derive(Clone, Debug, Default)]
@@ -66,14 +82,16 @@ pub fn line_height(dc: HDC) -> i32 {
     (tm.tmHeight + tm.tmExternalLeading).max(1)
 }
 
-/// Greedy word wrap of `text` at `max_w` pixels with `font`. Long words are broken by characters.
+/// Greedy word wrap of `text` at `max_w` pixels with `font`. Long words are broken by characters. Chinese and
+/// Japanese, written without spaces, may break between any two characters, but never before closing punctuation
+/// ("。", "」") or after an opening bracket.
 pub fn wrap(dc: HDC, font: HFONT, text: &str, max_w: i32) -> Wrapped {
     let _sel = Select::font(dc, font);
     let mut lines = Vec::new();
     for para in text.replace("\r\n", "\n").split('\n') {
         let mut line = String::new();
-        for word in para.split(' ') {
-            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        for (sep, word) in pieces(para) {
+            let candidate = if line.is_empty() { word.clone() } else { format!("{line}{sep}{word}") };
             if width(dc, &candidate) <= max_w {
                 line = candidate;
                 continue;
@@ -99,6 +117,35 @@ pub fn wrap(dc: HDC, font: HFONT, text: &str, max_w: i32) -> Wrapped {
     Wrapped { lines, w, line_h: line_height(dc) }
 }
 
+/// A paragraph cut where a line may break: each piece with the spaces that join it to the one before.
+fn pieces(para: &str) -> Vec<(String, String)> {
+    // Chinese and Japanese characters and punctuation: a line may break next to them.
+    let cjk = |c: char| matches!(c as u32, 0x2E80..=0x2FFF | 0x3000..=0x30FF | 0x3100..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF);
+    let no_start = |c: char| "、。，．・：；？！）」』】〉》〕］｝ー～…ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々,.;:!?)".contains(c);
+    let no_end = |c: char| "（「『【〈《〔［｛(“‘".contains(c);
+    let mut out = Vec::new();
+    let (mut sep, mut word) = (String::new(), String::new());
+    for c in para.chars() {
+        if c == ' ' {
+            if !word.is_empty() {
+                out.push((std::mem::take(&mut sep), std::mem::take(&mut word)));
+            }
+            sep.push(' ');
+            continue;
+        }
+        let last = word.chars().last();
+        let split = last.is_some_and(|l| !no_end(l) && !no_start(c) && (cjk(c) || cjk(l)));
+        if split {
+            out.push((std::mem::take(&mut sep), std::mem::take(&mut word)));
+        }
+        word.push(c);
+    }
+    if !word.is_empty() || !sep.is_empty() {
+        out.push((sep, word));
+    }
+    out
+}
+
 /// Draw wrapped lines at (x, y), showing at most `max_chars` characters (for the typing effect).
 pub fn draw_wrapped(dc: HDC, font: HFONT, wrapped: &Wrapped, x: i32, y: i32, color: u32, max_chars: usize) {
     let _sel = Select::font(dc, font);
@@ -118,7 +165,7 @@ pub fn draw_wrapped(dc: HDC, font: HFONT, wrapped: &Wrapped, x: i32, y: i32, col
         let top = y + i as i32 * wrapped.line_h;
         let mut r = RECT { left: x, top, right: x + 10_000, bottom: top + wrapped.line_h };
         // SAFETY: w is a mutable UTF-16 buffer; r is a valid rect.
-        unsafe { DrawTextW(dc, &mut w, &mut r, DT_NOPREFIX | DT_SINGLELINE) };
+        unsafe { DrawTextW(dc, &mut w, &mut r, DT_NOPREFIX | DT_SINGLELINE | direction(line)) };
     }
 }
 
@@ -131,6 +178,31 @@ pub fn draw_line(dc: HDC, font: HFONT, s: &str, r: RECT, color: u32, extra: wind
     unsafe {
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, rgb(color));
-        DrawTextW(dc, &mut w, &mut r, DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | extra);
+        DrawTextW(dc, &mut w, &mut r, DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | direction(s) | extra);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chinese_and_japanese_break_between_characters_but_not_before_punctuation() {
+        let words = |s: &str| pieces(s).into_iter().map(|(sep, w)| format!("{sep}{w}")).collect::<Vec<_>>();
+        assert_eq!(words("Shift+Win+F: tap = quick bar"), ["Shift+Win+F:", " tap", " =", " quick", " bar"]);
+        assert_eq!(words("Foxyは止まります。クリック"), ["Foxy", "は", "止", "ま", "り", "ま", "す。", "ク", "リッ", "ク"], "small kana stay with the one before");
+        assert_eq!(words("Esc、［停止］で"), ["Esc、", "［停", "止］", "で"]);
+        assert_eq!(words("  two  spaces"), ["  two", "  spaces"]);
+        assert_eq!(words("안녕 하세요"), ["안녕", " 하세요"], "Korean keeps its spaces");
+    }
+
+    #[test]
+    fn direction_follows_the_first_letter() {
+        assert!(is_rtl("الإعدادات"));
+        assert!(is_rtl("  «12» يستمع Foxy"), "quotes, digits and spaces are neutral, then Arabic");
+        assert!(!is_rtl("Ctrl+Alt+F"));
+        assert!(!is_rtl("Foxy يستمع"), "the first letter is Latin");
+        assert!(!is_rtl("設定"));
+        assert!(!is_rtl("123"));
     }
 }

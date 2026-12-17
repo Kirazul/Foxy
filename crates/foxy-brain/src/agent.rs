@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
+use foxy_core::i18n::{self, Msg, t, tf};
 use foxy_core::{Element, Level, Pose, Rect, Risk, Scene, clip};
 use foxy_eyes::{Eyes, SnapshotOptions};
 use foxy_guard::{Takeover, Verdict};
@@ -241,7 +242,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                 let text = said.or(r.text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Hi!".into());
                 end(true, text, 1, r.prompt_tokens + r.completion_tokens)
             }
-            Err(_) if run.cancelled() => end(false, "Stopped.".into(), 0, 0),
+            Err(_) if run.cancelled() => end(false, t(Msg::Stopped).into(), 0, 0),
             Err(e) => end(false, friendly_model_error(&e.to_string()), 0, 0),
         };
     }
@@ -273,7 +274,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     let mut warned_budget = false;
     for step in 1..=MAX_STEPS {
         if run.cancelled() || run.wait_while_paused().is_err() {
-            return end(false, "Stopped: you took over.".into(), step - 1, tokens);
+            return end(false, t(Msg::StoppedTakeover).into(), step - 1, tokens);
         }
         while let Some(said) = host.interjection() {
             messages.push(interjection_message(&said));
@@ -283,7 +284,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         let reply = loop {
             match client.chat_cancellable(&messages, &tool_schema, &run.cancel, &|m| host.say(m)) {
                 Ok(r) => break r,
-                Err(_) if run.cancelled() => return end(false, "Stopped.".into(), step - 1, tokens),
+                Err(_) if run.cancelled() => return end(false, t(Msg::Stopped).into(), step - 1, tokens),
                 // Not every model reads images: drop them and carry on without screenshots.
                 Err(e) if run.vision && messages.iter().any(is_shot) && may_refuse_images(&format!("{e:#}")) => {
                     run.vision = false;
@@ -321,7 +322,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                     messages.push(json!({ "role": "user", "content": CHECK_PLAIN }));
                     continue;
                 }
-                None => return end(false, "I stopped without a result.".into(), step, tokens),
+                None => return end(false, t(Msg::NoResult).into(), step, tokens),
             }
         }
 
@@ -341,7 +342,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         let acting = Instant::now();
         for (i, call) in reply.tool_calls.iter().enumerate() {
             if run.wait_while_paused().is_err() {
-                return end(false, "Stopped: you took over.".into(), step, tokens);
+                return end(false, t(Msg::StoppedTakeover).into(), step, tokens);
             }
             said.extend(host.interjection());
             if !said.is_empty() {
@@ -391,7 +392,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                     acted_since_check = false;
                     unconfirmed = false;
                     checking = true;
-                    host.say("Checking the result…");
+                    host.say(t(Msg::CheckingResult));
                     messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": CHECK_DONE }));
                     continue;
                 }
@@ -422,7 +423,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                 }
                 Err(e) if e.downcast_ref::<Cancelled>().is_some() || run.cancelled() => {
                     host.driving(false);
-                    return end(false, "Stopped: you took over.".into(), step, tokens);
+                    return end(false, t(Msg::StoppedTakeover).into(), step, tokens);
                 }
                 Err(e) => {
                     unconfirmed = true;
@@ -444,7 +445,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         }
         let perceived = if acting_round { run.settle(Some(before)) } else if std::mem::take(&mut run.fresh) { Ok(()) } else { run.look() };
         if let Err(e) = perceived {
-            return end(false, format!("I couldn't read the screen: {e}"), step, tokens);
+            return end(false, tf(Msg::ScreenUnreadable, &[("error", &e)]), step, tokens);
         }
         host.debug(&format!(
             "timing step {step}: model {model_ms} ms, actions {action_ms} ms, settle {} ms",
@@ -460,7 +461,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             && let Err(e) = run.look()
         {
             // A window Foxy's actions opened becomes the one he looks at.
-            return end(false, format!("I couldn't read the screen: {e}"), step, tokens);
+            return end(false, tf(Msg::ScreenUnreadable, &[("error", &e)]), step, tokens);
         }
         let mut note = (unchanged_steps >= 2).then_some(NO_EFFECT);
         if note.is_some() {
@@ -486,7 +487,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         said.extend(host.interjection());
         messages.extend(said.iter().map(|t| interjection_message(t)));
     }
-    end(false, format!("I stopped after {MAX_STEPS} steps without finishing."), MAX_STEPS, tokens)
+    end(false, tf(Msg::TooManySteps, &[("n", &MAX_STEPS)]), MAX_STEPS, tokens)
 }
 
 /// Tells the host Foxy starts acting when `tool` changes something on the PC (its cursor and take-over watch
@@ -521,27 +522,10 @@ fn is_small_talk(goal: &str) -> bool {
     !words.is_empty() && words.len() <= 6 && words.iter().all(|w| SOCIAL.contains(w))
 }
 
-/// The reply language when the user's message is too short to tell: the installer's choice (`FOXY_LANGUAGE`),
-/// else English.
+/// The reply language when the user's message is too short to tell: the interface language (`FOXY_LANGUAGE`,
+/// an installer code such as "fr" or "zhtw", or a BCP-47 tag), else the Windows display language, else English.
 fn fallback_language(code: Option<&str>) -> &'static str {
-    match code.map(|c| c.trim().to_ascii_lowercase().replace(['-', '_'], "")).as_deref() {
-        Some("fr") => "French",
-        Some("de") => "German",
-        Some("es") => "Spanish",
-        Some("it") => "Italian",
-        Some("ptbr") => "Brazilian Portuguese",
-        Some("pt") => "Portuguese",
-        Some("nl") => "Dutch",
-        Some("pl") => "Polish",
-        Some("ru") => "Russian",
-        Some("uk") => "Ukrainian",
-        Some("tr") => "Turkish",
-        Some("ja") => "Japanese",
-        Some("ko") => "Korean",
-        Some("zhcn") => "Simplified Chinese",
-        Some("zhtw") => "Traditional Chinese",
-        _ => "English",
-    }
+    i18n::from_setting(code).english_name()
 }
 
 /// The language of a small-talk message, when its words tell it (a one-word "salut" is French, "hi" English).
@@ -639,16 +623,14 @@ fn friendly_model_error(error: &str) -> String {
     }
     let code = error.strip_prefix("model error ").and_then(|r| r.get(..3)).unwrap_or("");
     match code {
-        "401" | "403" => "The model rejected the API key. Check it in Settings (the gear in the chat).".into(),
-        "404" => "The model or endpoint wasn't found. Pick a model from the list in Settings.".into(),
-        "402" => "The model provider says the account is out of credit.".into(),
-        "429" => "The model provider is rate-limiting me. Try again in a minute.".into(),
-        "400" | "413" | "422" => "The model refused the request. Try another model in Settings.".into(),
-        c if c.starts_with('5') => "The model provider is having trouble right now. Try again shortly.".into(),
-        _ if error.contains("timed out") || error.contains("dns") || error.contains("connect") => {
-            "I can't reach the model. Check your internet connection.".into()
-        }
-        _ => format!("The model call failed: {}", foxy_core::clip(error, 120)),
+        "401" | "403" => t(Msg::ErrKey).into(),
+        "404" => t(Msg::ErrNotFound).into(),
+        "402" => t(Msg::ErrCredit).into(),
+        "429" => t(Msg::ErrRateLimit).into(),
+        "400" | "413" | "422" => t(Msg::ErrRefused).into(),
+        c if c.starts_with('5') => t(Msg::ErrProvider).into(),
+        _ if error.contains("timed out") || error.contains("dns") || error.contains("connect") => t(Msg::ErrOffline).into(),
+        _ => tf(Msg::ErrCall, &[("error", &foxy_core::clip(error, 120))]),
     }
 }
 
@@ -920,7 +902,7 @@ impl Run<'_> {
             }
             if !told {
                 self.host.pose(Pose::Shh);
-                self.host.say("Listening… I'll wait.");
+                self.host.say(t(Msg::WaitWhileTalking));
                 told = true;
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -1084,7 +1066,7 @@ impl Run<'_> {
             Risk::Safe | Risk::Notice => Ok(()),
             Risk::Blocked => bail!("blocked by Foxy's guard: {}", verdict.reason),
             Risk::Approve if foxy_guard::full_access() => {
-                self.host.say(&format!("Full access: {action} ({})", verdict.reason));
+                self.host.say(&tf(Msg::FullAccessStep, &[("action", &action), ("reason", &verdict.reason)]));
                 Ok(())
             }
             Risk::Approve => {
@@ -1248,7 +1230,7 @@ impl Run<'_> {
             }
             "focus_window" => {
                 let title = a["title"].as_str().ok_or_else(|| anyhow!("focus_window needs a title"))?;
-                self.host.say(&format!("Switching to {title}"));
+                self.host.say(&tf(Msg::SwitchingTo, &[("title", &title)]));
                 if self.shared() {
                     return self.shared_focus(title);
                 }
@@ -1274,7 +1256,7 @@ impl Run<'_> {
             }
             "read_text" => {
                 self.host.pose(Pose::Curious);
-                self.host.say("Reading the window…");
+                self.host.say(t(Msg::ReadingWindow));
                 // A web page or document gives its whole text at once (also what is scrolled away): far better
                 // than OCR of the visible pixels.
                 if let Some(doc) = page_document(&self.scene)
@@ -1301,7 +1283,7 @@ impl Run<'_> {
                 let secs = a["seconds"].as_f64().unwrap_or(2.0).clamp(0.1, 15.0);
                 self.host.pose(Pose::Shh);
                 if let Some(text) = a["until_text"].as_str() {
-                    self.host.say(&format!("Waiting for \"{}\"…", clip(text, 40)));
+                    self.host.say(&tf(Msg::WaitingFor, &[("text", &clip(text, 40))]));
                     let until = Instant::now() + Duration::from_secs_f64(secs.max(8.0));
                     let needle = text.to_lowercase();
                     while Instant::now() < until {
@@ -1320,7 +1302,7 @@ impl Run<'_> {
                     }
                     Ok(format!("\"{text}\" did not appear in time"))
                 } else {
-                    self.host.say("Waiting…");
+                    self.host.say(t(Msg::Waiting));
                     let until = Instant::now() + Duration::from_secs_f64(secs);
                     while Instant::now() < until {
                         if self.cancelled() {
@@ -1410,8 +1392,14 @@ mod tests {
         assert_eq!(fallback_language(Some("fr")), "French");
         assert_eq!(fallback_language(Some("pt-BR")), "Brazilian Portuguese");
         assert_eq!(fallback_language(Some("zh_TW")), "Traditional Chinese");
-        assert_eq!(fallback_language(None), "English");
-        assert_eq!(fallback_language(Some("xx")), "English");
+        assert_eq!(fallback_language(Some("zhcn")), "Simplified Chinese");
+        assert_eq!(fallback_language(Some("ar")), "Arabic");
+        assert_eq!(fallback_language(Some("en")), "English");
+        // Missing, "auto" or unknown: the Windows display language (English when Foxy doesn't speak it).
+        let windows = i18n::Lang::Auto.english_name();
+        assert_eq!(fallback_language(None), windows);
+        assert_eq!(fallback_language(Some("auto")), windows);
+        assert_eq!(fallback_language(Some("xx")), windows);
     }
 
     #[test]
