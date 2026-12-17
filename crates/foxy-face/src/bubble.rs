@@ -1,0 +1,336 @@
+//! The speech bubble: a small click-through layered window on the screen-centre side of Foxy, typed out at
+//! 14 ms per character. It only shows while Foxy sits still; it hides while he moves and comes back after.
+
+use std::cell::RefCell;
+use std::time::Instant;
+
+use foxy_core::Rect;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, DestroyWindow, HTTRANSPARENT, HWND_TOPMOST, MA_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WM_NCHITTEST, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+use crate::edge::Edge;
+use crate::gfx::{self, RectF};
+use crate::overlay::Anchor;
+use crate::text::{self, Wrapped};
+use crate::win::{self, Dib, Font};
+use crate::ui;
+
+/// Milliseconds per typed character.
+const TYPE_MS: f64 = 14.0;
+/// Fade-in length.
+const FADE_MS: f64 = 160.0;
+const BG: u32 = crate::theme::BUBBLE.surface;
+const FG: u32 = crate::theme::BUBBLE.text;
+const BORDER: u32 = crate::theme::BUBBLE.border;
+
+struct Layout {
+    wrapped: Wrapped,
+    /// Window rect on screen (content plus shadow margin).
+    win: Rect,
+    /// The bubble body inside the window.
+    body: RectF,
+    radius: f32,
+    pad: (i32, i32),
+    shadow: (f32, f32),
+    /// The tail pointing at Foxy: base centre, outward direction, half width, length.
+    tail: ((f32, f32), (f32, f32), f32, f32),
+}
+
+struct Bubble {
+    hwnd: HWND,
+    dpi: u32,
+    font: Option<Font>,
+    text: String,
+    anchor: Option<Anchor>,
+    /// The lane the current layout was placed for.
+    placed_for: Option<(Edge, Rect)>,
+    layout: Option<Layout>,
+    dib: Option<Dib>,
+    /// When typing started (None until first shown).
+    typing_since: Option<Instant>,
+    shown_chars: usize,
+    fade_since: Option<Instant>,
+    visible: bool,
+    /// Hidden while the approval card is up.
+    suppressed: bool,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Bubble>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Bubble) -> R) -> Option<R> {
+    STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+pub fn init() -> anyhow::Result<()> {
+    let cls = ui::register_class("FoxyFaceBubble", Some(bubble_proc));
+    let hwnd = ui::create(
+        &cls,
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        WS_POPUP,
+    )?;
+    win::exclude_from_capture(hwnd);
+    win::dwm_plain(hwnd);
+    STATE.with(|s| {
+        *s.borrow_mut() = Some(Bubble {
+            hwnd,
+            dpi: 96,
+            font: None,
+            text: String::new(),
+            anchor: None,
+            placed_for: None,
+            layout: None,
+            dib: None,
+            typing_since: None,
+            shown_chars: 0,
+            fade_since: None,
+            visible: false,
+            suppressed: false,
+        })
+    });
+    Ok(())
+}
+
+pub fn destroy() {
+    if let Some(hwnd) = with(|b| b.hwnd) {
+        // SAFETY: our own window.
+        let _ = unsafe { DestroyWindow(hwnd) };
+    }
+    STATE.with(|s| s.try_borrow_mut().map(|mut s| *s = None).ok());
+}
+
+/// Show `text` (typed out) next to Foxy; "" hides the bubble.
+pub fn say(text: &str) {
+    with(|b| {
+        b.text = text.trim().to_string();
+        b.typing_since = None;
+        b.shown_chars = 0;
+        b.layout = None;
+        b.placed_for = None;
+        if b.text.is_empty() {
+            b.hide();
+        } else {
+            b.update();
+        }
+    });
+    ui::wake();
+}
+
+/// Foxy moved (None while moving or away).
+pub fn set_anchor(a: Option<Anchor>) {
+    with(|b| {
+        b.anchor = a;
+        match a {
+            None => b.hide(),
+            Some(a) if b.placed_for != Some((a.edge, a.lane)) => {
+                b.layout = None;
+                b.update();
+            }
+            Some(_) => b.update(),
+        }
+    });
+    ui::wake();
+}
+
+/// Hide while the approval card is up.
+pub fn set_suppressed(on: bool) {
+    with(|b| {
+        b.suppressed = on;
+        if on { b.hide() } else { b.update() }
+    });
+    ui::wake();
+}
+
+/// Advance typing and fading. Returns true while either is running.
+pub fn tick(now: Instant) -> bool {
+    with(|b| b.tick(now)).unwrap_or(false)
+}
+
+/// Top-left of a `w`×`h` box on the screen-centre side of Foxy, clamped to the work area.
+pub fn place_near(a: &Anchor, w: i32, h: i32) -> (i32, i32) {
+    let gap = win::scale(10.0, a.dpi);
+    let margin = win::scale(6.0, a.dpi);
+    let p = &a.pose;
+    let (x, y) = match a.edge {
+        Edge::Right => (p.x - w - gap, p.y + p.h / 10),
+        Edge::Left => (p.x + p.w + gap, p.y + p.h / 10),
+        Edge::Bottom => (p.x + p.w / 2 - w / 2, p.y - h - gap),
+        Edge::Top => (p.x + p.w / 2 - w / 2, p.y + p.h + gap),
+    };
+    let wa = &a.work;
+    let cx = x.clamp(wa.x + margin, (wa.x + wa.w - w - margin).max(wa.x + margin));
+    let cy = y.clamp(wa.y + margin, (wa.y + wa.h - h - margin).max(wa.y + margin));
+    (cx, cy)
+}
+
+impl Bubble {
+    fn hide(&mut self) {
+        if self.visible {
+            // SAFETY: our own window.
+            unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+            self.visible = false;
+        }
+    }
+
+    /// Show (or re-place) the bubble if there is text, a settled Foxy, and no card.
+    fn update(&mut self) {
+        let Some(anchor) = self.anchor else { return };
+        if self.text.is_empty() || self.suppressed {
+            self.hide();
+            return;
+        }
+        if self.layout.is_none() {
+            self.layout = self.make_layout(&anchor);
+            self.placed_for = Some((anchor.edge, anchor.lane));
+        }
+        if self.typing_since.is_none() {
+            self.typing_since = Some(Instant::now());
+            self.shown_chars = 0;
+        }
+        let first = !self.visible;
+        if first {
+            self.fade_since = Some(Instant::now());
+        }
+        self.render();
+        if first && self.layout.is_some() {
+            // SAFETY: our own window; top-most without activation.
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE);
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+            self.visible = true;
+        }
+    }
+
+    fn make_layout(&mut self, a: &Anchor) -> Option<Layout> {
+        if self.font.is_none() || self.dpi != a.dpi {
+            self.dpi = a.dpi;
+            self.font = Some(Font::serif(14.5, 400, a.dpi));
+        }
+        let font = self.font.as_ref()?.0;
+        let px = |d: f64| win::scale(d, a.dpi);
+        let pad = (px(12.0), px(8.0));
+        let max_text = px(320.0) - 2 * pad.0;
+        let measure = Dib::new(1, 1)?;
+        let wrapped = text::wrap(measure.dc, font, &self.text, max_text);
+        let (bw, bh) = (wrapped.w + 2 * pad.0, wrapped.h() + 2 * pad.1);
+        let m = px(18.0);
+        let (x, y) = place_near(a, bw, bh);
+        let body = RectF::new(m as f32, m as f32, bw as f32, bh as f32);
+        let radius = px(14.0) as f32;
+        // The tail sits on the side facing Foxy, aimed at his head where possible.
+        let along = |lo: f32, len: f32, want: f32| {
+            let (min, max) = (lo + radius + px(4.0) as f32, lo + len - radius - px(4.0) as f32);
+            if min > max { lo + len / 2.0 } else { want.clamp(min, max) }
+        };
+        let head = (a.pose.x + a.pose.w / 2 - (x - m), a.pose.y + a.pose.h / 5 - (y - m));
+        let (base, dir) = match a.edge {
+            Edge::Right => ((body.x + body.w, along(body.y, body.h, body.y + px(18.0) as f32)), (1.0, 0.0)),
+            Edge::Left => ((body.x, along(body.y, body.h, body.y + px(18.0) as f32)), (-1.0, 0.0)),
+            Edge::Bottom => ((along(body.x, body.w, head.0 as f32), body.y + body.h), (0.0, 1.0)),
+            Edge::Top => ((along(body.x, body.w, head.0 as f32), body.y), (0.0, -1.0)),
+        };
+        Some(Layout {
+            wrapped,
+            win: Rect::new(x - m, y - m, bw + 2 * m, bh + 2 * m),
+            body,
+            radius,
+            pad,
+            shadow: (px(3.0) as f32, px(12.0) as f32),
+            tail: (base, dir, px(7.0) as f32, px(7.0) as f32),
+        })
+    }
+
+    fn render(&mut self) {
+        let Some(l) = self.layout.as_ref() else { return };
+        let total = l.wrapped.chars();
+        let chars = match self.typing_since {
+            Some(t0) => ((t0.elapsed().as_secs_f64() * 1000.0 / TYPE_MS) as usize + 1).min(total),
+            None => total,
+        };
+        self.shown_chars = chars;
+        let opacity = self.opacity();
+        if self.dib.as_ref().is_none_or(|d| d.w != l.win.w || d.h != l.win.h) {
+            self.dib = Dib::new(l.win.w, l.win.h);
+        }
+        let Some(dib) = self.dib.as_mut() else { return };
+        let (w, h) = (dib.w, dib.h);
+        let px = dib.px();
+        px.fill(0);
+        gfx::shadow(px, w, h, l.body, l.radius, l.shadow.0, l.shadow.1, 0x000000, 0.18);
+        let ((bx, by), (dx, dy), hw, len) = l.tail;
+        let tri = |inset: f32| {
+            // Base pushed into the body, tip pulled back by the border width.
+            let (cx, cy) = (bx - dx * 2.0, by - dy * 2.0);
+            let (tx, ty) = (-dy, dx);
+            let k = hw - inset;
+            vec![
+                (cx + tx * k, cy + ty * k),
+                (bx + dx * (len - inset * 1.4), by + dy * (len - inset * 1.4)),
+                (cx - tx * k, cy - ty * k),
+            ]
+        };
+        gfx::fill_round_rect(px, w, h, l.body, l.radius, BORDER, 1.0);
+        gfx::fill_polygon(px, w, h, &tri(0.0), BORDER, 1.0);
+        let inner = RectF::new(l.body.x + 1.0, l.body.y + 1.0, l.body.w - 2.0, l.body.h - 2.0);
+        gfx::fill_round_rect(px, w, h, inner, l.radius - 1.0, BG, 1.0);
+        gfx::fill_polygon(px, w, h, &tri(1.0), BG, 1.0);
+        let saved = px.to_vec();
+        if let Some(font) = self.font.as_ref() {
+            text::draw_wrapped(
+                dib.dc,
+                font.0,
+                &l.wrapped,
+                l.body.x as i32 + l.pad.0,
+                l.body.y as i32 + l.pad.1,
+                FG,
+                chars,
+            );
+        }
+        gfx::restore_alpha(dib.px(), &saved);
+        dib.present(self.hwnd, l.win.x, l.win.y, opacity);
+    }
+
+    fn opacity(&self) -> u8 {
+        match self.fade_since {
+            Some(t0) => {
+                let t = (t0.elapsed().as_secs_f64() * 1000.0 / FADE_MS).clamp(0.0, 1.0);
+                (crate::anim::EASE_OUT.ease(t) * 255.0).round() as u8
+            }
+            None => 255,
+        }
+    }
+
+    fn tick(&mut self, now: Instant) -> bool {
+        if !self.visible {
+            return false;
+        }
+        let Some(l) = self.layout.as_ref() else { return false };
+        let total = l.wrapped.chars();
+        let typing = self.shown_chars < total;
+        let fading = self.fade_since.is_some_and(|t0| now.saturating_duration_since(t0).as_secs_f64() * 1000.0 < FADE_MS);
+        if typing || fading || self.fade_since.is_some() {
+            self.render();
+        }
+        if !fading {
+            self.fade_since = None;
+        }
+        self.shown_chars < total || self.fade_since.is_some()
+    }
+}
+
+unsafe extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // SAFETY: default handling.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}

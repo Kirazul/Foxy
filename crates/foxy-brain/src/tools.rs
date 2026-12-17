@@ -1,0 +1,75 @@
+//! The tools the model can call, as JSON schemas (Chat Completions format).
+
+use serde_json::{Value, json};
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": { "type": "object", "properties": properties, "required": required },
+        }
+    })
+}
+
+pub fn schema() -> Value {
+    json!([
+        tool("click", "Click an element by id (preferred), at screen coordinates x,y, or at image_x,image_y: a point \
+            in the latest screenshot, in image pixels (Foxy converts it to the screen).", json!({
+            "id": { "type": "integer", "description": "element id from the latest screen" },
+            "x": { "type": "integer" }, "y": { "type": "integer" },
+            "image_x": { "type": "integer" }, "image_y": { "type": "integer" },
+            "button": { "type": "string", "enum": ["left", "right", "middle"] },
+            "double": { "type": "boolean" }
+        }), &[]),
+        tool("type_text", "Type text. If id is given, click that element first. Use \\n for Enter.", json!({
+            "text": { "type": "string" },
+            "id": { "type": "integer" }
+        }), &["text"]),
+        tool("press_keys", "Press keys or shortcuts, e.g. \"enter\", \"ctrl+s\", \"alt+f4\", \"ctrl+l\". Space-separated for a sequence.", json!({
+            "keys": { "type": "string" }
+        }), &["keys"]),
+        tool("scroll", "Scroll over an element (or the window centre). Positive amount scrolls down.", json!({
+            "id": { "type": "integer" },
+            "amount": { "type": "integer", "description": "wheel notches, + down / - up" }
+        }), &["amount"]),
+        tool("launch_app", "Open an app (by name, e.g. \"notepad\", \"word\", \"spotify\"; falls back to Start menu search), \
+            file, folder, settings page (ms-settings:...) or URL. Waits for its window to come up.", json!({
+            "name": { "type": "string" }
+        }), &["name"]),
+        tool("focus_window", "Bring a window to the front by (part of) its title.", json!({
+            "title": { "type": "string" }
+        }), &["title"]),
+        tool("read_text", "Read all text in the foreground window with OCR (for canvases, games, images).", json!({}), &[]),
+        tool("see_screen", "Attach a screenshot of the foreground window to the next screen, to look at what the \
+            element table can't show (canvases, games, images, layout, colours).", json!({}), &[]),
+        tool("wait", "Wait for something: a number of seconds, or (better) until some text appears on screen, e.g. \
+            after starting a slow app, loading a page or a download.", json!({
+            "seconds": { "type": "number" },
+            "until_text": { "type": "string" }
+        }), &[]),
+        tool("ask_user", "Ask the user a question and wait for the answer. Only for information only the user has \
+            (a password, a choice between real options); never to ask permission for what they already asked.", json!({
+            "question": { "type": "string" }
+        }), &["question"]),
+        tool("done", "Finish the task, or answer right away when the request needs no action on the PC. The summary is shown in Foxy's speech bubble: the result or the answer to the \
+            user's question in 1-2 short, plain sentences in the language of the user's request (not the screen's); no markdown, no lists, no \"Done.\" prefix.", json!({
+            "summary": { "type": "string", "description": "e.g. \"12 × 7 = 84.\" or \"Bluetooth is now on.\"" },
+            "success": { "type": "boolean", "description": "false if the task could not be completed" }
+        }), &["summary", "success"]),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn schema_is_well_formed() {
+        let s = super::schema();
+        let names: Vec<&str> = s.as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"click") && names.contains(&"done") && names.contains(&"see_screen"));
+        for t in s.as_array().unwrap() {
+            assert_eq!(t["function"]["parameters"]["type"], "object");
+        }
+    }
+}

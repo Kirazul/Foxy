@@ -1,0 +1,20 @@
+[package]
+name = "foxy-mcp"
+description = "Foxy's MCP server: eyes, hands and guard for any MCP client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+foxy-core.workspace = true
+foxy-eyes.workspace = true
+foxy-hands.workspace = true
+foxy-guard.workspace = true
+anyhow = "1.0.105"
+base64 = "0.23.1"
+rmcp = { version = "3.15.0", default-features = false, features = ["server", "macros", "transport-io"] }
+schemars = "1.2.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54.2", features = ["rt", "macros", "sync", "time"] }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }

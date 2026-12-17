@@ -1,0 +1,280 @@
+//! Foxy's face: the sneaky fox at the screen edges, his speech bubble, the approval card, the chat popup, the
+//! Settings and first-run welcome windows, the tray icon, the global hotkey and the orange cursor. Pure
+//! Win32/GDI/DWM on one UI thread.
+//!
+//! ```no_run
+//! let (tx, rx) = std::sync::mpsc::channel();
+//! let face = foxy_face::Face::start(tx)?;
+//! face.send(foxy_face::FaceCmd::Enter { target: None });
+//! face.send(foxy_face::FaceCmd::Say("On it.".into()));
+//! # drop(rx); anyhow::Ok(())
+//! ```
+//!
+//! All Foxy windows are excluded from screen capture so the agent never sees itself, unless the environment
+//! variable `FOXY_SHOW_IN_CAPTURE=1` is set (streamer mode).
+
+mod anim;
+mod assets;
+mod bubble;
+mod card;
+mod cursor;
+mod edge;
+mod gfx;
+mod hotkey;
+mod onboarding;
+mod overlay;
+mod popup;
+mod settings;
+mod text;
+mod theme;
+mod tray;
+mod ui;
+mod win;
+
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+pub use cursor::restore_system_cursors;
+pub use edge::{FoxSize, fox_size, set_fox_size};
+
+/// What the app asks the face to do.
+#[derive(Clone, Debug)]
+pub enum FaceCmd {
+    /// Foxy appears at the best edge near `target` (or the right edge at 45% height).
+    Enter { target: Option<foxy_core::Rect> },
+    /// The work moved: glide along the edge or switch edges (leave + enter).
+    Target(foxy_core::Rect),
+    /// Change mood (140 ms crossfade).
+    Pose(foxy_core::Pose),
+    /// Speech bubble, typed out; "" hides it.
+    Say(String),
+    /// Bye pose, anticipation, slide out.
+    Leave,
+    /// Approval card next to Foxy: Allow (Enter, default) / Deny (Esc). Answered with [`FaceEvent::Approval`].
+    /// Requests made while a card is up wait their turn. Keys and clicks are ignored for the first 600 ms.
+    Approve { id: u64, text: String },
+    /// Withdraw approval request `id` without an answer (no [`FaceEvent`] is sent): its card is hidden if on
+    /// screen (the next waiting request then shows), or dropped if still waiting. Unknown ids are ignored.
+    CancelApproval(u64),
+    ShowPopup,
+    HidePopup,
+    /// Mic state shown in the popup.
+    Listening(bool),
+    /// Put text in the popup input (voice transcript).
+    SetInput(String),
+    /// Append a line to the popup's conversation log. The prefix picks the style: `you: ` / `> ` the user's
+    /// request, `foxy: ` Foxy talking (serif), `✓ ` / `ok: ` a success, `✗ ` / `error: ` a failure,
+    /// `? ` an approval request, anything else (optionally `· `) a step.
+    Log(String),
+    /// A task is running: show Stop in the popup.
+    Busy(bool),
+    /// Orange cursor on/off.
+    CursorSkin(bool),
+    /// Open the Settings window (or bring it forward) showing these values.
+    ShowSettings(Settings),
+    /// Models found at an endpoint: the answer to [`FaceEvent::ProbeModels`] (Settings and the welcome window).
+    Models(ModelList),
+    /// Register a new global hotkey ("Ctrl+Alt+F"). On failure the old one stays and Settings shows why.
+    SetHotkey(String),
+    /// The theme setting changed: restyle the open windows now.
+    Restyle,
+    /// The first-run welcome window: name, model key (skippable), how to use Foxy. Answered with
+    /// [`FaceEvent::Welcome`].
+    ShowWelcome(Settings),
+    /// Restore cursors, remove the tray icon, close every window and end the UI thread.
+    Quit,
+}
+
+/// What the face tells the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FaceEvent {
+    /// The user sent a request from the popup.
+    Submit(String),
+    /// The user answered an approval card.
+    Approval { id: u64, allow: bool },
+    /// Stop button (popup or tray).
+    StopRequested,
+    /// The hotkey was tapped (the popup was toggled).
+    HotkeyTap,
+    /// The user asked for the settings (gear in the chat, tray menu, or typing "/settings").
+    OpenSettings,
+    /// The user pressed Save in the Settings window.
+    SaveSettings(Settings),
+    /// List the models at the endpoints in `settings` (typed values win over saved ones). Answered with
+    /// [`FaceCmd::Models`] carrying the same `id`, once for chat and once for speech-to-text.
+    ProbeModels { id: u32, settings: Settings },
+    /// The welcome window finished: the user's name (already stored), and the model settings unless skipped.
+    Welcome { name: String, settings: Option<Settings> },
+    /// The hotkey is being held (push-to-talk starts; the popup shows "Listening…").
+    HoldStart,
+    /// The held hotkey was released.
+    HoldEnd,
+    /// The face shut down (Quit command or tray Quit).
+    Quit,
+}
+
+/// What the Settings window shows and saves. Saved API keys never travel to the face: the window only learns
+/// whether one exists, and a key the user typed travels back once, in [`FaceEvent::SaveSettings`].
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// Chat endpoint: the Claude API or any OpenAI-compatible one (FOXY_BASE_URL).
+    pub base_url: String,
+    /// Chat model (FOXY_MODEL).
+    pub model: String,
+    /// A chat key is saved (FOXY_API_KEY, GROQ_API_KEY or OPENAI_API_KEY).
+    pub has_key: bool,
+    /// A chat key typed in the window; `None` keeps the saved one.
+    pub new_key: Option<String>,
+    /// Thinking effort "low" / "medium" / "high" (FOXY_REASONING); "" is the provider's default.
+    pub effort: String,
+    /// Speech-to-text endpoint; "" means the same as chat (FOXY_STT_BASE_URL).
+    pub stt_base_url: String,
+    /// Speech-to-text model (FOXY_STT_MODEL).
+    pub stt_model: String,
+    /// A speech-to-text key is saved (FOXY_STT_API_KEY).
+    pub stt_has_key: bool,
+    /// A speech-to-text key typed in the window; `None` keeps the saved one.
+    pub stt_new_key: Option<String>,
+    /// Fox size (FOXY_FOX_SIZE).
+    pub fox_size: FoxSize,
+    /// "system" / "dark" / "light" (FOXY_THEME).
+    pub theme: String,
+    /// Risky steps run without asking (FOXY_FULL_ACCESS=1).
+    pub full_access: bool,
+    /// The global hotkey, e.g. "Ctrl+Alt+F" (FOXY_HOTKEY).
+    pub hotkey: String,
+}
+
+impl std::fmt::Debug for Settings {
+    // Hand-written so a typed key can never end up in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let typed = |k: &Option<String>| if k.is_some() { "[typed]" } else { "-" };
+        f.debug_struct("Settings")
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("has_key", &self.has_key)
+            .field("new_key", &typed(&self.new_key))
+            .field("effort", &self.effort)
+            .field("stt_base_url", &self.stt_base_url)
+            .field("stt_model", &self.stt_model)
+            .field("stt_has_key", &self.stt_has_key)
+            .field("stt_new_key", &typed(&self.stt_new_key))
+            .field("fox_size", &self.fox_size)
+            .field("theme", &self.theme)
+            .field("full_access", &self.full_access)
+            .field("hotkey", &self.hotkey)
+            .finish()
+    }
+}
+
+/// Models found at an endpoint (see [`FaceEvent::ProbeModels`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelList {
+    /// The probe's id.
+    pub id: u32,
+    /// True for the speech-to-text endpoint, false for chat.
+    pub stt: bool,
+    /// Model ids, best first, filtered to chat (or speech) models; or a short error with no key in it.
+    pub models: Result<Vec<String>, String>,
+    /// Round trip in milliseconds.
+    pub ms: u64,
+}
+
+struct Inner {
+    tx: Sender<FaceCmd>,
+    hwnd: isize,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Inner {
+    fn post(&self) {
+        // SAFETY: posting to a window owned by the UI thread; if it is gone the call just fails.
+        let _ = unsafe {
+            PostMessageW(Some(HWND(self.hwnd as *mut _)), ui::WM_FACE_CMD, WPARAM(0), LPARAM(0))
+        };
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Last handle gone: shut the UI down and make sure the user's cursor is back.
+        let running = self.thread.lock().ok().is_some_and(|t| t.as_ref().is_some_and(|h| !h.is_finished()));
+        if running {
+            let _ = self.tx.send(FaceCmd::Quit);
+            self.post();
+        }
+        if cursor::skin_on() {
+            restore_system_cursors();
+        }
+    }
+}
+
+/// Handle to the face's UI thread. Cheap to clone; `Send + Sync`.
+#[derive(Clone)]
+pub struct Face {
+    inner: Arc<Inner>,
+}
+
+impl Face {
+    /// Spawn the UI thread and create every window (hidden). Events arrive on `events`.
+    pub fn start(events: Sender<FaceEvent>) -> anyhow::Result<Face> {
+        // Crash recovery: a previous run may have died with the orange cursor applied.
+        restore_system_cursors();
+        assets::warm_up();
+        let (tx, rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("foxy-face".into())
+            .spawn(move || ui::run(rx, events, ready_tx))?;
+        let hwnd = match ready_rx.recv() {
+            Ok(Ok(h)) => h,
+            Ok(Err(e)) => anyhow::bail!("foxy-face: UI setup failed: {e}"),
+            Err(_) => anyhow::bail!("foxy-face: UI thread exited during setup"),
+        };
+        Ok(Face { inner: Arc::new(Inner { tx, hwnd, thread: Mutex::new(Some(thread)) }) })
+    }
+
+    /// The global hotkey registered right now (the user's FOXY_HOTKEY, else "Win+Shift+F", else "Ctrl+Alt+F"),
+    /// or "" if none. Follows changes made in Settings.
+    pub fn hotkey(&self) -> String {
+        hotkey::current_label()
+    }
+
+    /// Queue a command for the UI thread (never blocks).
+    pub fn send(&self, cmd: FaceCmd) {
+        if self.inner.tx.send(cmd).is_ok() {
+            self.inner.post();
+        }
+    }
+
+    /// Wait for the UI thread to exit (after [`FaceCmd::Quit`] or the tray's Quit).
+    pub fn join(self) {
+        let handle = self.inner.thread.lock().ok().and_then(|mut t| t.take());
+        if let Some(h) = handle {
+            let _ = h.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_debug_hides_typed_keys() {
+        let s = Settings { new_key: Some("sk-secret".into()), stt_new_key: Some("gsk-secret".into()), ..Default::default() };
+        let d = format!("{s:?}");
+        assert!(!d.contains("secret"), "{d}");
+        assert!(d.contains("[typed]"));
+    }
+
+    #[test]
+    fn face_is_send_sync_clone() {
+        fn check<T: Send + Sync + Clone>() {}
+        check::<Face>();
+    }
+}

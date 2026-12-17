@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "app/foxy"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+foxy-core = { path = "crates/foxy-core" }
+foxy-eyes = { path = "crates/foxy-eyes" }
+foxy-hands = { path = "crates/foxy-hands" }
+foxy-guard = { path = "crates/foxy-guard" }
+foxy-brain = { path = "crates/foxy-brain" }
+foxy-face = { path = "crates/foxy-face" }
+foxy-voice = { path = "crates/foxy-voice" }
+foxy-mcp = { path = "crates/foxy-mcp" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

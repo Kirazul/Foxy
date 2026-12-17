@@ -1,0 +1,10 @@
+//! Foxy's brain: talks to the model and runs the see → think → act loop.
+
+mod agent;
+mod knowledge;
+mod llm;
+mod prompt;
+mod tools;
+
+pub use agent::{Host, Outcome, run_task};
+pub use llm::{Client, Reply, ToolCall};

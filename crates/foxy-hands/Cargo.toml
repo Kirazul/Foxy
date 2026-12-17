@@ -1,0 +1,30 @@
+[package]
+name = "foxy-hands"
+description = "Foxy's actions: human-like mouse, keyboard, typing, launching and focusing windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+foxy-core.workspace = true
+anyhow = "1.0.105"
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Media",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Environment",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+foxy-eyes.workspace = true
+foxy-guard.workspace = true
