@@ -211,6 +211,14 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::SetVoiceHotkey(spec) => set_hotkey(hotkey::Which::Voice, &spec),
         FaceCmd::Restyle => popup::restyle(),
         FaceCmd::ShowWelcome(s) => onboarding::show(s),
+        FaceCmd::SignedIn { id, result } => {
+            settings::signed_in(id, &result);
+            onboarding::signed_in(id, &result);
+        }
+        FaceCmd::LocalServers(found) => {
+            settings::local(&found);
+            onboarding::local(&found);
+        }
         FaceCmd::Quit => quit(),
     }
     sync_anchor();

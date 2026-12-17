@@ -4,6 +4,9 @@
 //! set FOXY_SHOW_IN_CAPTURE=1   (optional: lets screenshots see Foxy)
 //! cargo run -p foxy-face --example face_demo            # the full tour (~50 s)
 //! cargo run -p foxy-face --example face_demo -- popup   # only the popup and the approval card (~20 s)
+//! cargo run -p foxy-face --example face_demo -- settings dark [base-url] [secs]   # Settings › Model with
+//!                                    # made-up values (no base URL: the provider list); nothing is saved
+//! cargo run -p foxy-face --example face_demo -- welcome light [secs]   # the first-run window, same way
 //! ```
 //!
 //! Each step is printed with its time so you can follow along; events from the face are printed too.
@@ -59,6 +62,10 @@ fn main() -> anyhow::Result<()> {
         hook(info);
     }));
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("settings" | "welcome")) {
+        return windows_only(&args);
+    }
     let popup_only = std::env::args().any(|a| a == "popup");
     let (tx, rx) = std::sync::mpsc::channel();
     let face = Face::start(tx)?;
@@ -160,5 +167,54 @@ fn main() -> anyhow::Result<()> {
     drop(demo);
     face.join();
     println!("done; cursors restored");
+    Ok(())
+}
+
+/// Settings › Model or the welcome window with made-up values, answering the face's requests with fake data
+/// (models, local servers; sign-in always "fails"). Nothing is saved and no network or browser is used.
+fn windows_only(args: &[String]) -> anyhow::Result<()> {
+    let theme = args.get(1).cloned().unwrap_or_else(|| "dark".into());
+    // SAFETY: before any other thread exists.
+    unsafe { std::env::set_var("FOXY_THEME", &theme) };
+    let welcome = args[0] == "welcome";
+    let base = if welcome { None } else { args.get(2).filter(|b| b.starts_with("http")).cloned() };
+    let secs: f64 = args.last().and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let face = Face::start(tx)?;
+    let s = foxy_face::Settings {
+        has_key: base.is_some(),
+        keys: base.as_ref().map(|b| vec![foxy_core::providers::PROVIDERS[foxy_core::providers::detect(b)].id.to_string()]).unwrap_or_default(),
+        model: if base.as_deref().is_some_and(|b| b.contains("anthropic")) { "claude-opus-5-5".into() } else { String::new() },
+        base_url: base.unwrap_or_else(|| foxy_core::DEFAULT_BASE_URL.into()),
+        theme: theme.clone(),
+        fox_size: foxy_face::FoxSize::Medium,
+        hotkey: "Win+Shift+F".into(),
+        voice_hotkey: "Ctrl+Alt+Space".into(),
+        wake_word: true,
+        ..Default::default()
+    };
+    face.send(if welcome { FaceCmd::ShowWelcome(s) } else { FaceCmd::ShowSettings(s) });
+    let end = Instant::now() + Duration::from_secs_f64(secs);
+    while let Ok(ev) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        println!("event: {ev:?}");
+        match ev {
+            FaceEvent::ProbeModels { id, settings } => {
+                let models = if settings.base_url.contains("anthropic") {
+                    ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"].map(String::from).to_vec()
+                } else {
+                    ["demo-large", "demo-small"].map(String::from).to_vec()
+                };
+                face.send(FaceCmd::Models(foxy_face::ModelList { id, models: Ok(models), ms: 412 }));
+            }
+            FaceEvent::FindLocal => face.send(FaceCmd::LocalServers(vec!["ollama".into()])),
+            FaceEvent::SignIn { id, .. } => {
+                face.send(FaceCmd::SignedIn { id, result: Err("Demo: no real sign-in here".into()) });
+            }
+            FaceEvent::SaveSettings(_) | FaceEvent::Welcome { .. } | FaceEvent::Quit => break,
+            _ => {}
+        }
+    }
+    face.send(FaceCmd::Quit);
+    face.join();
     Ok(())
 }

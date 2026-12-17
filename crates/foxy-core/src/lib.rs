@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod ghost;
 pub mod presence;
+pub mod providers;
 
 /// Put in `dwExtraInfo` of every input event Foxy injects, so the takeover watcher can tell Foxy from the user.
 pub const INPUT_TAG: usize = 0xF0C5_F0C5;

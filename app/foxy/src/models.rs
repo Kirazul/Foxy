@@ -55,26 +55,69 @@ pub fn list(base_url: &str, key: &str) -> Result<(Vec<String>, u64), String> {
         Kind::Claude => req.header("x-api-key", key).header("anthropic-version", ANTHROPIC_VERSION),
         Kind::OpenAi => req.header("Authorization", &format!("Bearer {key}")),
     };
-    let mut resp = req.call().map_err(|e| redact(&short(&e.to_string()), key))?;
+    let mut resp = req.call().map_err(|e| redact(&transport_error(&e.to_string(), base), key))?;
     let ms = t.elapsed().as_millis() as u64;
     let status = resp.status().as_u16();
-    let body = resp.body_mut().read_to_string().map_err(|e| redact(&short(&e.to_string()), key))?;
+    let body = resp.body_mut().read_to_string().map_err(|e| redact(&transport_error(&e.to_string(), base), key))?;
     if status != 200 {
         return Err(redact(&http_error(status, &body), key));
     }
     parse_ids(&body).map(|ids| (ids, ms))
 }
 
-/// A one-line explanation of a failed /models call.
+/// The host (and port) of a URL, for messages.
+fn host(base: &str) -> &str {
+    let rest = base.split_once("://").map_or(base, |(_, r)| r);
+    rest.split('/').next().unwrap_or(rest)
+}
+
+/// A one-line explanation of a request that got no HTTP answer, with what to do about it.
+pub fn transport_error(e: &str, base: &str) -> String {
+    let low = e.to_ascii_lowercase();
+    let host = host(base);
+    let local = foxy_core::providers::is_local(base);
+    if low.contains("refused") || low.contains("10061") {
+        if local {
+            format!("Nothing is answering at {host}. Start the server, then press Retry.")
+        } else {
+            format!("{host} refused the connection. Check the URL.")
+        }
+    } else if low.contains("timed out") || low.contains("timeout") {
+        format!("No answer from {host} in 12 s. Check the URL and your connection.")
+    } else if low.contains("dns") || low.contains("resolve") || low.contains("11001") || low.contains("no such host") {
+        format!("Couldn't find {host}. Check the URL and your connection.")
+    } else if low.contains("certificate") || low.contains("tls") || low.contains("ssl") {
+        format!("Couldn't make a secure connection to {host} ({})", short(e))
+    } else {
+        short(e)
+    }
+}
+
+/// Ids of the local model servers (Ollama, LM Studio) that answer on this PC now.
+pub fn find_local() -> Vec<String> {
+    use foxy_core::providers::{Auth, PROVIDERS};
+    let found: Vec<_> = PROVIDERS
+        .iter()
+        .filter(|p| p.auth == Auth::Local)
+        .map(|p| std::thread::spawn(move || agent(Duration::from_millis(1500)).get(&models_url(p.base)).call().is_ok().then(|| p.id.to_string())))
+        .collect();
+    found.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+}
+
+/// A one-line explanation of a failed /models call, with the fix when there is an obvious one.
 pub fn http_error(status: u16, body: &str) -> String {
     let hint = match status {
-        401 | 403 => "the key was refused",
+        401 | 403 => "the key was refused. Copy a fresh key and paste it again",
+        402 => "the account has no credit left. Add some on the provider's site",
         404 => "this endpoint has no model list; type the model id",
         429 => "rate limited, try again in a moment",
+        500..=599 => "the provider is having trouble, try again in a moment",
         _ => "",
     };
     let msg = error_message(body).filter(|m| !m.is_empty());
     match (msg, hint) {
+        (Some(m), "") => short(&format!("HTTP {status}: {m}")),
+        (Some(m), h) if matches!(status, 401..=403) => short(&format!("HTTP {status}: {h} ({m})")),
         (Some(m), _) => short(&format!("HTTP {status}: {m}")),
         (None, "") => format!("HTTP {status}"),
         (None, h) => format!("HTTP {status}: {h}"),
@@ -361,11 +404,21 @@ mod tests {
     #[test]
     fn errors_are_short_and_redacted() {
         let body = r#"{"error":{"message":"Invalid API Key sk-abc123","type":"invalid_request_error"}}"#;
-        assert_eq!(redact(&http_error(401, body), "sk-abc123"), "HTTP 401: Invalid API Key [key]");
+        assert!(redact(&http_error(401, body), "sk-abc123").starts_with("HTTP 401: the key was refused"));
+        assert!(!redact(&http_error(401, body), "sk-abc123").contains("sk-abc123"));
+        assert_eq!(http_error(401, ""), "HTTP 401: the key was refused. Copy a fresh key and paste it again");
         assert_eq!(http_error(404, "not json"), "HTTP 404: this endpoint has no model list; type the model id");
         let claude = r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
         assert_eq!(error_message(claude).as_deref(), Some("invalid x-api-key"));
         assert_eq!(redact("abc", "ab"), "abc", "very short keys are not replaced everywhere");
         assert!(short(&"x".repeat(300)).chars().count() <= 110);
+    }
+
+    #[test]
+    fn connection_errors_say_what_to_do() {
+        let e = transport_error("io: No connection could be made because the target machine actively refused it. (os error 10061)", "http://localhost:11434/v1");
+        assert_eq!(e, "Nothing is answering at localhost:11434. Start the server, then press Retry.");
+        assert!(transport_error("timeout: global", "https://api.x.ai/v1").starts_with("No answer from api.x.ai"));
+        assert!(transport_error("dns failed: No such host is known. (os error 11001)", "https://api.typo.ai/v1").starts_with("Couldn't find api.typo.ai"));
     }
 }
