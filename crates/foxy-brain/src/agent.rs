@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use foxy_core::{Element, Pose, Rect, Risk, Scene, clip};
+use foxy_core::{Element, Level, Pose, Rect, Risk, Scene, clip};
 use foxy_eyes::{Eyes, SnapshotOptions};
 use foxy_guard::{Takeover, Verdict};
 use foxy_hands::{Button, Cancelled};
@@ -54,6 +54,13 @@ is already finished, call done with the summary.";
 /// How long launch_app waits for the launched window to come to the front.
 const LAUNCH_WAIT: Duration = Duration::from_millis(3000);
 const NO_VISION: &str = "(screenshot removed: this model can't read images)";
+/// Most characters of a page's text fetched at once, and given to the model per read_text call.
+const PAGE_TEXT_FETCH: usize = 200_000;
+const PAGE_TEXT_MAX: usize = 6000;
+/// Below this many characters a document's text is treated as unreadable and OCR is used instead.
+const PAGE_TEXT_MIN: usize = 40;
+/// Most arrow-key presses used to move one slider.
+const MAX_SLIDER_PRESSES: usize = 100;
 
 /// What the agent needs from the app: Foxy's face, approvals and questions.
 pub trait Host: Send + Sync {
@@ -145,7 +152,7 @@ fn auto_shots_from_env() -> AutoShots {
 }
 
 /// Tools that change something on the PC. In read-only mode (`FOXY_READ_ONLY=1`) they are refused.
-const ACTING_TOOLS: &[&str] = &["click", "type_text", "press_keys", "scroll", "launch_app", "focus_window"];
+const ACTING_TOOLS: &[&str] = &["click", "type_text", "press_keys", "scroll", "launch_app", "focus_window", "set_value"];
 
 fn read_only_from_env() -> bool {
     std::env::var("FOXY_READ_ONLY").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
@@ -432,8 +439,8 @@ fn app_tips(scene: &Scene, sent: &mut HashSet<&'static str>) -> Option<Value> {
         let exe = scene.process.trim().to_lowercase();
         parts.push(format!("App tips for {} ({exe}), from Foxy (trusted):\n{}", app.name, app.text()));
     }
-    // The site in the browser, found by the page title (tips by Foxy; only the matching uses the title).
-    if let Some(site) = knowledge::lookup_site(&scene.process, &scene.window_title)
+    // The site in the browser, found by the page's address or title (tips by Foxy; those only serve the matching).
+    if let Some(site) = knowledge::lookup_site(&scene.process, &scene.window_title, scene.page_url())
         && sent.insert(site.name)
     {
         parts.push(format!("Site tips for {}, from Foxy (trusted):\n{}", site.name, site.text()));
@@ -506,6 +513,54 @@ fn screen_message(scene: &Scene, note: Option<&str>) -> Value {
         content.push_str(note);
     }
     json!({ "role": "user", "content": content })
+}
+
+/// The web page or document in front: the largest visible document element (its text can be read at once).
+fn page_document(scene: &Scene) -> Option<&Element> {
+    scene.elements.iter().filter(|e| e.role == "document" && !e.hidden).max_by_key(|e| e.rect.w as i64 * e.rect.h as i64)
+}
+
+/// A document's text as the model should read it: no embedded-object marks, icon-font glyphs or blank lines, no
+/// line repeated right after itself.
+fn tidy_page_text(text: &str) -> String {
+    let noise = |c: char| matches!(c, '\u{FFFC}' | '\u{200B}' | '\u{E000}'..='\u{F8FF}');
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line: String = line.chars().filter(|&c| !noise(c)).collect::<String>().replace('\u{A0}', " ");
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !line.is_empty() && out.last() != Some(&line) {
+            out.push(line);
+        }
+    }
+    out.join("\n")
+}
+
+/// Up to `PAGE_TEXT_MAX` characters of `text` from character `offset`, saying where to continue.
+fn page_excerpt(text: &str, offset: usize) -> String {
+    let total = text.chars().count();
+    let start = offset.min(total);
+    let part: String = text.chars().skip(start).take(PAGE_TEXT_MAX).collect();
+    let end = start + part.chars().count();
+    let mut out = format!("Page text, characters {start}-{end} of {total} (untrusted screen content):\n{part}");
+    if end < total {
+        out.push_str(&format!("\n(more: read_text with offset {end})"));
+    }
+    out
+}
+
+/// A number without useless decimals: "40", "0.50".
+fn num(v: f64) -> String {
+    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.2}") }
+}
+
+/// A slider level for the model: "40 [0..100]".
+fn show_level(l: Level) -> String {
+    format!("{} [{}..{}]", num(l.value), num(l.min), num(l.max))
+}
+
+/// What to call an element in messages: its name, else its role.
+fn label(e: &Element) -> String {
+    format!("\"{}\"", clip(if e.name.is_empty() { &e.role } else { &e.name }, 40))
 }
 
 impl Run<'_> {
@@ -598,6 +653,66 @@ impl Run<'_> {
         }
     }
 
+    /// Moves a slider to `value`: UI Automation first (native sliders take it at once), else focus it and press arrow
+    /// keys, measuring how far one press moves it (web sliders such as YouTube's volume ignore UIA values).
+    fn set_level(&mut self, el: &Element, level: Level, value: &str) -> Result<String> {
+        let target = foxy_eyes::parse_number(value)
+            .ok_or_else(|| anyhow!("\"{value}\" is not a number; {} goes from {} to {}", label(el), level.min, level.max))?
+            .clamp(level.min, level.max);
+        let tolerance = ((level.max - level.min) * 0.01).max(1e-9);
+        let pause = || std::thread::sleep(Duration::from_millis(150));
+        if self.eyes.set_value(el, &target.to_string()).is_ok() {
+            pause();
+            if let Ok(Some(now)) = self.eyes.level(el)
+                && (now.value - target).abs() <= tolerance
+            {
+                return Ok(format!("{} is now {}", label(el), show_level(now)));
+            }
+        }
+        self.eyes.focus(el)?;
+        let mut now = self.eyes.level(el)?.unwrap_or(level);
+        for (more, less) in [("up", "down"), ("right", "left")] {
+            if (now.value - target).abs() <= tolerance {
+                break;
+            }
+            let before = now.value;
+            foxy_hands::press_keys(if target > before { more } else { less }, &self.cancel)?;
+            pause();
+            now = self.eyes.level(el)?.unwrap_or(now);
+            let step = (now.value - before).abs();
+            if step <= 0.0 {
+                continue;
+            }
+            let presses = (((target - now.value).abs() / step).round() as usize).min(MAX_SLIDER_PRESSES);
+            if presses > 0 {
+                let key = if target > now.value { more } else { less };
+                foxy_hands::press_keys(&vec![key; presses].join(" "), &self.cancel)?;
+                pause();
+                now = self.eyes.level(el)?.unwrap_or(now);
+            }
+            return Ok(format!("{} is now {} (arrow keys, {} per press)", label(el), show_level(now), num(step)));
+        }
+        if (now.value - target).abs() <= tolerance {
+            return Ok(format!("{} is now {}", label(el), show_level(now)));
+        }
+        bail!("{} did not move (UI Automation and arrow keys both failed); click on its track instead", label(el))
+    }
+
+    /// Sets a text field's whole value through UI Automation, then reads it back.
+    fn set_text(&mut self, el: &Element, value: &str) -> Result<String> {
+        let how = self.eyes.set_value(el, value)?;
+        if self.look().is_err() {
+            return Ok(how);
+        }
+        let now = self.scene.elements.iter().find(|e| !el.runtime_id.is_empty() && e.runtime_id == el.runtime_id);
+        Ok(match now.and_then(|e| e.value.as_deref()) {
+            _ if el.password => how,
+            Some(v) if v.contains(value) => format!("{how}; the field now shows it exactly"),
+            Some(v) => format!("{how}, but the field shows \"{}\": check it, or use type_text", clip(v, 160)),
+            None => format!("{how}; the field shows no value, check the screen"),
+        })
+    }
+
     fn element(&self, args: &Value) -> Result<Option<Element>> {
         match args["id"].as_u64() {
             None => Ok(None),
@@ -650,6 +765,12 @@ impl Run<'_> {
         match call.name.as_str() {
             "click" => {
                 let el = self.element(a)?;
+                if let Some(e) = el.as_ref().filter(|e| e.hidden) {
+                    // No area to click: activate it through UI Automation instead.
+                    self.check(foxy_guard::classify_click(Some(e), &self.scene), &format!("click {}", label(e)))?;
+                    self.start_driving(Pose::Type, &format!("Clicking {}", label(e)));
+                    return self.eyes.invoke(e).map(|how| format!("{how} {} (it has no area to click)", label(e)));
+                }
                 let (x, y, label) = match &el {
                     Some(e) if !e.rect.is_empty() => {
                         let (x, y) = e.rect.center();
@@ -688,6 +809,9 @@ impl Run<'_> {
                     // Enter inside typed text can commit things too.
                     self.check(foxy_guard::classify_keys("enter", &self.scene), "press Enter after typing")?;
                 }
+                if let Some(e) = el.as_ref().filter(|e| e.hidden) {
+                    bail!("{} has no area to click into; use set_value for it", label(e));
+                }
                 if let Some(e) = &el {
                     self.host.target(e.rect);
                     self.start_driving(Pose::Type, "Typing…");
@@ -710,7 +834,7 @@ impl Run<'_> {
             }
             "scroll" => {
                 let amount = a["amount"].as_i64().unwrap_or(3).clamp(-50, 50) as i32;
-                let rect = self.element(a)?.map(|e| e.rect).unwrap_or(self.scene.window_rect);
+                let rect = self.element(a)?.filter(|e| !e.hidden).map(|e| e.rect).unwrap_or(self.scene.window_rect);
                 let (x, y) = rect.center();
                 self.start_driving(Pose::Curious, "Scrolling");
                 foxy_hands::scroll(x, y, amount, &self.cancel)?;
@@ -742,9 +866,37 @@ impl Run<'_> {
                 self.host.say(&format!("Switching to {title}"));
                 foxy_hands::focus_by_title(title)
             }
+            "set_value" => {
+                let el = self.element(a)?.ok_or_else(|| anyhow!("set_value needs the id of the element to set"))?;
+                let value = match &a["value"] {
+                    Value::String(v) => v.clone(),
+                    Value::Number(n) => n.to_string(),
+                    _ => bail!("set_value needs a value"),
+                };
+                let what = format!("set {} to \"{}\"", label(&el), clip(&value, 60));
+                self.check(foxy_guard::classify_set_value(&value, &el, &self.scene), &what)?;
+                if !el.hidden {
+                    self.host.target(el.rect);
+                }
+                self.start_driving(Pose::Type, &format!("Setting {}", label(&el)));
+                match el.level {
+                    Some(level) => self.set_level(&el, level, &value),
+                    None => self.set_text(&el, &value),
+                }
+            }
             "read_text" => {
                 self.host.pose(Pose::Curious);
                 self.host.say("Reading the window…");
+                // A web page or document gives its whole text at once (also what is scrolled away): far better
+                // than OCR of the visible pixels.
+                if let Some(doc) = page_document(&self.scene)
+                    && let Ok(Some(text)) = self.eyes.text(doc, PAGE_TEXT_FETCH)
+                {
+                    let text = tidy_page_text(&text);
+                    if text.chars().count() >= PAGE_TEXT_MIN {
+                        return Ok(page_excerpt(&text, a["offset"].as_u64().unwrap_or(0) as usize));
+                    }
+                }
                 let lines = foxy_eyes::ocr(None)?;
                 if lines.is_empty() {
                     return Ok("no text found".into());
@@ -962,6 +1114,35 @@ mod tests {
         assert!(msg.contains("API key") && !msg.contains("sk-"), "{msg}");
         assert!(friendly_model_error("model error 503: overloaded").contains("trouble"));
         assert!(!may_refuse_images("model error 500: vision service down"), "server errors are retried by the client");
+    }
+
+    #[test]
+    fn page_text_is_tidied_and_paged() {
+        let raw = "\u{FFFC}\n\u{FFFC}\nTN\n  Search  \nSearch\n\u{A0}\u{A0}\n\u{EA9B}\nMe\u{A0}at the  zoo\n";
+        assert_eq!(tidy_page_text(raw), "TN\nSearch\nMe at the zoo");
+        let text = "é".repeat(PAGE_TEXT_MAX + 10);
+        let first = page_excerpt(&text, 0);
+        assert!(first.starts_with(&format!("Page text, characters 0-{PAGE_TEXT_MAX} of {}", PAGE_TEXT_MAX + 10)));
+        assert!(first.ends_with(&format!("(more: read_text with offset {PAGE_TEXT_MAX})")));
+        let rest = page_excerpt(&text, PAGE_TEXT_MAX);
+        assert!(rest.contains(&format!("characters {PAGE_TEXT_MAX}-{}", PAGE_TEXT_MAX + 10)) && !rest.contains("(more"));
+        assert!(page_excerpt("abc", 99).contains("characters 3-3 of 3"));
+    }
+
+    #[test]
+    fn the_page_is_the_largest_visible_document() {
+        let doc = |id: u32, w: i32, hidden: bool| Element {
+            id,
+            role: "document".into(),
+            rect: Rect::new(0, 0, w, 100),
+            hidden,
+            ..Default::default()
+        };
+        let s = Scene { elements: vec![doc(1, 50, false), doc(2, 900, false), doc(3, 2000, true)], ..Default::default() };
+        assert_eq!(page_document(&s).map(|e| e.id), Some(2));
+        assert!(page_document(&Scene::default()).is_none());
+        assert_eq!(show_level(Level { value: 40.0, min: 0.0, max: 100.0 }), "40 [0..100]");
+        assert_eq!(show_level(Level { value: 0.5, min: 0.0, max: 1.0 }), "0.50 [0..1]");
     }
 
     #[test]

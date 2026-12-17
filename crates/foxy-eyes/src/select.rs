@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use foxy_core::{Element, Rect};
+use foxy_core::{Element, Level, Rect};
 
 use crate::roles::Kind;
 
@@ -25,6 +25,13 @@ pub(crate) struct Candidate {
     pub password: bool,
     pub automation_id: String,
     pub runtime_id: String,
+    /// Toggle state: Some(true) on, Some(false) off; None when not a toggle (or mixed).
+    pub checked: Option<bool>,
+    pub expanded: bool,
+    pub selected: bool,
+    pub level: Option<Level>,
+    /// A heading on a web page (shown with the role "heading").
+    pub heading: bool,
 }
 
 impl Candidate {
@@ -47,8 +54,17 @@ pub(crate) fn clean_name(name: &str) -> String {
     }
 }
 
+/// A named slider or progress bar with no area: kept as "hidden" because its value can still be read and set
+/// (YouTube's volume slider has no size until the mouse is over the mute button).
+pub(crate) fn hidden_range(c: &Candidate) -> bool {
+    !c.offscreen && c.rect.is_empty() && c.level.is_some() && c.named()
+}
+
 /// Whether an element is worth showing at all. `Internal` kinds are dropped by the walker with their subtree.
 pub(crate) fn keep(c: &Candidate, window: &Rect) -> bool {
+    if hidden_range(c) {
+        return true;
+    }
     if c.offscreen || c.rect.is_empty() || !c.rect.intersects(window) {
         return false;
     }
@@ -59,10 +75,35 @@ pub(crate) fn keep(c: &Candidate, window: &Rect) -> bool {
     }
 }
 
+/// Where an element that is not shown sits: scrolled out of view above (-1) or below (1) the window, or neither
+/// (0: hidden for another reason, such as a background browser tab). Only things worth showing count.
+pub(crate) fn scrolled_away(c: &Candidate, window: &Rect) -> i8 {
+    let worth = c.kind() == Kind::Interactive || c.named();
+    if !c.offscreen || c.rect.is_empty() || !worth || c.rect.x >= window.x + window.w || c.rect.x + c.rect.w <= window.x {
+        return 0;
+    }
+    if c.rect.y + c.rect.h <= window.y {
+        -1
+    } else if c.rect.y >= window.y + window.h {
+        1
+    } else {
+        0
+    }
+}
+
+/// True when a child only repeats its parent: a text or image inside a link or button with the same name
+/// ("Home" link > "Home" text), or a link inside a link with the same name (YouTube nests them). Dropping it
+/// saves tokens and the model still sees (and clicks) the parent. Children with a state or level stay.
+pub(crate) fn repeats_parent(c: &Candidate, parent_name: &str, parent_role: &str) -> bool {
+    let plain = c.kind() == Kind::Other || (c.role == parent_role && c.checked.is_none() && c.level.is_none());
+    plain && !parent_name.is_empty() && clean_name(&c.name) == parent_name
+}
+
 /// Priority tier: lower is more important.
 fn tier(c: &Candidate) -> u8 {
     match (c.focused, c.kind(), c.named()) {
         (true, _, _) => 0,
+        (_, _, true) if c.heading => 1,
         (_, Kind::Interactive, true) => 1,
         (_, _, true) => 2,
         _ => 3,
@@ -139,7 +180,7 @@ pub(crate) fn to_element(c: &Candidate, id: u32) -> Element {
     };
     Element {
         id,
-        role: c.role.to_string(),
+        role: if c.heading { "heading".into() } else { c.role.to_string() },
         name,
         value,
         rect: c.rect,
@@ -148,6 +189,11 @@ pub(crate) fn to_element(c: &Candidate, id: u32) -> Element {
         password: c.password,
         automation_id: c.automation_id.clone(),
         runtime_id: c.runtime_id.clone(),
+        checked: c.checked,
+        expanded: c.expanded,
+        selected: c.selected,
+        level: c.level,
+        hidden: hidden_range(c),
     }
 }
 
@@ -191,6 +237,58 @@ mod tests {
         c.rect = Rect::new(900, 10, 20, 20);
         assert!(!keep(&c, &WINDOW));
         assert!(!keep(&cand("scrollbar", Kind::Internal, "Vertical"), &WINDOW));
+    }
+
+    #[test]
+    fn keeps_named_sliders_without_area_as_hidden() {
+        let mut c = cand("slider", Kind::Interactive, "Volume");
+        c.rect = Rect::default();
+        assert!(!keep(&c, &WINDOW), "no level: nothing to read or set");
+        c.level = Some(Level { value: 100.0, min: 0.0, max: 100.0 });
+        assert!(keep(&c, &WINDOW));
+        assert!(to_element(&c, 1).hidden);
+        c.offscreen = true;
+        assert!(!keep(&c, &WINDOW), "offscreen ones belong to another tab or scrolled away");
+        let mut unnamed = cand("slider", Kind::Interactive, "");
+        unnamed.rect = Rect::default();
+        unnamed.level = c.level;
+        assert!(!keep(&unnamed, &WINDOW));
+    }
+
+    #[test]
+    fn counts_what_is_scrolled_away() {
+        let at = |y: i32, offscreen: bool| {
+            let mut c = cand("link", Kind::Interactive, "More");
+            c.rect = Rect::new(10, y, 50, 20);
+            c.offscreen = offscreen;
+            c
+        };
+        assert_eq!(scrolled_away(&at(-200, true), &WINDOW), -1);
+        assert_eq!(scrolled_away(&at(900, true), &WINDOW), 1);
+        assert_eq!(scrolled_away(&at(100, true), &WINDOW), 0, "a background tab overlaps the window");
+        assert_eq!(scrolled_away(&at(900, false), &WINDOW), 0);
+        assert_eq!(scrolled_away(&cand("text", Kind::Other, ""), &WINDOW), 0);
+    }
+
+    #[test]
+    fn children_repeating_their_parent_are_redundant() {
+        assert!(repeats_parent(&cand("text", Kind::Other, "Home"), "Home", "link"));
+        assert!(!repeats_parent(&cand("text", Kind::Other, "Home"), "", "link"));
+        assert!(repeats_parent(&cand("link", Kind::Interactive, "Home"), "Home", "link"), "link in a link");
+        assert!(!repeats_parent(&cand("button", Kind::Interactive, "Wi-Fi"), "Wi-Fi", "listitem"), "other roles stay");
+        let mut toggle = cand("button", Kind::Interactive, "Wi-Fi");
+        toggle.checked = Some(true);
+        assert!(!repeats_parent(&toggle, "Wi-Fi", "button"), "a child with a state stays");
+        assert!(!repeats_parent(&cand("text", Kind::Other, "Homes"), "Home", "link"));
+    }
+
+    #[test]
+    fn headings_are_named_and_preferred() {
+        let mut h = cand("text", Kind::Other, "Results");
+        h.heading = true;
+        assert_eq!(to_element(&h, 1).role, "heading");
+        let cands = vec![cand("text", Kind::Other, "a"), h, cand("link", Kind::Interactive, "b")];
+        assert_eq!(budget(&cands, 2).0, vec![1, 2]);
     }
 
     #[test]

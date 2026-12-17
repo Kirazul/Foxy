@@ -270,6 +270,21 @@ pub fn classify_type(text: &str, target: Option<&Element>, scene: &Scene) -> Ver
     Verdict::new(Risk::Notice, "")
 }
 
+/// Setting `target`'s value directly through UI Automation (a slider's level or a field's whole text). Unlike typing
+/// it never presses Enter, so it can't run or submit anything by itself.
+pub fn classify_set_value(value: &str, target: &Element, scene: &Scene) -> Verdict {
+    if is_sensitive(scene) {
+        return Verdict::new(Risk::Blocked, format!("Foxy never changes values in {}", scene.process));
+    }
+    if target.password {
+        return Verdict::new(Risk::Approve, "setting a password field");
+    }
+    if looks_like_card_number(value) {
+        return Verdict::new(Risk::Approve, "entering what looks like a card number");
+    }
+    Verdict::new(Risk::Notice, "")
+}
+
 /// Pressing a key combination such as "ctrl+s" or "enter", or a space-separated sequence such as "ctrl+a delete".
 /// Each combo is classified on its own and the riskiest wins.
 pub fn classify_keys(combo: &str, scene: &Scene) -> Verdict {
@@ -819,6 +834,18 @@ mod tests {
         assert_eq!(classify_launch("search-ms:query=x").risk, Risk::Approve);
         assert_eq!(classify_launch("file:///C:/Users/me/run.bat").risk, Risk::Approve);
         assert_eq!(classify_launch("file:///C:/Users/me/notes.txt").risk, Risk::Notice);
+    }
+
+    #[test]
+    fn setting_values_is_checked_like_typing_without_enter() {
+        let s = Scene::default();
+        let slider = el("slider", "Volume");
+        assert_eq!(classify_set_value("30", &slider, &s).risk, Risk::Notice);
+        assert_eq!(classify_set_value("cmd /c del x\n", &field("combobox", "Open:", ""), &run_dialog("Exécuter")).risk, Risk::Notice);
+        let p = Element { password: true, ..el("edit", "Password") };
+        assert_eq!(classify_set_value("x", &p, &s).risk, Risk::Approve);
+        assert_eq!(classify_set_value("4111 1111 1111 1111", &el("edit", "Card"), &s).risk, Risk::Approve);
+        assert_eq!(classify_set_value("30", &slider, &scene_with("KeePassXC.exe", None)).risk, Risk::Blocked);
     }
 
     #[test]
