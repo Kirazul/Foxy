@@ -37,6 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use foxy_core::i18n::{self, Lang, Msg, t};
+
 use crate::assets::{self, Image};
 use crate::gfx::{self, RectF};
 use crate::text::{self, Wrapped};
@@ -52,22 +54,15 @@ const DOUBLE_TAP_MS: u128 = 450;
 const MAX_HISTORY: usize = 50;
 /// Log entries kept.
 const MAX_ENTRIES: usize = 300;
-const CUE: &str = "Ask Foxy to do anything…";
 /// How long a voice note ("I didn't hear anything") stays in the composer.
 const NOTE_FOR: Duration = Duration::from_secs(4);
 /// What the status line says while listening, by how the take will end.
-pub const UNTIL_CLICK: &str = "Listening… click to send";
-pub const UNTIL_RELEASE: &str = "Listening… let go to send";
-pub const UNTIL_TAP: &str = "Listening… tap again to send";
-const LISTENING: &str = "Listening…";
-const TRANSCRIBING: &str = "Transcribing…";
+pub const UNTIL_CLICK: Msg = Msg::UntilClick;
+pub const UNTIL_RELEASE: Msg = Msg::UntilRelease;
+pub const UNTIL_TAP: Msg = Msg::UntilTap;
+const LISTENING: Msg = Msg::Listening;
 /// One-click starters shown in the empty full chat.
-const SUGGESTIONS: [&str; 4] = [
-    "Which Windows version is this PC running?",
-    "Open Notepad and write a short to-do list",
-    "Turn on night light",
-    "Open YouTube in my browser",
-];
+const SUGGESTIONS: [Msg; 4] = [Msg::Suggest1, Msg::Suggest2, Msg::Suggest3, Msg::Suggest4];
 
 /// How a log line is shown, picked from its prefix (see [`crate::FaceCmd::Log`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +154,9 @@ struct Popup {
     busy: bool,
     mic: Mic,
     /// The status line while listening ([`UNTIL_CLICK`], …).
-    until: &'static str,
+    until: Msg,
+    /// The language the fonts were made for.
+    font_lang: Lang,
     /// A voice note and when it arrived.
     note: Option<(String, Instant)>,
     /// The level ring's radius share, 0..1, eased towards the live level.
@@ -236,7 +233,7 @@ pub fn init() -> anyhow::Result<()> {
     // SAFETY: replacing the EDIT's window proc with ours; the original is kept and called for everything else.
     let orig = unsafe { SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize) };
     EDIT_PROC.with(|p| p.set(orig));
-    let cue = win::wide(CUE);
+    let cue = win::wide(t(Msg::ChatCue));
     // SAFETY: EM_SETCUEBANNER copies the string; it is only supported by common controls v6.
     let cue_native = unsafe { SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize))) }.0 != 0;
     CUE_MANUAL.with(|c| c.set(!cue_native));
@@ -255,6 +252,7 @@ pub fn init() -> anyhow::Result<()> {
             busy: false,
             mic: Mic::Off,
             until: LISTENING,
+            font_lang: win::font_key(),
             note: None,
             level: 0.0,
             visible: false,
@@ -303,6 +301,20 @@ pub fn destroy() {
         }
     }
     STATE.with(|s| s.try_borrow_mut().map(|mut s| *s = None).ok());
+}
+
+/// The interface language changed: new cue, new fonts (the face depends on the language), new words.
+pub fn relanguage() {
+    with(|p| {
+        let cue = win::wide(t(Msg::ChatCue));
+        // SAFETY: EM_SETCUEBANNER copies the string.
+        unsafe { SendMessageW(p.edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize))) };
+        if p.dpi != 0 {
+            p.apply_dpi(p.dpi);
+        }
+        p.layout();
+        p.invalidate();
+    });
 }
 
 /// Re-read the theme (Settings changed it, or Windows switched light/dark) and repaint if it differs.
@@ -480,7 +492,7 @@ pub fn set_mic(m: Mic) {
 }
 
 /// How the running take ends, for the status line ([`UNTIL_CLICK`], [`UNTIL_RELEASE`], [`UNTIL_TAP`]).
-pub fn until(how: &'static str) {
+pub fn until(how: Msg) {
     with(|p| {
         p.until = how;
         p.relayout();
@@ -532,7 +544,7 @@ fn cancel_listening() -> bool {
 fn status_text(mic: Mic, until: &str, note: Option<&str>) -> Option<String> {
     match mic {
         Mic::Listening => Some(until.to_string()),
-        Mic::Transcribing => Some(note.unwrap_or(TRANSCRIBING).to_string()),
+        Mic::Transcribing => Some(note.unwrap_or(t(Msg::Transcribing)).to_string()),
         Mic::Off => note.map(str::to_string),
     }
 }
@@ -727,7 +739,7 @@ impl Popup {
     /// [`status_text`] for now: a note counts while it is fresh, or for as long as a transcription runs.
     fn status(&self) -> Option<String> {
         let note = self.note.as_ref().filter(|(_, t)| self.mic == Mic::Transcribing || t.elapsed() < NOTE_FOR).map(|(n, _)| n.as_str());
-        status_text(self.mic, self.until, note)
+        status_text(self.mic, t(self.until), note)
     }
 
     fn apply_theme(&mut self, t: Theme) {
@@ -752,10 +764,11 @@ impl Popup {
     }
 
     fn apply_dpi(&mut self, dpi: u32) {
-        if dpi == self.dpi && self.fonts.is_some() {
+        if dpi == self.dpi && self.fonts.is_some() && self.font_lang == win::font_key() {
             return;
         }
         self.dpi = dpi;
+        self.font_lang = win::font_key();
         let fonts = Fonts {
             ui: Font::ui(14.0, 400, dpi),
             semi: Font::ui(14.0, 600, dpi),
@@ -857,7 +870,8 @@ impl Popup {
             r.status = Some(RECT { left: right - tw, top: cy - p(10.0), right, bottom: cy + p(10.0) });
             right -= tw + p(10.0);
         }
-        let stop_w = p(56.0);
+        // As wide as "Stop" in the interface language ("Arrêter", "Остановить"), at least the usual 56 DIP.
+        let stop_w = p(56.0).max(self.text_width(|f| &f.label, t(Msg::Stop)) + p(20.0));
         if self.busy && !self.card {
             r.stop = Some(RECT { left: right - stop_w, top: cy - p(13.0), right, bottom: cy + p(13.0) });
             right -= stop_w + p(10.0);
@@ -1033,7 +1047,7 @@ impl Popup {
         }
         let dcm = dib.dc;
         if let Some(s) = r.stop {
-            text::draw_line(dcm, fonts.label.0, "Stop", s, DANGER, windows::Win32::Graphics::Gdi::DT_CENTER);
+            text::draw_line(dcm, fonts.label.0, i18n::t(Msg::Stop), s, DANGER, windows::Win32::Graphics::Gdi::DT_CENTER);
         }
         if let (Some(l), Some(status)) = (r.status, self.status()) {
             // Orange while listening (the deeper shade on light surfaces, for contrast).
@@ -1066,10 +1080,10 @@ impl Popup {
             let name = RECT { left: x, top: hd.top, right: x + name_w + 2, bottom: hd.bottom };
             text::draw_line(dcm, fonts.semi.0, "Foxy", name, t.text, DT_LEFT);
             let status = match (self.mic, self.busy) {
-                (Mic::Listening, _) => LISTENING,
-                (Mic::Transcribing, _) => TRANSCRIBING,
-                (Mic::Off, true) => "Working · Esc to stop",
-                (Mic::Off, false) => "Ready",
+                (Mic::Listening, _) => i18n::t(LISTENING),
+                (Mic::Transcribing, _) => i18n::t(Msg::Transcribing),
+                (Mic::Off, true) => i18n::t(Msg::ChatWorking),
+                (Mic::Off, false) => i18n::t(Msg::ChatReady),
             };
             let right = r.settings.map_or(w - p(90.0) as i32, |g| g.left - p(6.0) as i32);
             let st = RECT { left: x + name_w + p(8.0) as i32, top: hd.top, right, bottom: hd.bottom };
@@ -1144,7 +1158,7 @@ impl Popup {
             y += size + p(14.0);
         }
         let title = RECT { left: 0, top: y, right: lw, bottom: y + p(24.0) };
-        text::draw_line(log.dc, fonts.serif.0, "What can I do for you?", title, t.text, windows::Win32::Graphics::Gdi::DT_CENTER);
+        text::draw_line(log.dc, fonts.serif.0, i18n::t(Msg::ChatEmpty), title, t.text, windows::Win32::Graphics::Gdi::DT_CENTER);
         y += p(24.0) + p(18.0);
         let mut chips = Vec::new();
         for (i, s) in SUGGESTIONS.iter().enumerate() {
@@ -1154,7 +1168,7 @@ impl Popup {
             gfx::fill_round_rect(log.px(), bw, bh, rf, p(10.0) as f32, t.raised, if hot { 1.0 } else { 0.6 });
             gfx::stroke_round_rect(log.px(), bw, bh, rf, p(10.0) as f32, 1.0, if hot { ACCENT } else { t.border }, 1.0);
             let label = RECT { left: p(14.0), top: y, right: lw - p(14.0), bottom: y + chip_h };
-            text::draw_line(log.dc, fonts.label.0, s, label, if hot { t.text } else { t.secondary }, DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS);
+            text::draw_line(log.dc, fonts.label.0, i18n::t(*s), label, if hot { t.text } else { t.secondary }, DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS);
             chips.push(RECT { left: rc.left + lr.left, top: rc.top + lr.top, right: rc.right + lr.left, bottom: rc.bottom + lr.top });
             y += chip_h + gap;
         }
@@ -1436,7 +1450,7 @@ fn draw_cue(edit: HWND) {
         let _ = GetClientRect(edit, &mut rc);
         let dc = GetDC(Some(edit));
         SetBkMode(dc, TRANSPARENT);
-        text::draw_line(dc, font, CUE, rc, muted, DT_LEFT);
+        text::draw_line(dc, font, t(Msg::ChatCue), rc, muted, DT_LEFT);
         ReleaseDC(Some(edit), dc);
     }
 }
@@ -1539,7 +1553,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 Some(Hot::Settings) => ui::emit(FaceEvent::OpenSettings),
                 Some(Hot::Close) => hide(true),
                 Some(Hot::Suggestion(i)) => {
-                    set_input(SUGGESTIONS[i]);
+                    set_input(t(SUGGESTIONS[i]));
                     submit();
                 }
                 None => {}
@@ -1634,11 +1648,12 @@ mod tests {
 
     #[test]
     fn voice_status_line() {
-        assert_eq!(status_text(Mic::Listening, UNTIL_CLICK, Some("old note")).as_deref(), Some(UNTIL_CLICK));
-        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, None).as_deref(), Some(TRANSCRIBING));
-        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, Some("Getting voice ready: 40%")).as_deref(), Some("Getting voice ready: 40%"));
-        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, Some("I didn't hear anything")).as_deref(), Some("I didn't hear anything"));
-        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, None), None, "idle: the input gets the whole width");
+        let until = t(UNTIL_CLICK);
+        assert_eq!(status_text(Mic::Listening, until, Some("old note")).as_deref(), Some(until));
+        assert_eq!(status_text(Mic::Transcribing, until, None).as_deref(), Some(t(Msg::Transcribing)));
+        assert_eq!(status_text(Mic::Transcribing, until, Some("Getting voice ready: 40%")).as_deref(), Some("Getting voice ready: 40%"));
+        assert_eq!(status_text(Mic::Off, until, Some("I didn't hear anything")).as_deref(), Some("I didn't hear anything"));
+        assert_eq!(status_text(Mic::Off, until, None), None, "idle: the input gets the whole width");
     }
 
     #[test]

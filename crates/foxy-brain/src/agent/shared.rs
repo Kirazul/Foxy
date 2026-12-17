@@ -317,7 +317,7 @@ impl Run<'_> {
                 }
                 Err(e) if e.downcast_ref::<Interrupted>().is_some() && retry && attempt < BORROW_TRIES => {
                     self.host.debug(&format!("borrow {what}: interrupted by the user, retrying ({attempt})"));
-                    self.host.say("You're using the mouse, I'll wait a moment…");
+                    self.host.say(foxy_core::i18n::t(foxy_core::i18n::Msg::MouseBusy));
                 }
                 Err(e) if e.downcast_ref::<Interrupted>().is_some() => {
                     bail!("you were using the mouse or keyboard, so I gave them back before finishing ({what}); check the screen and try again")

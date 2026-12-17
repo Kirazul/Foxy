@@ -202,13 +202,15 @@ fn try_register(hwnd: HWND, which: Which, mods: HOT_KEY_MODIFIERS, key: u32) -> 
 
 /// Change a shortcut at run time (Settings). On failure the previous one stays registered.
 pub fn set(hwnd: HWND, which: Which, spec: &str) -> Result<String, String> {
-    let (mods, key) = parse(spec).ok_or_else(|| format!("\"{spec}\" is not a valid shortcut (use Ctrl, Alt or Win + a key)"))?;
+    use foxy_core::i18n::{Msg, tf};
+    let (mods, key) = parse(spec).ok_or_else(|| tf(Msg::HotkeyInvalid, &[("key", &spec)]))?;
     let other = match which {
         Which::Main => Which::Voice,
         Which::Voice => Which::Main,
     };
     if slot(other).combo == Some((mods, key)) {
-        return Err(format!("{} is already your {} shortcut", label(mods, key), if other == Which::Main { "Foxy" } else { "voice" }));
+        let msg = if other == Which::Main { Msg::HotkeyIsFoxys } else { Msg::HotkeyIsVoice };
+        return Err(tf(msg, &[("key", &label(mods, key))]));
     }
     let old = slot(which).combo;
     if old == Some((mods, key)) {
@@ -221,7 +223,7 @@ pub fn set(hwnd: HWND, which: Which, spec: &str) -> Result<String, String> {
     if let Some((m, k)) = old {
         try_register(hwnd, which, m, k);
     }
-    Err(format!("{} is already used by another app", label(mods, key)))
+    Err(tf(Msg::HotkeyTaken, &[("key", &label(mods, key))]))
 }
 
 /// Register both shortcuts on `hwnd` (Foxy's first). Each tries the user's setting if set and free, then its

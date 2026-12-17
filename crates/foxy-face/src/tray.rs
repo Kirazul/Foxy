@@ -16,6 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use foxy_core::i18n::{Msg, t, tf};
+
 use crate::hotkey::{self, Which};
 use crate::{FaceEvent, assets, cursor, popup, ui, win};
 
@@ -80,13 +82,13 @@ pub fn init(hwnd: HWND) {
 /// The tooltip: the hotkey and its three gestures, then the voice shortcut (Windows cuts tooltips at 127
 /// characters).
 fn tooltip(hotkey: &str, voice: &str) -> String {
-    let mut tip = if hotkey.is_empty() {
-        "Foxy — click to chat".to_string()
-    } else {
-        format!("Foxy — {hotkey}: tap = quick bar, double-tap = full chat, hold = talk")
-    };
+    let mut tip = if hotkey.is_empty() { t(Msg::TrayClick).to_string() } else { tf(Msg::TrayTip, &[("key", &hotkey)]) };
     if !voice.is_empty() {
-        tip.push_str(&format!(" · {voice} = voice"));
+        tip.push_str(&tf(Msg::TrayVoice, &[("key", &voice)]));
+    }
+    // Windows cuts the tip at 127 UTF-16 units: never mid-character.
+    while tip.encode_utf16().count() > 127 {
+        tip.pop();
     }
     tip
 }
@@ -155,15 +157,15 @@ pub fn callback(hwnd: HWND, lp: LPARAM) {
 
 fn menu(hwnd: HWND) {
     let hotkey = STATE.with(|s| s.borrow().as_ref().map(|t| t.hotkey.clone())).unwrap_or_default();
-    let open = if hotkey.is_empty() { "Open".to_string() } else { format!("Open\t{hotkey}") };
+    let open = if hotkey.is_empty() { t(Msg::TrayOpen).to_string() } else { format!("{}\t{hotkey}", t(Msg::TrayOpen)) };
     // SAFETY: a short-lived menu owned here; TrackPopupMenu needs our window in the foreground, and the
     // WM_NULL afterwards is the documented fix for menus that do not close.
     let cmd = unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let o = win::wide(&open);
-        let se = win::wide("Settings…");
-        let st = win::wide("Stop");
-        let q = win::wide("Quit");
+        let se = win::wide(t(Msg::TraySettings));
+        let st = win::wide(t(Msg::Stop));
+        let q = win::wide(t(Msg::TrayQuit));
         let _ = AppendMenuW(m, MF_STRING, CMD_OPEN, PCWSTR(o.as_ptr()));
         let _ = AppendMenuW(m, MF_STRING, CMD_SETTINGS, PCWSTR(se.as_ptr()));
         let _ = AppendMenuW(m, MF_STRING, CMD_STOP, PCWSTR(st.as_ptr()));
@@ -192,10 +194,20 @@ mod tests {
 
     #[test]
     fn tooltip_names_both_shortcuts_and_fits() {
-        let t = tooltip("Shift+Win+F", "Ctrl+Alt+Space");
-        assert!(t.contains("Shift+Win+F: tap") && t.ends_with("Ctrl+Alt+Space = voice"), "{t}");
-        assert!(t.encode_utf16().count() <= 127, "Windows cuts tooltips at 127 characters: {}", t.len());
+        let tip = tooltip("Shift+Win+F", "Ctrl+Alt+Space");
+        assert!(tip.contains("Shift+Win+F: tap") && tip.ends_with("Ctrl+Alt+Space = voice"), "{tip}");
+        assert!(tip.encode_utf16().count() <= 127, "Windows cuts tooltips at 127 characters: {}", tip.len());
         assert_eq!(tooltip("", ""), "Foxy — click to chat");
         assert!(!tooltip("Ctrl+Alt+F", "").contains("voice"));
+    }
+
+    #[test]
+    fn tooltip_fits_in_every_language() {
+        use foxy_core::i18n::{Lang, fill, t_in};
+        for l in Lang::ALL {
+            let tip = fill(t_in(l, Msg::TrayTip), &[("key", &"Ctrl+Alt+Shift+F")]) + &fill(t_in(l, Msg::TrayVoice), &[("key", &"Ctrl+Alt+Space")]);
+            assert!(tip.encode_utf16().count() <= 127, "{l:?}: {tip}");
+            assert!(tip.contains("Ctrl+Alt+Shift+F") && tip.contains("Ctrl+Alt+Space"), "{l:?}");
+        }
     }
 }

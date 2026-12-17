@@ -23,6 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETCURSOR, WM_SYSKEYDOWN, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+use foxy_core::i18n::{self, Msg, t};
+
 use crate::gfx::{self, RectF};
 use crate::overlay::{self, Anchor};
 use crate::text::{self, Wrapped};
@@ -141,6 +143,8 @@ struct Card {
     hwnd: HWND,
     dpi: u32,
     fonts: Option<Fonts>,
+    /// The language the fonts were made for (it picks the face).
+    font_lang: foxy_core::i18n::Lang,
     queue: Queue,
     /// When the card on screen appeared (for [`INPUT_GUARD`]); `None` while hidden.
     shown_at: Option<Instant>,
@@ -171,6 +175,7 @@ pub fn init() -> anyhow::Result<()> {
             hwnd,
             dpi: 96,
             fonts: None,
+            font_lang: foxy_core::i18n::Lang::Auto,
             queue: Queue::default(),
             shown_at: None,
             layout: None,
@@ -346,8 +351,9 @@ impl Card {
 
     fn make_layout(&mut self, mon: Monitor, anchor: Option<Anchor>) -> Option<Layout> {
         let dpi = anchor.map_or(mon.dpi, |a| a.dpi);
-        if self.fonts.is_none() || self.dpi != dpi {
+        if self.fonts.is_none() || self.dpi != dpi || self.font_lang != win::font_key() {
             self.dpi = dpi;
+            self.font_lang = win::font_key();
             self.fonts = Some(Fonts {
                 title: Font::serif(15.5, 400, dpi),
                 body: Font::ui(14.0, 400, dpi),
@@ -365,7 +371,12 @@ impl Card {
             let _s = text::Select::font(measure.dc, fonts.title.0);
             text::line_height(measure.dc)
         };
-        let (btn_h, btn_w, gap) = (px(32.0), px(88.0), px(8.0));
+        // 88 DIP buttons, wider when "Allow" / "Deny" need it in the interface language.
+        let words = {
+            let _s = text::Select::font(measure.dc, fonts.button.0);
+            text::width(measure.dc, t(Msg::Allow)).max(text::width(measure.dc, t(Msg::Deny)))
+        };
+        let (btn_h, btn_w, gap) = (px(32.0), px(88.0).max(words + px(24.0)), px(8.0));
         let title_y = m + pad;
         let body_y = title_y + title_h + px(8.0);
         let btn_y = body_y + body.h() + px(18.0);
@@ -434,15 +445,15 @@ impl Card {
         let right = (l.card.x + l.card.w) as i32 - l.pad;
         let title = RECT { left: x, top: l.title_y, right, bottom: l.title_y + l.title_h };
         let saved = dib.px().to_vec();
-        text::draw_line(dib.dc, fonts.title.0, "Foxy needs your OK", title, t.text, DT_LEFT);
+        text::draw_line(dib.dc, fonts.title.0, i18n::t(Msg::CardTitle), title, t.text, DT_LEFT);
         text::draw_wrapped(dib.dc, fonts.body.0, &l.body, x, l.body_y, t.secondary, usize::MAX);
         let rr = |r: RectF| RECT { left: r.x as i32, top: r.y as i32, right: (r.x + r.w) as i32, bottom: (r.y + r.h) as i32 };
-        text::draw_line(dib.dc, fonts.button.0, "Allow", rr(l.allow), ON_ACCENT, DT_CENTER);
-        text::draw_line(dib.dc, fonts.button.0, "Deny", rr(l.deny), t.text, DT_CENTER);
+        text::draw_line(dib.dc, fonts.button.0, i18n::t(Msg::Allow), rr(l.allow), ON_ACCENT, DT_CENTER);
+        text::draw_line(dib.dc, fonts.button.0, i18n::t(Msg::Deny), rr(l.deny), t.text, DT_CENTER);
         let hint = RECT { left: x, top: l.allow.y as i32, right: l.deny.x as i32 - l.pad / 2, bottom: (l.allow.y + l.allow.h) as i32 };
         // The full hint when it fits, else the short one: nothing is ever cut off.
         let room = hint.right - hint.left;
-        let full = "Enter to allow, Esc to deny";
+        let full = i18n::t(Msg::CardHint);
         let fits = {
             let _s = text::Select::font(dib.dc, fonts.hint.0);
             text::width(dib.dc, full) <= room

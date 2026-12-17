@@ -7,6 +7,8 @@
 //! cargo run -p foxy-face --example face_demo -- settings dark [base-url] [secs]   # Settings › Model with
 //!                                    # made-up values (no base URL: the provider list); nothing is saved
 //! cargo run -p foxy-face --example face_demo -- welcome light [secs]   # the first-run window, same way
+//! set FOXY_LANGUAGE=fr   (optional: the face in another language; FOXY_SETTINGS_TAB=voice|general|
+//!                         language opens Settings on that tab, the last with the language list open)
 //! ```
 //!
 //! Each step is printed with its time so you can follow along; events from the face are printed too.
@@ -62,6 +64,8 @@ fn main() -> anyhow::Result<()> {
         hook(info);
     }));
 
+    // The interface language, from this process's FOXY_LANGUAGE (like the app): the Windows language when unset.
+    foxy_core::i18n::set(foxy_core::i18n::from_setting(std::env::var("FOXY_LANGUAGE").ok().as_deref()));
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(args.first().map(String::as_str), Some("settings" | "welcome")) {
         return windows_only(&args);
@@ -179,9 +183,11 @@ fn windows_only(args: &[String]) -> anyhow::Result<()> {
     let welcome = args[0] == "welcome";
     let base = if welcome { None } else { args.get(2).filter(|b| b.starts_with("http")).cloned() };
     let secs: f64 = args.last().and_then(|s| s.parse().ok()).unwrap_or(20.0);
+    let language = foxy_core::i18n::from_setting(std::env::var("FOXY_LANGUAGE").ok().as_deref()).code().to_string();
     let (tx, rx) = std::sync::mpsc::channel();
     let face = Face::start(tx)?;
     let s = foxy_face::Settings {
+        language,
         has_key: base.is_some(),
         keys: base.as_ref().map(|b| vec![foxy_core::providers::PROVIDERS[foxy_core::providers::detect(b)].id.to_string()]).unwrap_or_default(),
         model: if base.as_deref().is_some_and(|b| b.contains("anthropic")) { "claude-opus-5-5".into() } else { String::new() },

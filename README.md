@@ -118,7 +118,8 @@ restart.
   (`✓ Connected · 13 models · 480 ms` or what to fix), thinking effort, and Test connection. Each provider keeps
   its own key, so switching back and forth needs no new key.
 - **Voice:** whether the offline speech engine is installed, your voice shortcut, and the "Foxy" wake word.
-- **General:** fox size, dark / light / system theme, your hotkey, full access.
+- **General:** language (Automatic follows Windows; previewed live, Cancel goes back), fox size, dark / light /
+  system theme, your hotkey, full access.
 
 Settings are saved as user environment variables, so scripts and `foxy do` see the same values:
 
@@ -135,6 +136,7 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_WAKE_WORD` | on | `0` to stop listening for "Foxy" (the microphone is then released) |
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
+| `FOXY_LANGUAGE` | the installer's choice | Interface language and Foxy's fallback reply language: `auto` (Windows display language, else English), `en`, `fr`, `ar`, `de`, `es`, `it`, `ptbr`, `pt`, `nl`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zhcn`, `zhtw` (BCP-47 tags such as `pt-BR` work too) |
 | `FOXY_VISION` | auto | `always` or `off`: screenshots for the model |
 | `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; Esc, Stop and the hard blocks stay) |
 | `FOXY_SHARED_CURSOR` | on | `0` = Foxy drives the real mouse (human-like path) and any mouse move, click or key of yours stops him |
@@ -228,7 +230,7 @@ sequenceDiagram
 
 | Crate | Job |
 |---|---|
-| `foxy-core` | Shared types: scene, elements, risk, poses, model config |
+| `foxy-core` | Shared types: scene, elements, risk, poses, model config; the interface text in 17 languages (`i18n`) |
 | `foxy-eyes` | One cached UI Automation query per look; Chromium/Electron accessibility nudge; screenshots with the cursor drawn in; Windows OCR |
 | `foxy-hands` | Tagged `SendInput`: Bézier mouse paths with Fitts timing, paced Unicode typing, shortcuts, app launching; messages to background windows; short borrows of the real input |
 | `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; low-level hooks for your clicks and a real Esc (Foxy's tagged input never counts) and borrow hold-backs |

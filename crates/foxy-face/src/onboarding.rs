@@ -12,6 +12,8 @@ use windows::Win32::Graphics::Gdi::DT_LEFT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
+use foxy_core::i18n::{Msg, t, tf};
+
 use crate::assets::{self, Art, Image};
 use crate::connect::{CHot, Connect, TIMER as CONNECT_TIMER};
 use crate::settings::{
@@ -78,7 +80,7 @@ fn with<R>(f: impl FnOnce(&mut Window) -> R) -> Option<R> {
 }
 
 pub fn init() -> anyhow::Result<()> {
-    let c = Chrome::new("FoxyFaceWelcome", "Welcome to Foxy", Some(welcome_proc), &PASSWORDS, &COLORS)?;
+    let c = Chrome::new("FoxyFaceWelcome", t(Msg::WelcomeTitle), Some(welcome_proc), &PASSWORDS, &COLORS)?;
     STATE.with(|s| {
         *s.borrow_mut() = Some(Window {
             c,
@@ -157,6 +159,18 @@ pub fn local(found: &[String]) {
     });
 }
 
+/// The interface language changed: new title, fonts and words.
+pub fn relanguage() {
+    with(|w| {
+        w.c.relanguage(t(Msg::WelcomeTitle));
+        set_cue(w.c.edits[E_NAME], t(Msg::FirstNameCue));
+        w.connect.relanguage(&w.c);
+        if w.visible {
+            w.relayout();
+        }
+    });
+}
+
 fn hide() {
     with(|w| {
         w.visible = false;
@@ -210,7 +224,7 @@ impl Window {
     fn load(&mut self, s: Settings) {
         let e = &self.c.edits;
         set_text(e[E_NAME], "");
-        set_cue(e[E_NAME], "Your first name");
+        set_cue(e[E_NAME], t(Msg::FirstNameCue));
         self.connect.load(&self.c, &s);
         self.skipped = false;
         self.step = Step::Name;
@@ -358,7 +372,7 @@ impl Window {
     }
 
     fn layout(&self) -> Vec<Item<Hot>> {
-        let t = self.c.theme;
+        let th = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, h) = self.c.client();
         let (x0, x1) = (p(28.0), w - p(28.0));
@@ -393,27 +407,26 @@ impl Window {
         match self.step {
             Step::Name => {
                 hero(&mut items, p(52.0));
-                items.push(Item::Text { r: rect(x0, p(188.0), x1, p(226.0)), s: "Hi, I'm Foxy!".into(), font: F::Hero, color: t.text, align: windows::Win32::Graphics::Gdi::DT_CENTER });
-                let intro = "I use your PC like a person: I open apps, click, type and find things for you, and I always ask before anything risky.";
-                items.push(Item::Center { r: rect(x0, p(236.0), x1, p(296.0)), s: intro.into(), font: F::Label, color: t.secondary });
-                items.push(Item::Text { r: rect(x0, p(314.0), x1, p(334.0)), s: "What should I call you?".into(), font: F::Semi, color: t.text, align: DT_LEFT });
-                items.push(Item::Field { r: rect(x0, p(340.0), x1, p(380.0)), edit: E_NAME, button: None });
-                items.push(primary("Continue"));
+                items.push(Item::Text { r: rect(x0, p(188.0), x1, p(226.0)), s: t(Msg::HiImFoxy).into(), font: F::Hero, color: th.text, align: windows::Win32::Graphics::Gdi::DT_CENTER });
+                let intro = t(Msg::Intro);
+                // Longer languages take a line more: what follows moves down with it.
+                let ih = self.c.para_h(F::Label, intro, x1 - x0).max(p(60.0));
+                items.push(Item::Center { r: rect(x0, p(236.0), x1, p(236.0) + ih), s: intro.into(), font: F::Label, color: th.secondary });
+                let y = p(254.0) + ih;
+                items.push(Item::Text { r: rect(x0, y, x1, y + p(20.0)), s: t(Msg::CallYou).into(), font: F::Semi, color: th.text, align: DT_LEFT });
+                items.push(Item::Field { r: rect(x0, y + p(26.0), x1, y + p(66.0)), edit: E_NAME, button: None });
+                items.push(primary(t(Msg::Continue)));
             }
             Step::Model => {
                 items.push(Item::Image { x: x0, y: p(54.0), slot: AVATAR });
                 let name = self.text(E_NAME);
-                let title = if name.is_empty() { "Connect a brain".to_string() } else { format!("Nice to meet you, {name}!") };
-                items.push(Item::Text { r: rect(x0 + p(52.0), p(54.0), x1, p(94.0)), s: title, font: F::Title, color: t.text, align: DT_LEFT });
-                let why = if self.connect.picking {
-                    "I think with an AI model. Pick where it comes from: sign in, paste a key, or use one on this PC."
-                } else {
-                    "Your key stays on this PC, in your Windows user environment."
-                };
-                items.push(Item::Para { r: rect(x0, p(104.0), x1, p(144.0)), s: why.into(), font: F::Label, color: t.secondary });
+                let title = if name.is_empty() { t(Msg::ConnectBrain).to_string() } else { tf(Msg::NiceToMeet, &[("name", &name)]) };
+                items.push(Item::Text { r: rect(x0 + p(52.0), p(54.0), x1, p(94.0)), s: title, font: F::Title, color: th.text, align: DT_LEFT });
+                let why = t(if self.connect.picking { Msg::ThinkWith } else { Msg::KeyStaysHere });
+                items.push(Item::Para { r: rect(x0, p(104.0), x1, p(144.0)), s: why.into(), font: F::Label, color: th.secondary });
                 self.connect.layout(&self.c, &mut items, (x0, x1, p(150.0), by - p(10.0)), Hot::C);
-                items.push(link("Skip for now", Hot::Skip));
-                items.push(primary("Continue"));
+                items.push(link(t(Msg::SkipForNow), Hot::Skip));
+                items.push(primary(t(Msg::Continue)));
                 if let Some(list) = self.connect.list_item(&self.c, &items, p(100.0), by - p(8.0), |i| Hot::C(CHot::Row(i))) {
                     items.push(list);
                 }
@@ -421,34 +434,32 @@ impl Window {
             Step::Tips => {
                 hero(&mut items, p(44.0));
                 let name = self.text(E_NAME);
-                let title = if name.is_empty() { "You're all set!".to_string() } else { format!("You're all set, {name}!") };
-                items.push(Item::Text { r: rect(x0, p(178.0), x1, p(216.0)), s: title, font: F::Hero, color: t.text, align: windows::Win32::Graphics::Gdi::DT_CENTER });
+                let title = if name.is_empty() { t(Msg::AllSet).to_string() } else { tf(Msg::AllSetName, &[("name", &name)]) };
+                items.push(Item::Text { r: rect(x0, p(178.0), x1, p(216.0)), s: title, font: F::Hero, color: th.text, align: windows::Win32::Graphics::Gdi::DT_CENTER });
                 let key = hotkey::current_label(hotkey::Which::Main);
                 let voice = hotkey::current_label(hotkey::Which::Voice);
-                let tap = if key.is_empty() { "Click the tray fox".to_string() } else { format!("Tap {key}") };
-                let mut rows = vec![(tap.as_str(), "Quick bar: type a request"), ("Double-tap", "Full chat with history"), ("Hold", "Talk; let go to send")];
+                let tap = if key.is_empty() { t(Msg::ClickTrayFox).to_string() } else { tf(Msg::TapKey, &[("key", &key)]) };
+                let mut rows = vec![(tap.as_str(), t(Msg::QuickBar)), (t(Msg::DoubleTap), t(Msg::FullChat)), (t(Msg::Hold), t(Msg::TalkLetGo))];
                 if !voice.is_empty() {
-                    rows.push((voice.as_str(), "Hold or tap to talk"));
+                    rows.push((voice.as_str(), t(Msg::HoldOrTap)));
                 }
                 let (top, rh) = (p(232.0), if rows.len() > 3 { p(44.0) } else { p(50.0) });
                 let n = rows.len() as i32;
                 items.push(Item::Panel { r: rect(x0, top, x1, top + rh * n) });
+                // The gesture column is as wide as its longest entry (within reason).
+                let kw = rows.iter().map(|(k, _)| self.c.text_w(F::Semi, k)).max().unwrap_or(0).clamp(p(120.0), (x1 - x0) * 11 / 20) + p(28.0);
                 for (i, (k, what)) in rows.iter().enumerate() {
                     let y = top + i as i32 * rh;
                     if i > 0 {
                         items.push(Item::Rule { r: rect(x0 + p(1.0), y, x1 - p(1.0), y + 1) });
                     }
-                    items.push(Item::Text { r: rect(x0 + p(16.0), y, x0 + p(170.0), y + rh), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });
-                    items.push(Item::Text { r: rect(x0 + p(170.0), y, x1 - p(16.0), y + rh), s: what.to_string(), font: F::Label, color: t.text, align: DT_LEFT });
+                    items.push(Item::Text { r: rect(x0 + p(16.0), y, x0 + kw, y + rh), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });
+                    items.push(Item::Text { r: rect(x0 + kw, y, x1 - p(16.0), y + rh), s: what.to_string(), font: F::Label, color: th.text, align: DT_LEFT });
                 }
-                let more = if !self.skipped && (self.s.has_key || self.connect.ready(&self.c)) {
-                    "Settings are in my tray menu, or type /settings in the chat."
-                } else {
-                    "Add a model key whenever you're ready: right-click my tray icon → Settings, or type /settings in the chat."
-                };
-                items.push(Item::Center { r: rect(x0, top + rh * n + p(16.0), x1, top + rh * n + p(60.0)), s: more.into(), font: F::Small, color: t.muted });
-                items.push(link("Back", Hot::Back));
-                items.push(primary("Done"));
+                let more = t(if !self.skipped && (self.s.has_key || self.connect.ready(&self.c)) { Msg::SettingsWhere } else { Msg::AddKeyLater });
+                items.push(Item::Center { r: rect(x0, top + rh * n + p(16.0), x1, top + rh * n + p(60.0)), s: more.into(), font: F::Small, color: th.muted });
+                items.push(link(t(Msg::Back), Hot::Back));
+                items.push(primary(t(Msg::Done)));
             }
         }
         items

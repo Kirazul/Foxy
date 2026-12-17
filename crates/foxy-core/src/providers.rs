@@ -4,6 +4,8 @@
 //! Pure data and string checks, shared by the Settings / welcome windows (foxy-face) and the app (sign-in,
 //! model probes). Facts checked on 2026-12-17; see the links next to each entry.
 
+use crate::i18n::{Msg, t};
+
 /// How the user connects a provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Auth {
@@ -27,13 +29,14 @@ pub enum Group {
 }
 
 impl Group {
+    /// The heading in the provider list, in the interface language.
     pub fn title(self) -> &'static str {
-        match self {
-            Group::Recommended => "Recommended",
-            Group::More => "More providers",
-            Group::Local => "On this PC",
-            Group::Custom => "Your own endpoint",
-        }
+        t(match self {
+            Group::Recommended => Msg::GroupRecommended,
+            Group::More => Msg::GroupMore,
+            Group::Local => Msg::GroupLocal,
+            Group::Custom => Msg::GroupCustom,
+        })
     }
 }
 
@@ -100,14 +103,24 @@ pub struct Provider {
 }
 
 impl Provider {
-    /// The one-line hint under the name in the provider list.
+    /// The one-line hint under the name in the provider list, in the interface language.
     pub fn hint(&self) -> &'static str {
-        match self.auth {
-            Auth::Browser => "Sign in with your browser",
-            Auth::Key => "Paste an API key",
-            Auth::Local => "On this PC, free",
-            Auth::Custom => "Any OpenAI-compatible URL",
-        }
+        t(match self.auth {
+            Auth::Browser => Msg::HintBrowser,
+            Auth::Key => Msg::HintKey,
+            Auth::Local => Msg::HintLocal,
+            Auth::Custom => Msg::HintCustom,
+        })
+    }
+
+    /// The name to show: the brand name, or "Custom endpoint" in the interface language.
+    pub fn display_name(&self) -> &'static str {
+        if self.is_custom() { t(Msg::CustomEndpoint) } else { self.name }
+    }
+
+    /// [`Provider::key_hint`] for people: key prefixes stay as they are, a description is translated.
+    pub fn key_hint_text(&self) -> &'static str {
+        if self.id == "mistral" { t(Msg::KeyHintMistral) } else { self.key_hint }
     }
 
     pub fn is_custom(&self) -> bool {
@@ -401,7 +414,8 @@ pub const PROVIDERS: &[Provider] = &[
 /// Index of Custom in [`PROVIDERS`].
 pub const CUSTOM: usize = PROVIDERS.len() - 1;
 
-/// The API styles a Custom endpoint can speak (FOXY_API_STYLE; "" = pick from the URL).
+/// The API styles a Custom endpoint can speak (FOXY_API_STYLE; "" = pick from the URL, shown as
+/// [`Msg::StyleAuto`] in the interface language).
 pub const STYLES: [(&str, &str); 4] = [("", "Auto"), ("chat", "Chat"), ("responses", "Responses"), ("anthropic", "Anthropic")];
 
 pub fn by_id(id: &str) -> Option<usize> {

@@ -31,7 +31,7 @@ static OVERRIDES: Mutex<BTreeMap<&'static str, Option<String>>> = Mutex::new(BTr
 /// Settings read with `std::env::var` by other crates (guard, brain, face). They are also set in this process's
 /// environment on save so they apply at once.
 const PROCESS_ENV: &[&str] =
-    &["FOXY_REASONING", "FOXY_FULL_ACCESS", "FOXY_SHARED_CURSOR", "FOXY_THEME", "FOXY_FOX_SIZE", "FOXY_HOTKEY", "FOXY_VOICE_HOTKEY"];
+    &["FOXY_REASONING", "FOXY_FULL_ACCESS", "FOXY_SHARED_CURSOR", "FOXY_THEME", "FOXY_FOX_SIZE", "FOXY_HOTKEY", "FOXY_VOICE_HOTKEY", "FOXY_LANGUAGE"];
 
 /// Cloud speech-to-text settings from older versions (voice is offline only now). Saving Settings removes them;
 /// shared keys such as GROQ_API_KEY stay, since other apps may use them.
@@ -175,7 +175,19 @@ pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize,
         hotkey,
         voice_hotkey,
         wake_word: wake_word_from(get("FOXY_WAKE_WORD")),
+        language: language_from(get("FOXY_LANGUAGE").as_deref()).code().to_string(),
     }
+}
+
+/// The interface language a FOXY_LANGUAGE value asks for: an installer code ("fr", "zhtw"), a BCP-47 tag
+/// ("pt-BR"), or "auto" (also when missing or unknown) for the Windows display language.
+pub fn language_from(v: Option<&str>) -> foxy_core::i18n::Lang {
+    foxy_core::i18n::from_setting(v)
+}
+
+/// Use the saved interface language from now on (call before showing anything).
+pub fn apply_language() {
+    foxy_core::i18n::set(language_from(get("FOXY_LANGUAGE").as_deref()));
 }
 
 /// The settings now, with the shortcuts `face` has registered.
@@ -214,6 +226,10 @@ pub fn changes_from(s: &Settings, lookup: impl Fn(&str) -> Option<String>) -> Ve
         ("FOXY_WAKE_WORD", (s.wake_word != WAKE_WORD_DEFAULT).then(|| if s.wake_word { "1" } else { "0" }.to_string())),
         ("FOXY_API_STYLE", opt(&s.api_style.to_ascii_lowercase())),
     ];
+    // "auto" is stored too (not removed): the installer only writes its language when the value is missing.
+    if !s.language.trim().is_empty() {
+        out.push(("FOXY_LANGUAGE", Some(language_from(Some(&s.language)).code().to_string())));
+    }
     let provider = &PROVIDERS[providers::detect(&s.base_url)];
     let saved_base = get("FOXY_BASE_URL").unwrap_or_else(|| DEFAULT_BASE_URL.into());
     let same_provider = providers::detect(&saved_base) == providers::detect(&s.base_url);
@@ -361,6 +377,7 @@ mod tests {
             ("FOXY_THEME", "dark"),
             ("FOXY_FULL_ACCESS", "yes"),
             ("FOXY_SHARED_CURSOR", "off"),
+            ("FOXY_LANGUAGE", "pt-BR"),
         ]);
         let s = settings_from(&saved, FoxSize::Small, "Win+Shift+F".into(), "Ctrl+Alt+V".into());
         assert_eq!(s.base_url, "https://api.anthropic.com/v1");
@@ -378,6 +395,8 @@ mod tests {
         assert_eq!(get("FOXY_FOX_SIZE"), Some(Some("small".into())));
         assert_eq!(get("FOXY_HOTKEY"), Some(Some("Win+Shift+F".into())));
         assert_eq!(get("FOXY_VOICE_HOTKEY"), Some(Some("Ctrl+Alt+V".into())));
+        assert_eq!(s.language, "ptbr", "a BCP-47 tag reads as the installer's code");
+        assert_eq!(get("FOXY_LANGUAGE"), Some(Some("ptbr".into())));
         // Applying the changes over the saved values gives the same Settings back.
         let after = settings_from(|k| lookup_with(&ch, k, &saved), FoxSize::Small, "Win+Shift+F".into(), "Ctrl+Alt+V".into());
         assert_eq!(after, s);
@@ -392,6 +411,19 @@ mod tests {
         assert!(ch.contains(&("FOXY_THEME", None)));
         assert!(ch.contains(&("FOXY_FULL_ACCESS", None)));
         assert!(ch.contains(&("FOXY_VOICE_HOTKEY", None)), "no voice shortcut: the default is used");
+    }
+
+    #[test]
+    fn the_language_is_automatic_unless_set() {
+        let s = settings_from(env(&[]), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(s.language, "auto");
+        assert!(changes_from(&s, env(&[])).contains(&("FOXY_LANGUAGE", Some("auto".into()))), "kept, so a reinstall keeps it");
+        let fr = settings_from(env(&[("FOXY_LANGUAGE", "fr")]), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(fr.language, "fr");
+        let odd = settings_from(env(&[("FOXY_LANGUAGE", "klingon")]), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(odd.language, "auto", "an unknown value means the Windows language");
+        let untouched = Settings { language: String::new(), ..s };
+        assert!(!changes_from(&untouched, env(&[])).iter().any(|(n, _)| *n == "FOXY_LANGUAGE"), "no choice made: nothing written");
     }
 
     #[test]

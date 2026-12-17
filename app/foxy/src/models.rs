@@ -4,6 +4,8 @@
 
 use std::time::{Duration, Instant};
 
+use foxy_core::i18n::{Msg, t, tf};
+
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// The Claude API version header Foxy speaks (same as foxy-brain).
@@ -47,7 +49,7 @@ pub fn agent(timeout: Duration) -> ureq::Agent {
 pub fn list(base_url: &str, key: &str) -> Result<(Vec<String>, u64), String> {
     let base = base_url.trim().trim_end_matches('/');
     if !(base.starts_with("https://") || base.starts_with("http://")) {
-        return Err("Base URL must start with https://".into());
+        return Err(t(Msg::NeedHttps).into());
     }
     let t = Instant::now();
     let req = agent(Duration::from_secs(12)).get(&models_url(base));
@@ -78,16 +80,16 @@ pub fn transport_error(e: &str, base: &str) -> String {
     let local = foxy_core::providers::is_local(base);
     if low.contains("refused") || low.contains("10061") {
         if local {
-            format!("Nothing is answering at {host}. Start the server, then press Retry.")
+            tf(Msg::NothingAnswering, &[("host", &host)])
         } else {
-            format!("{host} refused the connection. Check the URL.")
+            tf(Msg::ConnRefused, &[("host", &host)])
         }
     } else if low.contains("timed out") || low.contains("timeout") {
-        format!("No answer from {host} in 12 s. Check the URL and your connection.")
+        tf(Msg::ConnTimeout, &[("host", &host)])
     } else if low.contains("dns") || low.contains("resolve") || low.contains("11001") || low.contains("no such host") {
-        format!("Couldn't find {host}. Check the URL and your connection.")
+        tf(Msg::ConnNoHost, &[("host", &host)])
     } else if low.contains("certificate") || low.contains("tls") || low.contains("ssl") {
-        format!("Couldn't make a secure connection to {host} ({})", short(e))
+        tf(Msg::ConnTls, &[("host", &host), ("error", &short(e))])
     } else {
         short(e)
     }
@@ -107,11 +109,11 @@ pub fn find_local() -> Vec<String> {
 /// A one-line explanation of a failed /models call, with the fix when there is an obvious one.
 pub fn http_error(status: u16, body: &str) -> String {
     let hint = match status {
-        401 | 403 => "the key was refused. Copy a fresh key and paste it again",
-        402 => "the account has no credit left. Add some on the provider's site",
-        404 => "this endpoint has no model list; type the model id",
-        429 => "rate limited, try again in a moment",
-        500..=599 => "the provider is having trouble, try again in a moment",
+        401 | 403 => t(Msg::HttpKeyRefused),
+        402 => t(Msg::HttpNoCredit),
+        404 => t(Msg::HttpNoList),
+        429 => t(Msg::HttpRateLimited),
+        500..=599 => t(Msg::HttpTrouble),
         _ => "",
     };
     let msg = error_message(body).filter(|m| !m.is_empty());
@@ -134,8 +136,8 @@ pub fn error_message(body: &str) -> Option<String> {
 /// Model ids from an OpenAI-style `{"data":[{"id":…}]}`, a Claude-style `{"data":[{"id":…,"display_name":…}]}`,
 /// or a bare array of `{"id":…}`.
 pub fn parse_ids(body: &str) -> Result<Vec<String>, String> {
-    let v = json::parse(body).ok_or("The model list is not valid JSON")?;
-    let arr = v.get("data").and_then(json::Json::as_array).or_else(|| v.as_array()).ok_or("Unexpected reply from /models")?;
+    let v = json::parse(body).ok_or_else(|| t(Msg::ListNotJson))?;
+    let arr = v.get("data").and_then(json::Json::as_array).or_else(|| v.as_array()).ok_or_else(|| t(Msg::ListUnexpected))?;
     let mut ids: Vec<String> = Vec::new();
     for m in arr {
         if let Some(id) = m.get("id").and_then(json::Json::as_str).map(str::trim)

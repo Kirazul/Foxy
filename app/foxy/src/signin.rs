@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
+use foxy_core::i18n::{self, Msg, t, tf};
+
 use crate::models;
 
 /// How long Foxy waits for the browser.
@@ -53,7 +55,7 @@ fn random(n: usize) -> Result<Vec<u8>, String> {
     // SAFETY: buf is a valid, writable buffer of the length passed; no algorithm handle with the system RNG flag.
     let status = unsafe { BCryptGenRandom(None, &mut buf, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
     if status.is_err() {
-        return Err("Windows couldn't make a random sign-in code".into());
+        return Err(t(Msg::SignInNoCode).into());
     }
     Ok(buf)
 }
@@ -155,8 +157,9 @@ fn constant_eq(a: &str, b: &str) -> bool {
 pub fn page(ok: bool, title: &str, text: &str) -> String {
     let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let mark = if ok { "&#10003;" } else { "!" };
+    let lang = i18n::current();
     format!(
-        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
+        "<!DOCTYPE html><html lang=\"{tag}\" dir=\"{dir}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
 <title>Foxy · {t}</title><style>\
 :root{{color-scheme:light dark;--bg:#FAF9F5;--card:#FFFFFF;--line:#E3E1DA;--text:#141413;--muted:#5E5D59}}\
 @media (prefers-color-scheme:dark){{:root{{--bg:#262624;--card:#30302E;--line:#3E3E3B;--text:#FAF9F5;--muted:#C2C0B6}}}}\
@@ -167,6 +170,8 @@ h1{{font:400 24px Georgia,Cambria,serif;margin:0 0 8px}}p{{margin:0;color:var(--
 </style></head><body><div class=\"c\"><div class=\"m\">{mark}</div><h1>{t}</h1><p>{x}</p></div></body></html>",
         t = esc(title),
         x = esc(text),
+        tag = lang.tag(),
+        dir = if lang.is_rtl() { "rtl" } else { "ltr" },
         bg = if ok { "#FF8A1F" } else { "#E5534B" },
     )
 }
@@ -202,7 +207,7 @@ pub fn cancel(id: u32) {
 /// Sign in to `provider` through the browser: the new key, or a short reason it didn't work.
 pub fn run(id: u32, provider: &str) -> Result<String, String> {
     if provider != "openrouter" {
-        return Err(format!("{provider} has no browser sign-in: paste an API key instead"));
+        return Err(tf(Msg::SignInNotOffered, &[("name", &provider)]));
     }
     ACTIVE.store(id, Ordering::SeqCst);
     let result = openrouter(id);
@@ -213,7 +218,7 @@ pub fn run(id: u32, provider: &str) -> Result<String, String> {
 fn openrouter(id: u32) -> Result<String, String> {
     let pkce = pkce()?;
     let state = b64url(&random(16)?);
-    let v4 = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Couldn't listen for the browser ({e})"))?;
+    let v4 = TcpListener::bind("127.0.0.1:0").map_err(|e| tf(Msg::SignInCantListen, &[("error", &e)]))?;
     let port = v4.local_addr().map_err(|e| e.to_string())?.port();
     // Browsers may try ::1 for "localhost" first: listen there too when IPv6 is on.
     let v6 = TcpListener::bind(("::1", port)).ok();
@@ -222,15 +227,15 @@ fn openrouter(id: u32) -> Result<String, String> {
         l.set_nonblocking(true).map_err(|e| e.to_string())?;
     }
     if !foxy_face::open_url(&openrouter_url(port, &state, &pkce.challenge)) {
-        return Err("Couldn't open your browser".into());
+        return Err(t(Msg::CantOpenBrowser).into());
     }
     let deadline = Instant::now() + TIMEOUT;
     loop {
         if ACTIVE.load(Ordering::SeqCst) != id {
-            return Err("Sign-in cancelled".into());
+            return Err(t(Msg::SignInCancelled).into());
         }
         if Instant::now() >= deadline {
-            return Err("No answer from the browser in 2 minutes. Try again, or paste a key.".into());
+            return Err(t(Msg::SignInTimeout).into());
         }
         let Some(mut stream) = listeners.iter().find_map(|l| l.accept().ok().map(|(s, _)| s)) else {
             std::thread::sleep(Duration::from_millis(60));
@@ -241,18 +246,18 @@ fn openrouter(id: u32) -> Result<String, String> {
             Callback::WrongState => respond(
                 stream,
                 "400 Bad Request",
-                &page(false, "This link isn't for Foxy", "It doesn't match the sign-in Foxy started. Go back to Foxy and press Sign in again."),
+                &page(false, t(Msg::PageWrongTitle), t(Msg::PageWrongText)),
             ),
             Callback::Denied(why) => {
-                respond(stream, "200 OK", &page(false, "Sign-in cancelled", "Nothing was connected. You can close this tab."));
-                return Err(format!("Sign-in didn't finish: {}", short(&why)));
+                respond(stream, "200 OK", &page(false, t(Msg::SignInCancelled), t(Msg::PageCancelledText)));
+                return Err(format!("{}: {}", t(Msg::SignInUnfinished), short(&why)));
             }
             Callback::Code(code) => {
                 // Exchange first, so the page tells the truth.
                 let key = exchange(&code, &pkce.verifier);
                 match &key {
-                    Ok(_) => respond(stream, "200 OK", &page(true, "You're signed in", "You can close this tab and return to Foxy.")),
-                    Err(e) => respond(stream, "200 OK", &page(false, "Sign-in didn't finish", e)),
+                    Ok(_) => respond(stream, "200 OK", &page(true, t(Msg::PageDoneTitle), t(Msg::PageDoneText))),
+                    Err(e) => respond(stream, "200 OK", &page(false, t(Msg::SignInUnfinished), e)),
                 }
                 return key;
             }
@@ -281,12 +286,12 @@ fn exchange(code: &str, verifier: &str) -> Result<String, String> {
     let status = resp.status().as_u16();
     let text = resp.body_mut().read_to_string().unwrap_or_default();
     if status != 200 {
-        return Err(format!("OpenRouter said no ({})", models::http_error(status, &text)));
+        return Err(tf(Msg::SignInRefused, &[("name", &"OpenRouter"), ("error", &models::http_error(status, &text))]));
     }
     let key = models::json::parse(&text).and_then(|v| v.get("key").and_then(|k| k.as_str().map(str::to_string)));
     match key {
         Some(k) if !k.trim().is_empty() => Ok(k.trim().to_string()),
-        _ => Err("OpenRouter's answer had no key in it".into()),
+        _ => Err(tf(Msg::SignInNoKey, &[("name", &"OpenRouter")])),
     }
 }
 

@@ -35,8 +35,6 @@ const BARS: u32 = crate::theme::ACCENT_PRESSED;
 const BAR_SHAPE: [f32; 4] = [0.55, 1.0, 0.8, 0.45];
 /// The bars move at about this many frames a second.
 const BAR_FPS: u128 = 20;
-/// What the bubble says while a take is being turned into text.
-const ONE_MOMENT: &str = "One moment…";
 
 /// What the bubble shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +69,8 @@ struct Layout {
 struct Bubble {
     hwnd: HWND,
     dpi: u32,
+    /// The language the font was made for (it picks the face).
+    font_lang: foxy_core::i18n::Lang,
     font: Option<Font>,
     text: String,
     anchor: Option<Anchor>,
@@ -111,6 +111,7 @@ pub fn init() -> anyhow::Result<()> {
         *s.borrow_mut() = Some(Bubble {
             hwnd,
             dpi: 96,
+            font_lang: foxy_core::i18n::Lang::Auto,
             font: None,
             text: String::new(),
             anchor: None,
@@ -144,12 +145,13 @@ pub fn say(text: &str) {
 
 /// The user is talking to Foxy: "Listening…" with live level bars.
 pub fn listening() {
-    show("Listening…", Mode::Listening);
+    show(foxy_core::i18n::t(foxy_core::i18n::Msg::Listening), Mode::Listening);
 }
 
 /// The take is being turned into text.
 pub fn transcribing() {
-    show(ONE_MOMENT, Mode::Transcribing);
+    // What the bubble says while a take is being turned into text.
+    show(foxy_core::i18n::t(foxy_core::i18n::Msg::OneMoment), Mode::Transcribing);
 }
 
 /// The bubble shows a take ("Listening…" or the wait after it).
@@ -277,8 +279,9 @@ impl Bubble {
     }
 
     fn make_layout(&mut self, a: &Anchor) -> Option<Layout> {
-        if self.font.is_none() || self.dpi != a.dpi {
+        if self.font.is_none() || self.dpi != a.dpi || self.font_lang != win::font_key() {
             self.dpi = a.dpi;
+            self.font_lang = win::font_key();
             self.font = Some(Font::serif(14.5, 400, a.dpi));
         }
         let font = self.font.as_ref()?.0;
