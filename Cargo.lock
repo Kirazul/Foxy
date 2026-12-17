@@ -377,6 +377,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "foxy-apps"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "foxy-core",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "foxy-brain"
 version = "0.1.0"
 dependencies = [

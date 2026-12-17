@@ -1,0 +1,21 @@
+[package]
+name = "foxy-apps"
+description = "Foxy's typed app APIs: Office through COM automation and Explorer-level file actions, tried before the GUI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+foxy-core.workspace = true
+anyhow = "1.0.105"
+serde_json = "1"
+windows = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
