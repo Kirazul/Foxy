@@ -25,6 +25,9 @@ pub struct ModelConfig {
     /// any OpenAI-compatible `/audio/transcriptions` endpoint.
     pub stt_base_url: String,
     pub stt_api_key: String,
+    /// Which wire protocol to speak (FOXY_API_STYLE): "chat", "responses", "anthropic", or "" to pick from the
+    /// endpoint (see foxy-brain).
+    pub api_style: String,
 }
 
 /// The user-agent Foxy sends on every request (some providers block generic library user-agents).
@@ -40,6 +43,7 @@ impl std::fmt::Debug for ModelConfig {
             .field("api_key", &"[redacted]")
             .field("stt_base_url", &self.stt_base_url)
             .field("stt_api_key", &"[redacted]")
+            .field("api_style", &self.api_style)
             .finish()
     }
 }
@@ -69,6 +73,7 @@ impl ModelConfig {
             api_key: api_key.trim().into(),
             stt_base_url,
             stt_api_key: stt_api_key.trim().into(),
+            api_style: get("FOXY_API_STYLE").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default(),
         })
     }
 

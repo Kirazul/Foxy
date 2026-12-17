@@ -73,6 +73,7 @@ mod tests {
             api_key: "k".into(),
             stt_base_url: stt_base_url.into(),
             stt_api_key: "k".into(),
+            api_style: String::new(),
         }
     }
 

@@ -103,8 +103,9 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 |---|---|---|
 | `FOXY_API_KEY` (or `GROQ_API_KEY`) | — | Model key |
 | `FOXY_BASE_URL` | `https://api.groq.com/openai/v1` | `https://api.anthropic.com/v1` for Claude, or any OpenAI-compatible endpoint |
+| `FOXY_API_STYLE` | from the endpoint | `responses` (OpenAI's Responses API; the default on `api.openai.com`), `chat` (Chat Completions), `anthropic` (Claude's Messages API) |
 | `FOXY_MODEL` | `openai/gpt-oss-120b` | Agent model, e.g. `claude-haiku-5-5` |
-| `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` |
+| `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` (the Responses API also takes `none`, `minimal`, `xhigh`) |
 | `FOXY_STT_BASE_URL` | `local` | `local` transcribes offline on this PC (no key); or any OpenAI-compatible endpoint |
 | `FOXY_STT_API_KEY` | the chat key | Key for a cloud speech-to-text endpoint (alone: the chat endpoint) |
 | `FOXY_STT_MODEL` | `whisper-large-v3-turbo` | Cloud speech-to-text model |
@@ -115,6 +116,7 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; your takeover and the hard blocks stay) |
 | `FOXY_READ_ONLY` | off | `1` = Foxy can look but never act |
 | `FOXY_SHOW_IN_CAPTURE` | off | `1` = show Foxy in screenshots and screen shares (streamer mode) |
+| `FOXY_COMPOSITION` | on | `0` = draw Foxy at the edge with GDI instead of DirectComposition (smooth, vsync-locked) |
 
 ## How it works
 
