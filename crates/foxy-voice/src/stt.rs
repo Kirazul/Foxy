@@ -112,6 +112,7 @@ mod tests {
             api_key: "secret-key-123".into(),
             stt_base_url: "x".into(),
             stt_api_key: "secret-stt-456".into(),
+            api_style: String::new(),
         };
         assert_eq!(redact("bad key secret-key-123!", &cfg), "bad key ***!");
     }

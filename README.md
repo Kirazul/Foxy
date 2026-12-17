@@ -101,8 +101,9 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 |---|---|---|
 | `FOXY_API_KEY` (or `GROQ_API_KEY`) | — | Model key |
 | `FOXY_BASE_URL` | `https://api.groq.com/openai/v1` | `https://api.anthropic.com/v1` for Claude, or any OpenAI-compatible endpoint |
+| `FOXY_API_STYLE` | from the endpoint | `responses` (OpenAI's Responses API; the default on `api.openai.com`), `chat` (Chat Completions), `anthropic` (Claude's Messages API) |
 | `FOXY_MODEL` | `openai/gpt-oss-120b` | Agent model, e.g. `claude-haiku-5-5` |
-| `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` |
+| `FOXY_REASONING` | medium on Claude, low otherwise | Thinking effort: `low`, `medium`, `high` (the Responses API also takes `none`, `minimal`, `xhigh`) |
 | `FOXY_STT_BASE_URL`, `FOXY_STT_API_KEY` | Groq if `GROQ_API_KEY` is set, else the chat endpoint | Speech-to-text endpoint |
 | `FOXY_STT_MODEL` | `whisper-large-v3-turbo` | Speech-to-text model |
 | `FOXY_HOTKEY` | `Win+Shift+F` | Any Ctrl / Alt / Win combo, e.g. `Ctrl+Alt+Space` |
