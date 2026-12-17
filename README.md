@@ -123,11 +123,11 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 ### The big picture
 
 ```mermaid
-flowchart LR
+flowchart TB
     you(["🧑 You"])
 
     subgraph ask["1 · You ask"]
-        direction TB
+        direction LR
         hot["Hotkey<br/>tap = type · hold = talk"]
         chat["Chat popup / quick bar"]
         cli["foxy do (command line)"]
@@ -135,7 +135,7 @@ flowchart LR
     end
 
     subgraph foxy["2 · foxy.exe — one small native process"]
-        direction TB
+        direction LR
         voice["🎙️ voice<br/>offline speech-to-text<br/>(FastConformer, EN/FR/DE/ES)"]
         brain["🧠 brain<br/>the agent loop<br/>+ app and site knowledge<br/>+ conversation memory"]
         guard["🛡️ guard<br/>risk rules in code<br/>Safe · Notice · Ask · Blocked"]
