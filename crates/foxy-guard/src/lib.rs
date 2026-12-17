@@ -7,7 +7,7 @@ mod risk;
 mod takeover;
 
 pub use risk::{
-    Verdict, classify_click, classify_drag, classify_keys, classify_launch, classify_set_value, classify_type,
+    AppAction, Verdict, classify_app_action, classify_click, classify_drag, classify_keys, classify_launch, classify_set_value, classify_type,
 };
 pub use takeover::Takeover;
 
