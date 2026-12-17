@@ -92,7 +92,8 @@ WizardImageBackColor=#1F1E1D
 SetupIconFile=foxy.ico
 UninstallDisplayIcon={app}\foxy.ico
 UninstallDisplayName=Foxy
-ShowLanguageDialog=auto
+ShowLanguageDialog=yes
+LanguageDetectionMethod=uilanguage
 
 OutputDir={#OutputDir}
 OutputBaseFilename=Foxy-{#AppVersion}-setup
@@ -353,6 +354,8 @@ Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "
 ; PATH entry for the command line (foxy do / foxy mcp / foxy doctor).
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: UserPathNeedsApp
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: SystemPathNeedsApp
+; The language picked on the first screen becomes Foxy's language (Settings can change it later; upgrades keep it).
+Root: HKCU; Subkey: "Environment"; ValueType: string; ValueName: "FOXY_LANGUAGE"; ValueData: "{language}"; Flags: createvalueifdoesntexist
 
 [Run]
 Filename: "{app}\foxy.exe"; Description: "{cm:LaunchProgram,Foxy}"; Flags: nowait postinstall skipifsilent runasoriginaluser

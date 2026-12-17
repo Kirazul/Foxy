@@ -244,6 +244,7 @@ const SETTINGS: &[&str] = &[
     "FOXY_HOTKEY",
     "FOXY_FOX_SIZE",
     "FOXY_REASONING",
+    "FOXY_LANGUAGE",
 ];
 
 /// Call once at startup, before any thread is spawned.

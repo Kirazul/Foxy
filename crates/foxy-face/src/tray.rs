@@ -12,7 +12,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, HICON, MF_SEPARATOR, MF_STRING, PostMessageW,
     SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CONTEXTMENU,
-    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -134,10 +134,13 @@ pub fn remove() {
 }
 
 /// The tray callback (NOTIFYICON_VERSION_4: the event is in the low word of lParam).
+///
+/// Version 4 reports one click twice (WM_LBUTTONUP then NIN_SELECT; WM_RBUTTONUP then WM_CONTEXTMENU), so only
+/// the semantic events act: reacting to both opened the popup and closed it again at once.
 pub fn callback(hwnd: HWND, lp: LPARAM) {
     match (lp.0 & 0xFFFF) as u32 {
-        WM_LBUTTONUP | windows::Win32::UI::Shell::NIN_SELECT | NIN_KEYSELECT => popup::toggle(),
-        WM_RBUTTONUP | WM_CONTEXTMENU => menu(hwnd),
+        windows::Win32::UI::Shell::NIN_SELECT | NIN_KEYSELECT => popup::toggle(),
+        WM_CONTEXTMENU => menu(hwnd),
         _ => {}
     }
 }
