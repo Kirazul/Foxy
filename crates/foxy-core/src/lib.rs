@@ -297,8 +297,75 @@ pub enum Pose {
     Bye,
 }
 
+/// Foxy hides his own windows only while Foxy himself captures the screen, so the agent never sees (or clicks)
+/// Foxy, while the user's own screenshots and recordings still show him.
+///
+/// The UI registers a hook that hides or shows its windows; screen capture holds a [`capture_shield::Shield`]
+/// for as long as it reads the screen. Nested or concurrent captures share one raise.
+pub mod capture_shield {
+    use std::sync::{Mutex, OnceLock};
+
+    static HOOK: OnceLock<fn(bool)> = OnceLock::new();
+    static DEPTH: Mutex<u32> = Mutex::new(0);
+
+    /// Set once by the UI: `hook(true)` hides Foxy's windows from capture (and waits until that applies),
+    /// `hook(false)` shows them again.
+    pub fn register(hook: fn(bool)) {
+        let _ = HOOK.set(hook);
+    }
+
+    /// Hides Foxy's windows from capture until dropped.
+    #[must_use]
+    pub struct Shield(());
+
+    pub fn raise() -> Shield {
+        if let Some(hook) = HOOK.get() {
+            let mut depth = DEPTH.lock().unwrap_or_else(|e| e.into_inner());
+            if *depth == 0 {
+                hook(true);
+            }
+            *depth += 1;
+        }
+        Shield(())
+    }
+
+    impl Drop for Shield {
+        fn drop(&mut self) {
+            if let Some(hook) = HOOK.get() {
+                let mut depth = DEPTH.lock().unwrap_or_else(|e| e.into_inner());
+                *depth = depth.saturating_sub(1);
+                if *depth == 0 {
+                    hook(false);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn capture_shield_hides_once_for_nested_captures() {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        static CALLS: AtomicI32 = AtomicI32::new(0);
+        static HIDDEN: AtomicI32 = AtomicI32::new(0);
+        fn hook(on: bool) {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            HIDDEN.store(on as i32, Ordering::SeqCst);
+        }
+        capture_shield::register(hook);
+        {
+            let _a = capture_shield::raise();
+            assert_eq!(HIDDEN.load(Ordering::SeqCst), 1);
+            {
+                let _b = capture_shield::raise();
+            }
+            assert_eq!(HIDDEN.load(Ordering::SeqCst), 1, "still hidden while the outer capture runs");
+        }
+        assert_eq!(HIDDEN.load(Ordering::SeqCst), 0, "shown again after the last capture");
+        assert_eq!(CALLS.load(Ordering::SeqCst), 2, "one hide and one show");
+    }
+
     use super::*;
 
     #[test]

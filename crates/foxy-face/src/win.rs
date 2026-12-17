@@ -1,6 +1,7 @@
 //! Small Win32 helpers shared by every Foxy window: classes, monitors and DPI, DWM attributes, fonts,
 //! foreground handling and a 32-bit DIB for layered windows.
 
+use std::ffi::c_void;
 use std::sync::OnceLock;
 
 use foxy_core::Rect;
@@ -25,7 +26,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, SW_RESTORE,
-    SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE,
+    SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 use windows::core::{BOOL, PCWSTR};
 
@@ -64,11 +65,39 @@ pub fn show_in_capture() -> bool {
     *ON.get_or_init(|| std::env::var("FOXY_SHOW_IN_CAPTURE").is_ok_and(|v| v.trim() == "1"))
 }
 
-/// Hide a Foxy window from screen capture, so the agent never sees (or clicks) Foxy himself.
+/// Register a Foxy window to be hidden from screen capture while Foxy himself captures the screen, so the agent
+/// never sees (or clicks) Foxy. At all other times the window shows up in the user's own screenshots and
+/// recordings. With `FOXY_SHOW_IN_CAPTURE=1` Foxy is never hidden.
 pub fn exclude_from_capture(hwnd: HWND) {
-    if !show_in_capture() {
-        // SAFETY: plain call on a window this thread owns; failure only means Foxy stays visible to captures.
-        let _ = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+    if show_in_capture() {
+        return;
+    }
+    foxy_core::capture_shield::register(shield_windows);
+    if let Ok(mut list) = shielded().lock() {
+        list.push(hwnd.0 as isize);
+    }
+}
+
+fn shielded() -> &'static std::sync::Mutex<Vec<isize>> {
+    static LIST: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+    &LIST
+}
+
+/// The capture hook: hide (or show again) every live Foxy window. Hiding waits for the next composed frame so the
+/// capture that follows can't catch Foxy mid-switch.
+fn shield_windows(hide: bool) {
+    let affinity = if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    if let Ok(mut list) = shielded().lock() {
+        // SAFETY: IsWindow accepts any handle; SetWindowDisplayAffinity only touches our own process's windows.
+        list.retain(|&h| unsafe { IsWindow(Some(HWND(h as *mut c_void))) }.as_bool());
+        for &h in list.iter() {
+            // SAFETY: as above; failure only means that window stays as it was.
+            let _ = unsafe { SetWindowDisplayAffinity(HWND(h as *mut c_void), affinity) };
+        }
+    }
+    if hide {
+        // SAFETY: plain wait for the compositor's next frame.
+        let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
     }
 }
 
@@ -472,5 +501,82 @@ impl BlendFn {
             SourceConstantAlpha: opacity,
             AlphaFormat: AC_SRC_ALPHA as u8,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Gdi::{GetPixel, UpdateWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WINDOW_STYLE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    };
+    use windows::core::w;
+
+    /// The screen pixel at (x, y) as a normal screen capture sees it.
+    fn pixel(x: i32, y: i32) -> u32 {
+        // SAFETY: the screen DC is released right after one read.
+        unsafe {
+            let dc = GetDC(None);
+            let c = GetPixel(dc, x, y).0;
+            ReleaseDC(None, dc);
+            c
+        }
+    }
+
+    fn pump() {
+        // SAFETY: drains this thread's own message queue.
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+            let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+        }
+    }
+
+    /// Shows a small box on the real screen: user captures must see it, Foxy's own captures must not.
+    /// Run with `cargo test -p foxy-face shield -- --ignored` (it briefly draws on the desktop).
+    #[test]
+    #[ignore = "draws a window on the real desktop"]
+    fn foxy_hides_only_from_its_own_captures() {
+        let (x, y) = (40, 40);
+        let background = pixel(x, y);
+        // SAFETY: a plain STATIC control used as a filled box, destroyed at the end.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VISIBLE | WINDOW_STYLE(0x0004), // SS_BLACKRECT
+                x - 20,
+                y - 20,
+                40,
+                40,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        // SAFETY: our own window.
+        let _ = unsafe { UpdateWindow(hwnd) };
+        pump();
+        exclude_from_capture(hwnd);
+        pump();
+        let seen_by_user = pixel(x, y);
+        let seen_by_foxy = {
+            let _shield = foxy_core::capture_shield::raise();
+            pixel(x, y)
+        };
+        pump();
+        let seen_after = pixel(x, y);
+        // SAFETY: our own window.
+        let _ = unsafe { DestroyWindow(hwnd) };
+        assert_ne!(seen_by_user, background, "user screenshots show Foxy's windows");
+        assert_eq!(seen_by_foxy, background, "Foxy's own capture does not see them");
+        assert_eq!(seen_after, seen_by_user, "visible to the user again after Foxy's capture");
     }
 }

@@ -59,6 +59,8 @@ pub(crate) fn fit(w: i32, h: i32, max_side: u32) -> (i32, i32) {
 
 /// Captures `rect` from the screen, scaled to `out_w` x `out_h`, as top-down BGRA with opaque alpha.
 pub(crate) fn capture_bgra(rect: Rect, out_w: i32, out_h: i32, with_cursor: bool) -> Result<Vec<u8>> {
+    // Foxy's own windows are hidden from this capture only (the user's screenshots still show them).
+    let _shield = foxy_core::capture_shield::raise();
     // SAFETY: every GDI object created here is owned by a guard that releases it, in reverse order, on all
     // paths; sizes passed to GDI match the buffers we allocate.
     unsafe {

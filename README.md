@@ -121,7 +121,7 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_VISION` | auto | `always` or `off`: screenshots for the model |
 | `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; your takeover and the hard blocks stay) |
 | `FOXY_READ_ONLY` | off | `1` = Foxy can look but never act |
-| `FOXY_SHOW_IN_CAPTURE` | off | `1` = show Foxy in screenshots and screen shares (streamer mode) |
+| `FOXY_SHOW_IN_CAPTURE` | off | Foxy always shows in your screenshots and screen shares; he hides only from his own captures. `1` = never hide, not even from himself |
 | `FOXY_COMPOSITION` | on | `0` = draw Foxy at the edge with GDI instead of DirectComposition (smooth, vsync-locked) |
 
 ## How it works
