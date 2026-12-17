@@ -5,6 +5,8 @@
 
 use foxy_core::{Element, Risk, Scene};
 
+mod links;
+
 /// The guard's decision about one action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verdict {
@@ -230,6 +232,9 @@ pub fn classify_click(target: Option<&Element>, scene: &Scene) -> Verdict {
     if is_calm(scene) {
         return Verdict::safe();
     }
+    if let Some(why) = links::concern(e, scene) {
+        return Verdict::new(Risk::Approve, why);
+    }
     let role = e.role.as_str();
     let label = LABEL_ROLES.contains(&role) && e.name.trim().chars().count() <= LABEL_MAX_CHARS;
     if (CLICKABLE.contains(&role) || label)
@@ -414,6 +419,12 @@ fn classify_combo(keys: &[String], scene: &Scene) -> Verdict {
         {
             return Verdict::new(Risk::Approve, format!("Enter runs \"{}\" from {place}", v.trim()));
         }
+        // Enter on a focused link follows it, like a click.
+        if let Some(e) = focused(scene)
+            && let Some(why) = links::concern(e, scene)
+        {
+            return Verdict::new(Risk::Approve, format!("Enter follows a link: {why}"));
+        }
         if !is_calm(scene)
             && let Some(e) = focused(scene)
             && CLICKABLE.contains(&e.role.as_str())
@@ -437,6 +448,9 @@ pub fn classify_launch(name: &str) -> Verdict {
     if let Some(scheme) = url_scheme(n) {
         if RISKY_SCHEMES.contains(&scheme.as_str()) {
             return Verdict::new(Risk::Approve, format!("opening a {scheme}: link, which can run programs"));
+        }
+        if let Some(why) = links::launch_concern(n) {
+            return Verdict::new(Risk::Approve, why);
         }
         // file: URLs open the file, so they are judged as paths below; other links open in their handler.
         if scheme != "file" {
@@ -897,6 +911,25 @@ mod tests {
         assert_eq!(classify_keys("enter", &address).risk, Risk::Approve);
         let other = scene_with("notepad.exe", Some(field("edit", "Text editor", "cmd")));
         assert_eq!(classify_keys("enter", &other).risk, Risk::Safe);
+    }
+
+    #[test]
+    fn suspicious_links_need_approval_with_their_real_destination() {
+        let mut outlook = scene_with("olk.exe", None);
+        let phish = Element {
+            value: Some("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fpaypa1.example%2Flogin".into()),
+            ..el("link", "www.paypal.com")
+        };
+        let v = classify_click(Some(&phish), &outlook);
+        assert_eq!(v.risk, Risk::Approve);
+        assert!(v.reason.contains("paypa1.example/login"), "{}", v.reason);
+        // Enter on the focused link is judged the same way.
+        outlook.elements.push(Element { focused: true, ..phish });
+        assert_eq!(classify_keys("enter", &outlook).risk, Risk::Approve);
+        // A familiar link in a mail is a plain click.
+        let docs = Element { value: Some("https://docs.google.com/document/d/1".into()), ..el("link", "Le document") };
+        assert_eq!(classify_click(Some(&docs), &scene_with("olk.exe", None)).risk, Risk::Safe);
+        assert_eq!(classify_launch("https://paypal.com@evil.example/").risk, Risk::Approve);
     }
 
     #[test]
