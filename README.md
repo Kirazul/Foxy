@@ -193,7 +193,7 @@ sequenceDiagram
         Model-->>Brain: the answer
         Brain->>You: reply right away (no screen, no cursor)
     else needs the PC
-        loop until done (you click, press Esc or Stop to end it; talking pauses it)
+        loop until done (a click, Esc or Stop ends it, talking pauses it)
             Model-->>Brain: next action
             Brain->>Eyes: look, only when needed
             Eyes-->>Brain: table of buttons, fields, links (+ numbered screenshot if useful)
