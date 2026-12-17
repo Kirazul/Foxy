@@ -1,13 +1,18 @@
 //! When a hands-free take is over: the user spoke and then paused, said nothing at all, or talked for too long.
 //!
+//! The pause that ends a take grows with what was said: a short command ("Foxy, stop") ends after [`PAUSE_SHORT`]
+//! of silence, a longer request, where people stop to think mid-sentence, after up to [`PAUSE_LONG`].
+//!
 //! Fed with the microphone level (see [`crate::Meter`]) a few times a second. The noise floor follows the room
 //! (it drops at once and rises slowly), and only sound well above it counts as speech, the same rule as the
 //! silence trimming of a finished take.
 
 use std::time::Duration;
 
-/// A pause this long after speech ends the take.
-pub const PAUSE: Duration = Duration::from_millis(2000);
+/// The pause that ends a short command.
+pub const PAUSE_SHORT: Duration = Duration::from_millis(900);
+/// The pause that ends a long request.
+pub const PAUSE_LONG: Duration = Duration::from_millis(1200);
 /// With no speech at all after this long, the take is given up.
 pub const NOTHING_AFTER: Duration = Duration::from_secs(8);
 /// The longest take (the recorder keeps no more than this).
@@ -44,6 +49,11 @@ impl EndOfSpeech {
         EndOfSpeech::default()
     }
 
+    /// How long it has been quiet `at` this time (since the last voiced sound; all of it if none yet).
+    pub fn silence(&self, at: Duration) -> Duration {
+        at.saturating_sub(self.last_voiced.unwrap_or_default())
+    }
+
     /// The level `level` (0..1 RMS) heard `at` after the take started.
     pub fn update(&mut self, at: Duration, level: f32) -> Verdict {
         let step = at.saturating_sub(self.last);
@@ -63,11 +73,18 @@ impl EndOfSpeech {
             return if spoke { Verdict::Full } else { Verdict::Nothing };
         }
         match self.last_voiced {
-            Some(t) if spoke && at.saturating_sub(t) >= PAUSE => Verdict::Done,
+            Some(t) if spoke && at.saturating_sub(t) >= pause_after(self.speech) => Verdict::Done,
             _ if !spoke && at >= NOTHING_AFTER => Verdict::Nothing,
             _ => Verdict::Listening,
         }
     }
+}
+
+/// Pure: the silence that ends a take after `speech` of voiced sound. 0.9 s for a short command, growing by
+/// 0.15 s per second of speech to 1.2 s.
+pub fn pause_after(speech: Duration) -> Duration {
+    let extra = speech.saturating_sub(MIN_SPEECH).as_secs_f64() * 0.15;
+    (PAUSE_SHORT + Duration::from_secs_f64(extra)).min(PAUSE_LONG)
 }
 
 #[cfg(test)]
@@ -86,7 +103,23 @@ mod tests {
         assert!(feed(&mut e, 1000, &[0.08; 15]).iter().all(|v| *v == Verdict::Listening));
         let after = feed(&mut e, 2500, &[0.002; 25]);
         let done = after.iter().position(|v| *v == Verdict::Done).expect("the pause ends it");
-        assert!((18..=21).contains(&done), "about 2 s after the last word, got {done}");
+        assert_eq!(done, 10, "1.5 s of speech: 1.1 s after the last word (at 2.4 s)");
+    }
+
+    #[test]
+    fn a_short_command_ends_fast() {
+        let mut e = EndOfSpeech::new();
+        feed(&mut e, 0, &[0.002; 3]);
+        assert!(feed(&mut e, 300, &[0.1; 5]).iter().all(|v| *v == Verdict::Listening), "\"stop\"");
+        let after = feed(&mut e, 800, &[0.002; 15]);
+        assert_eq!(after.iter().position(|v| *v == Verdict::Done), Some(9), "0.9 s after the word");
+    }
+
+    #[test]
+    fn the_pause_grows_with_the_request() {
+        assert_eq!(pause_after(Duration::from_millis(300)), PAUSE_SHORT);
+        assert_eq!(pause_after(Duration::from_millis(1300)), Duration::from_millis(1050));
+        assert_eq!(pause_after(Duration::from_secs(10)), PAUSE_LONG);
     }
 
     #[test]
@@ -94,9 +127,10 @@ mod tests {
         let mut e = EndOfSpeech::new();
         feed(&mut e, 0, &[0.003; 5]);
         for k in 0..6 {
-            let start = 500 + k * 1500;
+            // Half a second of words, then a natural 0.8 s breath.
+            let start = 500 + k * 1300;
             assert!(feed(&mut e, start, &[0.1; 5]).iter().all(|v| *v == Verdict::Listening));
-            assert!(feed(&mut e, start + 500, &[0.003; 10]).iter().all(|v| *v == Verdict::Listening));
+            assert!(feed(&mut e, start + 500, &[0.003; 8]).iter().all(|v| *v == Verdict::Listening), "pause {k}");
         }
     }
 

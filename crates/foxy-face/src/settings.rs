@@ -1655,7 +1655,7 @@ impl Window {
         };
         items.push(Item::Pick { r: rect(x0, y + p(22.0), x1, y + p(60.0)), s, active, hot: Hot::VoiceHotkey });
         let y = y + p(70.0);
-        let rows = [("Hold", "Talk, and let go to send"), ("Tap", "Talk hands-free: a pause or a second tap sends")];
+        let rows = [("Hold", "Talk, and let go to send"), ("Tap", "Talk hands-free: stop talking, or tap again, to send")];
         for (i, (k, what)) in rows.iter().enumerate() {
             let ry = y + i as i32 * p(24.0);
             items.push(Item::Text { r: rect(x0, ry, x0 + p(56.0), ry + p(22.0)), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });

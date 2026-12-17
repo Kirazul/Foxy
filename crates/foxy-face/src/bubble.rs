@@ -1,5 +1,8 @@
 //! The speech bubble: a small click-through layered window on the screen-centre side of Foxy, typed out at
 //! 14 ms per character. It only shows while Foxy sits still; it hides while he moves and comes back after.
+//!
+//! While the user talks to Foxy with the chat closed, it shows "Listening…" with small live level bars instead,
+//! then a short wait while the words are turned into text.
 
 use std::cell::RefCell;
 use std::time::Instant;
@@ -26,6 +29,25 @@ const FADE_MS: f64 = 160.0;
 const BG: u32 = crate::theme::BUBBLE.surface;
 const FG: u32 = crate::theme::BUBBLE.text;
 const BORDER: u32 = crate::theme::BUBBLE.border;
+/// The level bars (the bubble is always light).
+const BARS: u32 = crate::theme::ACCENT_PRESSED;
+/// How tall each level bar may grow, as a share of the line.
+const BAR_SHAPE: [f32; 4] = [0.55, 1.0, 0.8, 0.45];
+/// The bars move at about this many frames a second.
+const BAR_FPS: u128 = 20;
+/// What the bubble says while a take is being turned into text.
+const ONE_MOMENT: &str = "One moment…";
+
+/// What the bubble shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// Foxy's words, typed out.
+    Words,
+    /// The user is talking: "Listening…" and the level bars.
+    Listening,
+    /// The take is being transcribed.
+    Transcribing,
+}
 
 struct Layout {
     wrapped: Wrapped,
@@ -33,6 +55,8 @@ struct Layout {
     win: Rect,
     /// The bubble body inside the window.
     body: RectF,
+    /// Where the level bars go (listening only).
+    bars: Option<RectF>,
     radius: f32,
     pad: (i32, i32),
     shadow: (f32, f32),
@@ -40,8 +64,8 @@ struct Layout {
     tail: ((f32, f32), (f32, f32), f32, f32),
     /// Shadow, border, body and tail: painted once per layout, so a typing frame only draws text.
     base: Option<Vec<u32>>,
-    /// What the window shows now (characters, opacity), so a tick that changes neither draws nothing.
-    shown: Option<(usize, u8)>,
+    /// What the window shows now (characters, opacity, bars frame), so a tick that changes none draws nothing.
+    shown: Option<(usize, u8, u32)>,
 }
 
 struct Bubble {
@@ -61,6 +85,9 @@ struct Bubble {
     visible: bool,
     /// Hidden while the approval card is up.
     suppressed: bool,
+    mode: Mode,
+    /// The bars' height share, 0..1, eased towards the live level.
+    level: f32,
 }
 
 thread_local! {
@@ -95,6 +122,8 @@ pub fn init() -> anyhow::Result<()> {
             fade_since: None,
             visible: false,
             suppressed: false,
+            mode: Mode::Words,
+            level: 0.0,
         })
     });
     Ok(())
@@ -110,7 +139,41 @@ pub fn destroy() {
 
 /// Show `text` (typed out) next to Foxy; "" hides the bubble.
 pub fn say(text: &str) {
+    show(text, Mode::Words);
+}
+
+/// The user is talking to Foxy: "Listening…" with live level bars.
+pub fn listening() {
+    show("Listening…", Mode::Listening);
+}
+
+/// The take is being turned into text.
+pub fn transcribing() {
+    show(ONE_MOMENT, Mode::Transcribing);
+}
+
+/// The bubble shows a take ("Listening…" or the wait after it).
+pub fn in_voice() -> bool {
+    with(|b| b.mode != Mode::Words).unwrap_or(false)
+}
+
+/// The take is over. Clears "Listening…" (or the wait after it) unless Foxy already said something else.
+/// Returns true when it did.
+pub fn end_voice() -> bool {
+    let voice = with(|b| b.mode != Mode::Words).unwrap_or(false);
+    if voice {
+        say("");
+    }
+    voice
+}
+
+fn show(text: &str, mode: Mode) {
     with(|b| {
+        if b.mode == mode && mode != Mode::Words {
+            return; // already showing it
+        }
+        b.mode = mode;
+        b.level = 0.0;
         b.text = text.trim().to_string();
         b.typing_since = None;
         b.shown_chars = 0;
@@ -224,7 +287,8 @@ impl Bubble {
         let max_text = px(320.0) - 2 * pad.0;
         let measure = Dib::new(1, 1)?;
         let wrapped = text::wrap(measure.dc, font, &self.text, max_text);
-        let (bw, bh) = (wrapped.w + 2 * pad.0, wrapped.h() + 2 * pad.1);
+        let meter = if self.mode == Mode::Listening { px(8.0) + px(20.0) } else { 0 };
+        let (bw, bh) = (wrapped.w + meter + 2 * pad.0, wrapped.h() + 2 * pad.1);
         let m = px(18.0);
         let (x, y) = place_near(a, bw, bh);
         let body = RectF::new(m as f32, m as f32, bw as f32, bh as f32);
@@ -241,7 +305,12 @@ impl Bubble {
             Edge::Bottom => ((along(body.x, body.w, head.0 as f32), body.y + body.h), (0.0, 1.0)),
             Edge::Top => ((along(body.x, body.w, head.0 as f32), body.y), (0.0, -1.0)),
         };
+        let bars = (meter > 0).then(|| {
+            let line = (wrapped.h() as f32).min(px(20.0) as f32);
+            RectF::new(body.x + (bw - pad.0 - px(20.0)) as f32, body.y + (bh as f32 - line) / 2.0, px(20.0) as f32, line)
+        });
         Some(Layout {
+            bars,
             wrapped,
             win: Rect::new(x - m, y - m, bw + 2 * m, bh + 2 * m),
             body,
@@ -260,8 +329,14 @@ impl Bubble {
         let Some(l) = self.layout.as_mut() else { return };
         let total = l.wrapped.chars();
         let chars = match self.typing_since {
+            Some(_) if self.mode != Mode::Words => total,
             Some(t0) => ((t0.elapsed().as_secs_f64() * 1000.0 / TYPE_MS) as usize + 1).min(total),
             None => total,
+        };
+        // The bars move a few times a second, so a listening bubble costs little.
+        let frame = match (l.bars, self.typing_since) {
+            (Some(_), Some(t0)) => (t0.elapsed().as_millis() * BAR_FPS / 1000) as u32,
+            _ => 0,
         };
         self.shown_chars = chars;
         if self.dib.as_ref().is_none_or(|d| d.w != l.win.w || d.h != l.win.h) {
@@ -270,9 +345,9 @@ impl Bubble {
         }
         let Some(dib) = self.dib.as_mut() else { return };
         match l.shown {
-            Some((c, o)) if c == chars && o == opacity => return,
+            Some((c, o, f)) if c == chars && o == opacity && f == frame => return,
             // Only the fade moved: the window keeps its pixels, the overall opacity changes.
-            Some((c, _)) if c == chars => {}
+            Some((c, _, f)) if c == chars && f == frame => {}
             _ => {
                 let base = l.base.get_or_insert_with(|| paint_base(l.win.w, l.win.h, l.body, l.radius, l.shadow, l.tail));
                 dib.px().copy_from_slice(base);
@@ -288,10 +363,14 @@ impl Bubble {
                     );
                 }
                 gfx::restore_alpha(dib.px(), base);
+                if let Some(bars) = l.bars {
+                    self.level += (crate::popup::level_share() - self.level) * 0.45;
+                    paint_bars(dib.px(), l.win.w, l.win.h, bars, self.level, frame);
+                }
             }
         }
         dib.present(self.hwnd, l.win.x, l.win.y, opacity);
-        l.shown = Some((chars, opacity));
+        l.shown = Some((chars, opacity, frame));
         crate::perf::frame("bubble", started);
     }
 
@@ -313,13 +392,33 @@ impl Bubble {
         let total = l.wrapped.chars();
         let typing = self.shown_chars < total;
         let fading = self.fade_since.is_some_and(|t0| now.saturating_duration_since(t0).as_secs_f64() * 1000.0 < FADE_MS);
-        if typing || fading || self.fade_since.is_some() {
+        let listening = self.mode == Mode::Listening;
+        if typing || fading || self.fade_since.is_some() || listening {
             self.render();
         }
         if !fading {
             self.fade_since = None;
         }
-        self.shown_chars < total || self.fade_since.is_some()
+        self.shown_chars < total || self.fade_since.is_some() || listening
+    }
+}
+
+/// Pure: the height share (0..1) of bar `i` for a level share and an animation frame. Silence keeps a low
+/// resting row; speech lifts the middle bars most, with a little movement so it reads as live.
+fn bar_height(i: usize, level: f32, frame: u32) -> f32 {
+    let wobble = 0.8 + 0.2 * ((frame as f32 * 0.9 + i as f32 * 1.7).sin());
+    (0.22 + 0.78 * level.clamp(0.0, 1.0) * BAR_SHAPE[i % BAR_SHAPE.len()] * wobble).clamp(0.22, 1.0)
+}
+
+/// The level bars in `r`, centred vertically, rounded.
+fn paint_bars(px: &mut [u32], w: i32, h: i32, r: RectF, level: f32, frame: u32) {
+    let n = BAR_SHAPE.len();
+    let gap = r.w / (n as f32 * 2.2);
+    let bw = (r.w - gap * (n as f32 - 1.0)) / n as f32;
+    for i in 0..n {
+        let bh = (r.h * bar_height(i, level, frame)).max(bw);
+        let bar = RectF::new(r.x + i as f32 * (bw + gap), r.y + (r.h - bh) / 2.0, bw, bh);
+        gfx::fill_round_rect(px, w, h, bar, bw / 2.0, BARS, 1.0);
     }
 }
 
@@ -353,5 +452,23 @@ unsafe extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         // SAFETY: default handling.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_rest_low_in_silence_and_rise_with_the_voice() {
+        for f in 0..40 {
+            for i in 0..BAR_SHAPE.len() {
+                let quiet = bar_height(i, 0.0, f);
+                let loud = bar_height(i, 1.0, f);
+                assert!((0.22..=0.23).contains(&quiet), "silence rests low: {quiet}");
+                assert!(loud > 0.4 && loud <= 1.0, "speech lifts every bar: {loud}");
+            }
+            assert!(bar_height(1, 1.0, f) > bar_height(3, 1.0, f), "the middle bars rise most");
+        }
     }
 }

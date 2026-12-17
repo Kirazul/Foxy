@@ -66,7 +66,7 @@ The script builds, runs the tests, and writes the portable exe, the setup exe an
 | Hold the hotkey and speak | Records while held, transcribes on your PC, runs it |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> (voice shortcut) | Hold to talk and let go to send; or tap it and just speak: a pause (or a second tap) sends |
 | The mic button next to Send | Click and speak; click again (or pause) to send. <kbd>Esc</kbd> cancels |
-| Say "Foxy" | He listens, hands-free: "Foxy, open Spotify" works in one breath |
+| Say "Foxy" | He peeks in from the screen edge and listens ("Listening…" in his bubble); stop talking and it is sent, and he answers in his bubble. "Foxy, open Spotify" works in one breath. Voice never opens the chat: with the chat already open, the take shows there |
 | Talk while he works | The task pauses and your words reach it; "continue" / "vas-y" goes on, "stop" / "arrête" cancels. Typing in the chat works the same way |
 | <kbd>↑</kbd> / <kbd>↓</kbd> in the input | Earlier requests. `/clear` empties the log, `/settings` opens Settings |
 | Move the mouse, click or press a key while Foxy works | Stops at once: you took over |
@@ -280,8 +280,11 @@ CC-BY-4.0) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) on the C
   while loaded, ~20 MB after).
 - **Where it lives.** The installer puts it in `voice\` next to foxy.exe. The portable exe downloads it once
   (115 MB, pinned URLs, SHA-256 checked, resumable) to `%LOCALAPPDATA%\Foxy\voice` on the first take.
-- **Three ways to talk.** Hold Foxy's hotkey; use the voice shortcut (hold, or tap for hands-free: it stops
-  after a 2 s pause, or at 60 s); or click the mic next to Send. `foxy doctor` shows how fast the model loads.
+- **Ways to talk.** Say "Foxy"; hold Foxy's hotkey; use the voice shortcut (hold, or tap for hands-free); or
+  click the mic next to Send. A hands-free take ends after a short pause: 0.9 s after a short command, up to
+  1.2 s after a longer request (people pause to think mid-sentence), else after 8 s of nothing or at 60 s. From
+  the last word to the words being sent takes about 1.1–1.3 s, the pause included (transcription is ~0.1 s).
+  `foxy doctor` shows how fast the model loads; `FOXY_DEBUG=1` logs each take's timing in the chat.
 - **"Foxy", the wake word.** A 3.3 M-parameter streaming zipformer (sherpa-onnx keyword spotter, 5 MB int8,
   17.6 MB download) listens on its own microphone stream behind a noise gate, so it only runs while something
   louder than the room is heard: 0.4% of one core idle, about 1.5% while someone talks, ~40 MB of RAM. Speaking
