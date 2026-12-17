@@ -588,11 +588,9 @@ impl Run<'_> {
         .map(|_| ())
     }
 
-    /// The window of the next look: Foxy's own (see [`Desk::current`]). Tells the takeover watcher about it.
+    /// The window of the next look: Foxy's own (see [`Desk::current`]).
     pub(super) fn shared_window(&mut self) -> Option<isize> {
-        let w = self.desk.as_mut()?.current();
-        self.takeover.work_window(w.unwrap_or(0));
-        w
+        self.desk.as_mut()?.current()
     }
 
     pub(super) fn shared_looked(&mut self) {
@@ -601,7 +599,6 @@ impl Run<'_> {
             && d.work().is_none()
         {
             d.set(w);
-            self.takeover.work_window(w);
         }
     }
 }

@@ -27,9 +27,9 @@ click. Foxy is built the other way round:
   window. Your pointer, keyboard and window in front stay yours. When an app really needs the real mouse or a
   shortcut, Foxy waits until your hands are still, borrows them for about a tenth of a second (your keys are held
   back meanwhile), then puts your pointer and window back.
-- **You always win.** <kbd>Esc</kbd> (a real one, not Foxy's own) or Stop ends the task; talking to Foxy pauses
-  and steers it. Working in the window Foxy uses makes him wait until you are done. Risky steps (send, pay,
-  delete, install, passwords, terminals) need your OK, decided in code, not by the model.
+- **You always win.** Move your mouse, scroll and type freely while he works. A real click of yours (anywhere but
+  Foxy's own windows), <kbd>Esc</kbd> or Stop ends the task; talking or typing to Foxy pauses and steers it. Risky
+  steps (send, pay, delete, install, passwords, terminals) need your OK, decided in code, not by the model.
 - **You can see what it does.** Foxy's pointer glides to each target with a ripple on every click and a name tag
   saying what he is doing; it only shows while he acts, never for a chat answer. Foxy himself peeks in from the nearest screen edge (small,
   medium or large) and answers in his speech bubble. He is hidden from screenshots, so the model never sees him.
@@ -75,8 +75,8 @@ The script builds, runs the tests, and writes the portable exe, the setup exe an
 | Say "Foxy" | He listens, hands-free: "Foxy, open Spotify" works in one breath |
 | Talk while he works | The task pauses and your words reach it; "continue" / "vas-y" goes on, "stop" / "arrête" cancels. Typing in the chat works the same way |
 | <kbd>↑</kbd> / <kbd>↓</kbd> in the input | Earlier requests. `/clear` empties the log, `/settings` opens Settings |
-| Use your mouse and keyboard while Foxy works | Nothing stops: you each have your own pointer. In the window Foxy works in, he waits until you are done |
-| Press <kbd>Esc</kbd> | Stops the task at once |
+| Move the mouse, scroll or type while Foxy works | Nothing stops: you each have your own pointer |
+| Click anything (not Foxy's own windows) or press <kbd>Esc</kbd> | Stops the task at once: you took over. Say "continue" to pick it up again |
 | A risky step comes up | Foxy asks with an Allow / Deny card (<kbd>Enter</kbd> / <kbd>Esc</kbd>) |
 | Right-click the tray fox | Open, Settings, Stop, Quit |
 
@@ -127,7 +127,7 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
 | `FOXY_VISION` | auto | `always` or `off`: screenshots for the model |
 | `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; Esc, Stop and the hard blocks stay) |
-| `FOXY_SHARED_CURSOR` | on | `0` = Foxy drives the real mouse (human-like path) and any input of yours stops him |
+| `FOXY_SHARED_CURSOR` | on | `0` = Foxy drives the real mouse (human-like path) and any mouse move, click or key of yours stops him |
 | `FOXY_READ_ONLY` | off | `1` = Foxy can look but never act |
 | `FOXY_SHOW_IN_CAPTURE` | off | `1` = show Foxy in screenshots and screen shares (streamer mode) |
 | `FOXY_COMPOSITION` | on | `0` = draw Foxy at the edge with GDI instead of DirectComposition (smooth, vsync-locked) |
@@ -216,7 +216,7 @@ sequenceDiagram
 | `foxy-core` | Shared types: scene, elements, risk, poses, model config |
 | `foxy-eyes` | One cached UI Automation query per look; Chromium/Electron accessibility nudge; screenshots with the cursor drawn in; Windows OCR |
 | `foxy-hands` | Tagged `SendInput`: Bézier mouse paths with Fitts timing, paced Unicode typing, shortcuts, app launching; messages to background windows; short borrows of the real input |
-| `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; low-level hooks for a real Esc, your work in Foxy's window and borrow hold-backs |
+| `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; low-level hooks for your clicks and a real Esc (Foxy's tagged input never counts) and borrow hold-backs |
 | `foxy-brain` | Claude Messages and OpenAI-compatible clients with retries; the agent loop: last two screens, parallel tool calls, settle detection, repeat and no-effect guards; per-app knowledge; screenshot fallback |
 | `foxy-face` | Layered click-through edge lanes, 17 poses, animations, speech bubble, approval card, quick bar and chat, settings, first-run welcome, tray, overlay cursor |
 | `foxy-voice` | Microphone capture with silence trimming and end-of-speech detection; offline transcription and the "Foxy" keyword spotter (sherpa-onnx, loaded at run time) |

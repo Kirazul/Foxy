@@ -7,30 +7,25 @@
 //!
 //! - **Exclusive** (the shared cursor is off, and the MCP server): Foxy drives the real mouse, so any click,
 //!   wheel turn, key or mouse move of more than 32 px cancels.
-//! - **Shared** (default): Foxy has his own pointer and the user keeps working next to him. The user's mouse and
-//!   keyboard never stop the task, in any window; only a real Esc does (Foxy's own tagged Esc presses don't
-//!   count). When the user works inside the window Foxy works in, the hook notes it
-//!   ([`foxy_core::presence::user_in_work`]) and Foxy yields until they have been still there for a moment.
-//!   Input during a borrow of the real mouse only interrupts the borrow (Foxy retries once the user is still) and
-//!   is held back so it can't land in Foxy's window (see [`swallow_during_borrow`]).
+//! - **Shared** (default): Foxy has his own pointer and the user keeps working next to him. Moving the mouse,
+//!   turning the wheel and typing never stop him. A real click (any button, anywhere but Foxy's own windows) is
+//!   the user taking over and stops the task, and so does a real Esc (Foxy's own tagged presses never count).
+//!   Input during a borrow of the real input also interrupts the borrow (Foxy retries once the user is still)
+//!   and is held back so it can't land in Foxy's window (see [`swallow_during_borrow`]).
 //!
 //! The Stop button, the tray and saying "stop" cancel in both modes (through [`Takeover::cancel`]).
 
-use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use foxy_core::{INPUT_TAG, presence};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, EnumWindows, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow,
-    GetMessageW, GetWindowLongPtrW, GetWindowRect, HHOOK, IsWindowVisible, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
-    SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WS_EX_TRANSPARENT,
+    CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT, MSG,
+    MSLLHOOKSTRUCT, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WindowFromPoint,
 };
-use windows::core::BOOL;
 
 /// Mouse travel (px) that counts as the user taking over. A nudge of the desk or a resting hand moves the cursor
 /// 10–20 px and is ignored; reaching for the mouse moves it further. Any click, wheel or key still stops at once.
@@ -47,8 +42,6 @@ struct Shared {
     have_origin: AtomicBool,
     /// Shared-cursor rules instead of "any input cancels".
     shared: AtomicBool,
-    /// The top-level window Foxy works in (0 = unknown), for the shared rules.
-    work: AtomicIsize,
     /// What tripped the watcher last: kind (1 move, 2 button, 3 wheel, 4 key) and detail (pixels or key code).
     reason_kind: AtomicU32,
     reason_detail: AtomicI32,
@@ -82,7 +75,6 @@ impl Takeover {
                 origin_y: AtomicI32::new(0),
                 have_origin: AtomicBool::new(false),
                 shared: AtomicBool::new(false),
-                work: AtomicIsize::new(0),
                 reason_kind: AtomicU32::new(0),
                 reason_detail: AtomicI32::new(0),
             }
@@ -108,12 +100,6 @@ impl Takeover {
     /// True with the shared-cursor rules.
     pub fn is_shared(&self) -> bool {
         self.shared.shared.load(Ordering::SeqCst)
-    }
-
-    /// The top-level window Foxy works in now (0 when unknown): in shared mode the user clicking, scrolling or
-    /// typing in it makes Foxy wait until they are done.
-    pub fn work_window(&self, hwnd: isize) {
-        self.shared.work.store(hwnd, Ordering::SeqCst);
     }
 
     /// The flag actions check; true means stop now.
@@ -143,6 +129,7 @@ impl Takeover {
         let shared = self.shared.shared.load(Ordering::SeqCst);
         match self.shared.reason_kind.load(Ordering::SeqCst) {
             1 => format!("the mouse moved {d} px"),
+            2 if shared => "you clicked".into(),
             2 => "a mouse button was pressed".into(),
             3 => "the mouse wheel turned".into(),
             4 if shared => "Esc was pressed".into(),
@@ -163,79 +150,30 @@ pub(crate) enum Input {
 
 const VK_ESCAPE: i32 = 0x1B;
 
-/// Shared-cursor rule: does this user event stop the task? Only a real Esc does; moves, clicks, wheel turns and
-/// other keys never do, wherever they happen (also during a borrow).
-pub(crate) fn shared_stops(input: Input, key: i32) -> bool {
-    input == Input::Key && key == VK_ESCAPE
-}
-
-/// Shared-cursor rule: does this user event mean they are working inside Foxy's window (so he yields)? Presses,
-/// keys and wheel turns there do; moves just pass over it. `in_work` says whether the event happened there (for
-/// the mouse: the window under the pointer; for a key: the window in front).
-pub(crate) fn shared_yields(input: Input, in_work: bool) -> bool {
-    in_work && input != Input::Move
-}
-
-/// True when two top-level windows belong to the same app window family: the same window, or one owns the other
-/// (a dialog and its main window). Compares their root owners.
-pub(crate) fn same_family(root_owner_a: isize, root_owner_b: isize) -> bool {
-    root_owner_a != 0 && root_owner_a == root_owner_b
-}
-
-fn root_owner(h: HWND) -> isize {
-    // SAFETY: GetAncestor accepts any handle value.
-    unsafe { GetAncestor(h, GA_ROOTOWNER) }.0 as isize
-}
-
-/// The top-level window under a screen point, in z-order, ignoring click-through windows (Foxy's overlays),
-/// hidden and cloaked ones. Only local window-manager calls: nothing is sent to other apps from the hook.
-fn top_window_at(x: i32, y: i32) -> isize {
-    struct Search {
-        pt: POINT,
-        found: isize,
+/// Shared-cursor rule: does this user event stop the task? A click does, unless it is on one of Foxy's own
+/// windows (his chat, mic button, approval card, settings, tray: their own UI handles it); a real Esc does.
+/// Moves, wheel turns and other keys never do (also during a borrow).
+pub(crate) fn shared_stops(input: Input, key: i32, on_foxy: bool) -> bool {
+    match input {
+        Input::Button => !on_foxy,
+        Input::Key => key == VK_ESCAPE,
+        Input::Move | Input::Wheel => false,
     }
-    unsafe extern "system" fn visit(h: HWND, lparam: LPARAM) -> BOOL {
-        // SAFETY: lparam is the &mut Search passed below, alive for the whole enumeration.
-        let s = unsafe { &mut *(lparam.0 as *mut Search) };
-        let mut r = RECT::default();
-        let mut cloaked = 0u32;
-        // SAFETY: plain queries on a window handle; each writes only into the locals passed.
-        let hit = unsafe {
-            IsWindowVisible(h).as_bool()
-                && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 == 0
-                && GetWindowRect(h, &mut r).is_ok()
-                && s.pt.x >= r.left
-                && s.pt.x < r.right
-                && s.pt.y >= r.top
-                && s.pt.y < r.bottom
-                && !(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4).is_ok() && cloaked != 0)
-        };
-        if hit {
-            s.found = h.0 as isize;
-            return BOOL(0);
+}
+
+/// Whether the window under a screen point belongs to Foxy's own process. A local window-manager lookup:
+/// nothing is sent to other apps from the hook.
+fn on_foxy_window(x: i32, y: i32) -> bool {
+    // SAFETY: plain lookups; both accept any point and handle.
+    unsafe {
+        let h = WindowFromPoint(POINT { x, y });
+        if h.is_invalid() {
+            return false;
         }
-        BOOL(1)
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        pid == std::process::id()
     }
-    let mut s = Search { pt: POINT { x, y }, found: 0 };
-    // SAFETY: the callback only touches `s`, which outlives the call.
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut s as *mut Search as isize)) };
-    s.found
-}
-
-/// Whether the user's event happened in Foxy's window (see [`shared_takes_over`]).
-fn in_work_window(s: &Shared, input: Input, pt: (i32, i32)) -> bool {
-    let work = s.work.load(Ordering::Relaxed);
-    if work == 0 {
-        return false;
-    }
-    let work_family = root_owner(HWND(work as *mut c_void));
-    let at = match input {
-        Input::Button | Input::Wheel => top_window_at(pt.0, pt.1),
-        // SAFETY: no preconditions.
-        Input::Key => unsafe { GetForegroundWindow() }.0 as isize,
-        Input::Move => return false,
-    };
-    at != 0 && same_family(root_owner(HWND(at as *mut c_void)), work_family)
 }
 
 /// During a borrow of the real input, the user's moves, presses and wheel turns are held back (the borrow stops
@@ -268,18 +206,6 @@ fn trip(kind: u32, detail: i32) {
     }
 }
 
-/// The shared rules for one user event: Esc stops the task; work inside Foxy's window makes him yield.
-fn shared_event(s: &Shared, input: Input, pt: (i32, i32), key: i32) {
-    if shared_stops(input, key) {
-        trip(4, key);
-        return;
-    }
-    // Cheap checks first: the window lookup only runs for presses, wheel turns and keys.
-    if input != Input::Move && shared_yields(input, in_work_window(s, input, pt)) {
-        presence::user_in_work();
-    }
-}
-
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         // SAFETY: for WH_MOUSE_LL with code >= 0, lparam points to a valid MSLLHOOKSTRUCT.
@@ -288,9 +214,6 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         let msg = wparam.0 as u32;
         if !foxy {
             presence::user_input();
-            if swallow_during_borrow(presence::borrowing(), msg) {
-                return LRESULT(1);
-            }
         }
         let input = match msg {
             WM_MOUSEMOVE => Input::Move,
@@ -303,8 +226,9 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             && user_input(foxy)
         {
             if s.shared.load(Ordering::Relaxed) {
-                if msg == WM_MOUSEWHEEL || is_down {
-                    shared_event(s, input, (m.pt.x, m.pt.y), 0);
+                // Only presses are looked at: moves and wheel turns are the user's own business.
+                if is_down && shared_stops(input, 0, on_foxy_window(m.pt.x, m.pt.y)) {
+                    trip(2, 0);
                 }
             } else if msg == WM_MOUSEMOVE {
                 if !s.have_origin.swap(true, Ordering::Relaxed) {
@@ -328,6 +252,10 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             s.origin_y.store(m.pt.y, Ordering::Relaxed);
             s.have_origin.store(true, Ordering::Relaxed);
         }
+        // Checked after the rules above, so a real click stops Foxy even in the middle of a borrow.
+        if !foxy && swallow_during_borrow(presence::borrowing(), msg) {
+            return LRESULT(1);
+        }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
@@ -347,7 +275,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             && let Some(s) = SHARED.get()
         {
             if s.shared.load(Ordering::Relaxed) {
-                shared_event(s, Input::Key, (0, 0), k.vkCode as i32);
+                if shared_stops(Input::Key, k.vkCode as i32, false) {
+                    trip(4, k.vkCode as i32);
+                }
             } else {
                 trip(4, k.vkCode as i32);
             }
@@ -387,23 +317,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn with_the_shared_cursor_only_esc_stops() {
-        assert!(shared_stops(Input::Key, VK_ESCAPE));
+    fn with_the_shared_cursor_clicks_and_esc_stop() {
+        assert!(shared_stops(Input::Button, 0, false), "a real click anywhere is a take-over");
+        assert!(!shared_stops(Input::Button, 0, true), "clicks on Foxy's own windows are his UI's business");
+        assert!(shared_stops(Input::Key, VK_ESCAPE, false));
         for key in [0x0D, 0x41, 0x20, 0x11] {
-            assert!(!shared_stops(Input::Key, key), "key {key:#x} never stops the task");
+            assert!(!shared_stops(Input::Key, key, false), "typing (key {key:#x}) never stops the task");
         }
-        for input in [Input::Move, Input::Button, Input::Wheel] {
-            assert!(!shared_stops(input, VK_ESCAPE), "{input:?} never stops the task");
+        for input in [Input::Move, Input::Wheel] {
+            assert!(!shared_stops(input, 0, false), "{input:?} never stops the task");
         }
     }
 
     #[test]
-    fn working_in_foxys_window_makes_him_yield() {
-        for input in [Input::Button, Input::Key, Input::Wheel] {
-            assert!(shared_yields(input, true), "{input:?} in Foxy's window");
-            assert!(!shared_yields(input, false), "{input:?} elsewhere: the user works next to Foxy");
-        }
-        assert!(!shared_yields(Input::Move, true), "passing over the window is not working in it");
+    fn clicks_on_this_process_are_recognised() {
+        assert!(!on_foxy_window(-1_000_000, -1_000_000), "nothing is under a point far off screen");
     }
 
     #[test]
@@ -413,17 +341,5 @@ mod tests {
         assert!(!swallow_during_borrow(true, 0x0101), "WM_KEYUP passes");
         assert!(!swallow_during_borrow(true, 0x0202), "WM_LBUTTONUP passes");
         assert!(!swallow_during_borrow(false, WM_KEYDOWN), "outside a borrow nothing is held back");
-    }
-
-    #[test]
-    fn dialogs_belong_to_their_window() {
-        assert!(same_family(0x10, 0x10));
-        assert!(!same_family(0x10, 0x20));
-        assert!(!same_family(0, 0), "an unknown window is never Foxy's");
-    }
-
-    #[test]
-    fn nothing_is_under_a_point_far_off_screen() {
-        assert_eq!(top_window_at(-1_000_000, -1_000_000), 0);
     }
 }

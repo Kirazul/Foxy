@@ -1,10 +1,11 @@
 //! Foxy's orange cursor (`brand/foxy/cursor.svg`), drawn procedurally at the screen's DPI.
 //!
-//! While Foxy works, a click-through overlay window shows where he is acting, with a soft halo, a ripple on every
-//! click and a name tag saying what he is doing ("Foxy · Clicking Send"). The user's own pointer is never changed:
-//! - with the shared cursor (`FOXY_SHARED_CURSOR`, the default) the overlay draws Foxy's own orange arrow at his
-//!   own position (`foxy_core::ghost`), gliding from target to target while the user's pointer stays theirs;
-//! - without it Foxy moves the real pointer, and the overlay follows it (halo, ripple and tag only).
+//! While Foxy works, a click-through overlay window shows where he is acting: a crisp orange arrow and a small name
+//! tag saying what he is doing ("Foxy · Clicking Send"), with a brief, subtle ring on each of his clicks. No halo,
+//! no glow. The user's own pointer is never changed:
+//! - with the shared cursor (`FOXY_SHARED_CURSOR`, the default) the overlay draws Foxy's own arrow at his own
+//!   position (`foxy_core::ghost`), gliding from target to target while the user's pointer stays theirs;
+//! - without it Foxy moves the real pointer, and the overlay only adds the name tag next to it.
 //!
 //! The overlay is excluded from screen capture (unless `FOXY_SHOW_IN_CAPTURE=1`) so Foxy's own screenshots stay
 //! clean. Older versions swapped the system pointer shapes; [`restore_system_cursors`] still reloads the user's
@@ -237,7 +238,6 @@ mod overlay {
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::HiDpi::GetDpiForSystem;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
         DefWindowProcW, DispatchMessageW, GetMessageW, HWND_TOPMOST, KillTimer, MSG, PostThreadMessageW, SW_HIDE,
@@ -253,7 +253,8 @@ mod overlay {
     const TIMER: usize = 7;
     /// About 60 frames a second (Windows rounds timers to its tick, ~15.6 ms, at worst).
     const FRAME_MS: u32 = 8;
-    const RIPPLE_MS: f32 = 380.0;
+    /// Foxy's click ring: brief and light.
+    const RIPPLE_MS: f32 = 150.0;
 
     struct Overlay {
         hwnd: HWND,
@@ -270,7 +271,6 @@ mod overlay {
         visible: bool,
         last: (i32, i32),
         ripple: Option<Instant>,
-        buttons: bool,
         presses: u32,
         frames: u32,
         /// The name tag: "Foxy" or "Foxy · <current step>".
@@ -291,9 +291,7 @@ mod overlay {
             WS_POPUP,
         )
         .ok()?;
-        if std::env::var("FOXY_SHOW_IN_CAPTURE").ok().as_deref() != Some("1") {
-            win::exclude_from_capture(hwnd);
-        }
+        win::exclude_from_capture(hwnd);
         win::dwm_plain(hwnd);
         HWND_ANY.store(hwnd.0 as isize, Ordering::SeqCst);
         let mut o = Overlay {
@@ -307,7 +305,6 @@ mod overlay {
             visible: false,
             last: (i32::MIN, i32::MIN),
             ripple: None,
-            buttons: false,
             presses: 0,
             frames: 0,
             label: String::new(),
@@ -329,7 +326,7 @@ mod overlay {
             let arrow = win::scale(30.0, dpi);
             self.arrow = super::render(arrow);
             self.tip = (super::HOTSPOT * arrow as f32 / 32.0).round() as i32;
-            // Room for the halo and the click ripple around the hotspot.
+            // Room for the click ring around the hotspot.
             self.hot = win::scale(26.0, dpi);
             self.size = self.hot + arrow + win::scale(6.0, dpi);
         }
@@ -343,14 +340,10 @@ mod overlay {
             {
                 let px = dib.px();
                 gfx::clear_transparent(px);
-                // A soft halo so the cursor is easy to find on any background.
-                let r = win::scale(15.0, self.dpi) as f32;
-                gfx::fill_circle(px, w, h, cx, cy, r, theme::ACCENT, 0.16);
-                gfx::fill_circle(px, w, h, cx, cy, r * 0.55, theme::ACCENT, 0.14);
                 if let Some(t) = self.ripple {
                     let k = (t.elapsed().as_millis() as f32 / RIPPLE_MS).min(1.0);
-                    let rr = win::scale(6.0, self.dpi) as f32 + win::scale(18.0, self.dpi) as f32 * k;
-                    gfx::stroke_circle(px, w, h, cx, cy, rr, win::scale(2.5, self.dpi) as f32, theme::ACCENT, 0.9 * (1.0 - k));
+                    let rr = win::scale(4.0, self.dpi) as f32 + win::scale(10.0, self.dpi) as f32 * k;
+                    gfx::stroke_circle(px, w, h, cx, cy, rr, win::scale(1.5, self.dpi) as f32, theme::ACCENT, 0.55 * (1.0 - k));
                 }
                 if self.ghost {
                     // Foxy's own arrow, its tip on his position (the user's pointer is drawn by Windows as usual).
@@ -407,11 +400,8 @@ mod overlay {
                 self.presses = f.presses;
                 return Some(((f.x, f.y), pressed));
             }
-            // SAFETY: plain key-state queries.
-            let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 };
-            let pressed = down && !self.buttons;
-            self.buttons = down;
-            Some((win::cursor_pos(), pressed))
+            // The real pointer: no ring, since a click there may be the user's own.
+            Some((win::cursor_pos(), false))
         }
 
         fn tick(&mut self) {
@@ -479,7 +469,6 @@ mod overlay {
             o.fit_dpi();
             o.ghost = foxy_core::ghost::enabled();
             o.presses = foxy_core::ghost::frame().map_or(0, |f| f.presses);
-            o.buttons = false;
             o.ripple = None;
             o.label.clear();
             // Shown by the first tick that has a position (at once for the real pointer).

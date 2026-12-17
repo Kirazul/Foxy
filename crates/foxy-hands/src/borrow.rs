@@ -87,10 +87,22 @@ pub fn wait_for_quiet(cancel: &AtomicBool) -> Result<Duration> {
 }
 
 /// Whether to bring the user's window back to the front after a borrow: when they had a real window in front
-/// (not Foxy's own, not the one Foxy works in) and the window in front now is one Foxy put there, not one the
-/// user picked meanwhile.
+/// (not Foxy's own, not the one Foxy works in) and the window in front now is one Foxy put there (or none: the
+/// switch Foxy started is still under way), not one the user picked meanwhile.
 pub(crate) fn give_back(user: isize, user_is_foxy: bool, work: Option<isize>, now: isize, opened: Option<isize>) -> bool {
-    user != 0 && !user_is_foxy && Some(user) != work && now != user && (Some(now) == work || Some(now) == opened)
+    user != 0 && !user_is_foxy && Some(user) != work && now != user && (now == 0 || Some(now) == work || Some(now) == opened)
+}
+
+/// The window in front once a switch has finished: Windows reports none for a moment while it activates one.
+fn settled_foreground() -> isize {
+    let start = Instant::now();
+    loop {
+        let now = foreground_top();
+        if now != 0 || start.elapsed() >= Duration::from_millis(150) {
+            return now;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Runs `act` with the real mouse and keyboard (see the module docs). With `work`, that window is brought to the
@@ -112,7 +124,7 @@ pub fn borrow<T>(work: Option<isize>, cancel: &AtomicBool, act: impl FnOnce(&Ato
         check(flag)?;
         act(flag)
     })();
-    let now = foreground_top();
+    let now = settled_foreground();
     let held = started.elapsed();
     // Everything is put back while the borrow still holds the user's input back: a key they press meanwhile
     // must not land in Foxy's window before theirs is in front again.
@@ -158,6 +170,7 @@ mod tests {
         assert!(!give_back(0x20, false, work, 0x20, None), "the user was watching Foxy's window");
         assert!(!give_back(0x10, true, work, 0x20, None), "Foxy's own chat was in front");
         assert!(!give_back(0, false, work, 0x20, None), "nothing was in front");
+        assert!(give_back(0x10, false, work, 0, None), "Windows was still switching to Foxy's window");
     }
 
     #[test]

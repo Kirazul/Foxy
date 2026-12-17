@@ -1700,12 +1700,12 @@ impl Window {
         let y = y + p(32.0);
         items.push(Item::Toggle { r: rect(x0, y, x1, y + p(24.0)), on: self.s.full_access, hot: Hot::FullAccess });
         items.push(Item::Text { r: rect(x0, y, x1 - p(48.0), y + p(24.0)), s: "Full access".into(), font: F::Semi, color: t.text, align: DT_LEFT });
-        let why = "Risky steps run without asking. They are still logged, Esc or Stop still stops Foxy, and hard blocks stay.";
+        let why = "Risky steps run without asking. They are still logged, a click, Esc or Stop still stops Foxy, and hard blocks stay.";
         items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(66.0)), s: why.into(), font: F::Small, color: t.muted });
         let y = y + p(76.0);
         items.push(Item::Toggle { r: rect(x0, y, x1, y + p(24.0)), on: self.s.shared_cursor, hot: Hot::SharedCursor });
         items.push(Item::Text { r: rect(x0, y, x1 - p(48.0), y + p(24.0)), s: "Shared cursor".into(), font: F::Semi, color: t.text, align: DT_LEFT });
-        let why = "Foxy uses his own pointer, so you can keep working while he does.";
+        let why = "Foxy uses his own pointer: move, scroll and type freely. A click or Esc stops him.";
         items.push(Item::Para { r: rect(x0, y + p(28.0), x1 - p(48.0), y + p(66.0)), s: why.into(), font: F::Small, color: t.muted });
     }
 

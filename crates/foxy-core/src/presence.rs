@@ -11,8 +11,6 @@ use std::time::{Duration, Instant};
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 /// Milliseconds after [`EPOCH`] of the user's last event, plus one (0 = none seen yet).
 static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
-/// The same mark for the user's last event inside the window Foxy works in.
-static LAST_IN_WORK: AtomicU64 = AtomicU64::new(0);
 static BORROWING: AtomicBool = AtomicBool::new(false);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -40,16 +38,6 @@ pub fn idle_between(last_mark: u64, now: u64) -> Duration {
     }
     let last = last_mark - 1;
     Duration::from_millis(now.saturating_sub(last))
-}
-
-/// The user clicked, scrolled or typed inside the window Foxy works in: Foxy yields until they are done.
-pub fn user_in_work() {
-    LAST_IN_WORK.store(now_ms() + 1, Ordering::SeqCst);
-}
-
-/// How long since the user last worked inside Foxy's window.
-pub fn work_idle() -> Duration {
-    idle_between(LAST_IN_WORK.load(Ordering::SeqCst), now_ms())
 }
 
 /// Foxy takes the real mouse and keyboard for one quick action. Clears an old interruption.
@@ -108,7 +96,5 @@ mod tests {
         interrupt();
         assert!(end_borrow());
         assert!(!end_borrow(), "reported once");
-        user_in_work();
-        assert!(work_idle() < Duration::from_secs(1));
     }
 }

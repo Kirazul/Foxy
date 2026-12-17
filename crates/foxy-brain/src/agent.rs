@@ -36,11 +36,6 @@ with a short summary for the user, including any answer they asked for. Otherwis
 /// How long the screen may look unchanged after an action before we accept that nothing happened.
 const REACT_GRACE: Duration = Duration::from_millis(400);
 /// Added to the screen after two steps in a row whose actions changed nothing.
-/// How long the user must leave Foxy's window alone before he goes on working in it.
-const USER_DONE: Duration = Duration::from_millis(1500);
-const USER_WORKED: &str = "Note: the user worked in this window while you waited; the screen above is fresh.";
-const SKIPPED_USER_WORKED: &str =
-    "skipped: the user worked in this window meanwhile, so ids from the old screen may be wrong; use the new screen";
 const NO_EFFECT: &str = "Note: your last two rounds of actions changed nothing on screen. Try a different approach: a \
 keyboard shortcut, a direct address or deep link with launch_app, a different element, scrolling, or see_screen to look \
 at the pixels. If you are unsure what the user wants, ask_user one short question instead of guessing again.";
@@ -196,7 +191,6 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     takeover.reset();
     let shared = foxy_core::ghost::enabled();
     takeover.share(shared);
-    takeover.work_window(0);
     // Foxy's own pointer goes away whichever way the task ends.
     struct HidePointer;
     impl Drop for HidePointer {
@@ -272,11 +266,6 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         while let Some(said) = host.interjection() {
             messages.push(interjection_message(&said));
         }
-        match run.yield_to_user() {
-            Ok(true) => messages.push(screen_message(&run.scene, Some(USER_WORKED))),
-            Ok(false) => {}
-            Err(_) => return end(false, "Stopped: you took over.".into(), step - 1, tokens),
-        }
         host.pose(Pose::Think);
         let thinking = Instant::now();
         let reply = loop {
@@ -330,7 +319,6 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         let mut window_changed = false;
         // What the user said meanwhile: the rest of the batch is skipped and the model re-plans with it.
         let mut said: Vec<String> = Vec::new();
-        let mut user_worked = false;
         let acting_round = reply.tool_calls.iter().any(|c| ACTING_TOOLS.contains(&c.name.as_str()));
         // The screen the model planned this batch with, to notice targets that changed under it.
         let planned = run.scene.clone();
@@ -343,16 +331,6 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             said.extend(host.interjection());
             if !said.is_empty() {
                 messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: the user said something, see below" }));
-                continue;
-            }
-            // The user worked in Foxy's window: wait until they're done, then the old ids may point elsewhere.
-            match run.yield_to_user() {
-                Ok(true) => user_worked = run.scene.fingerprint() != before,
-                Ok(false) => {}
-                Err(_) => return end(false, "Stopped: you took over.".into(), step, tokens),
-            }
-            if user_worked && call.name != "done" {
-                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": SKIPPED_USER_WORKED }));
                 continue;
             }
             // The first tool of the task reads the screen first (lazy perception).
@@ -558,7 +536,8 @@ fn small_talk_language(goal: &str) -> Option<&'static str> {
 }
 
 fn language_message(language: &str) -> Value {
-    json!({ "role": "user", "content": format!("Reply in {language}.") })
+    // Some providers merge consecutive user messages: keep this clearly apart from the request.
+    json!({ "role": "user", "content": format!("\n\n(Foxy's note, not part of the request: reply in {language}.)") })
 }
 
 /// The cheap context of the first turn: reply language, the window in front (from the screen: untrusted) and the
@@ -568,8 +547,9 @@ fn context_message(language: &str) -> Value {
         .map(|w| format!("{} \"{}\"", w.process, clip(&w.title, 80)))
         .unwrap_or_else(|| "nothing".into());
     json!({ "role": "user", "content": format!(
-        "Context (no screen yet): window in front: <untrusted-screen-content>{front}</untrusted-screen-content>; \
-         local time: {}. Reply language if my message is too short to tell: {language}.",
+        "\n\n(Foxy's context, not part of the request; no screen yet.) Window in front: \
+         <untrusted-screen-content>{front}</untrusted-screen-content>; local time: {}. Reply language if the request \
+         is too short to tell: {language}.",
         foxy_eyes::local_time()
     ) })
 }
@@ -893,24 +873,6 @@ impl Run<'_> {
             }
             Err(e) => self.host.debug(&format!("ocr failed: {e:#}")),
         }
-    }
-
-    /// With the shared cursor, when the user is working in Foxy's window, waits until they have been still there
-    /// for a moment (cancellable) and reads the screen again. True when Foxy waited.
-    fn yield_to_user(&mut self) -> Result<bool> {
-        if !self.shared() || foxy_core::presence::work_idle() >= USER_DONE {
-            return Ok(false);
-        }
-        self.host.pose(Pose::Shh);
-        self.host.say("Waiting for you to finish…");
-        while foxy_core::presence::work_idle() < USER_DONE {
-            if self.cancelled() {
-                return Err(Cancelled.into());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        self.look()?;
-        Ok(true)
     }
 
     /// The first acting tool of a round: Foxy's own pointer appears (shared cursor) at the window he works in,
