@@ -142,74 +142,79 @@ flowchart TB
 
     subgraph ask["1 · You ask"]
         direction LR
-        hot["Hotkey<br/>tap = type · hold = talk"]
-        chat["Chat popup / quick bar"]
-        cli["foxy do (command line)"]
+        wake["Say Foxy<br/>(offline wake word)"]
+        hot["Hotkeys<br/>type · hold to talk"]
+        chat["Chat popup<br/>(mic button inside)"]
+        cli["foxy do<br/>(command line)"]
         mcp["foxy mcp<br/>(Claude Code, Codex, Cursor)"]
     end
 
-    subgraph foxy["2 · foxy.exe — one small native process"]
+    subgraph foxy["2 · foxy.exe, one small native process"]
         direction LR
-        voice["🎙️ voice<br/>offline speech-to-text<br/>(FastConformer, EN/FR/DE/ES)"]
-        brain["🧠 brain<br/>the agent loop<br/>+ app and site knowledge<br/>+ conversation memory"]
-        guard["🛡️ guard<br/>risk rules in code<br/>Safe · Notice · Ask · Blocked"]
-        eyes["👀 eyes<br/>UI Automation table<br/>screenshot · OCR"]
-        hands["✋ hands<br/>UIA actions · mouse<br/>keyboard · launch"]
-        face["🦊 face<br/>fox at the screen edge<br/>bubble · cursor · tray"]
+        voice["🎙️ voice<br/>offline speech-to-text<br/>EN · FR · DE · ES"]
+        brain["🧠 brain<br/>decide → look → act → check<br/>app + site tips · memory<br/>plans that worked before"]
+        guard["🛡️ guard<br/>risk rules in code<br/>link safety"]
+        eyes["👀 eyes<br/>UI Automation table<br/>numbered screenshot · OCR"]
+        apps["📎 apps<br/>Excel · Word · Outlook<br/>PowerPoint · files"]
+        hands["✋ hands<br/>UI Automation actions<br/>Foxy's own cursor"]
+        face["🦊 face<br/>fox · bubble · chat<br/>tray · settings"]
     end
 
-    model[("☁️ AI model<br/>Claude · OpenAI · any<br/>OpenAI-compatible API")]
-    apps["🪟 Your apps<br/>and websites"]
+    model[("☁️ AI model<br/>Claude · OpenAI · Gemini<br/>OpenRouter · local")]
+    pc["🪟 Your apps, files<br/>and websites"]
 
-    you --> hot & chat & cli & mcp
-    hot -- "voice" --> voice --> brain
-    hot & chat & cli & mcp --> brain
+    you --> wake & hot & chat & cli & mcp
+    wake & hot --> voice --> brain
+    chat & cli & mcp --> brain
     brain <--> model
-    brain --> eyes --> apps
+    brain --> eyes --> pc
     brain --> guard
-    guard -- "risky: Allow / Deny card" --> you
-    guard -- "ok" --> hands --> apps
-    brain -. "status, poses" .-> face -.-> you
+    guard -- "risky: Allow / Deny" --> you
+    guard -- "ok" --> apps & hands
+    apps & hands --> pc
+    brain -. "status, replies" .-> face -.-> you
 ```
 
-### One task, step by step
+### One request, step by step
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor You
     participant Brain as 🧠 Brain
-    participant Eyes as 👀 Eyes
     participant Model as ☁️ AI model
+    participant Eyes as 👀 Eyes
     participant Guard as 🛡️ Guard
-    participant Hands as ✋ Hands
+    participant Do as ✋📎 Hands / Apps
 
-    You->>Brain: "turn the YouTube volume down to 30%"
-    loop until the task is done (or you press Esc / Stop)
-        Brain->>Eyes: look at the screen
-        Eyes-->>Brain: table of buttons, fields, links (+ screenshot when needed)
-        Brain->>Model: goal + what's on screen + app/site tips + earlier turns
-        Model-->>Brain: next action, e.g. set_value(#42, 30)
-        Brain->>Guard: is this action safe?
-        alt safe
-            Guard-->>Brain: go
-        else risky (send, pay, delete…)
-            Guard->>You: Allow / Deny card
-            You-->>Guard: Allow
+    You->>Brain: "put this month's totals in Excel" (typed or spoken)
+    Brain->>Model: your words + the window in front + a plan that worked before (no screenshot yet)
+    alt just a question or small talk
+        Model-->>Brain: the answer
+        Brain->>You: reply right away (no screen, no cursor)
+    else needs the PC
+        loop until done (you click, press Esc or Stop to end it; talking pauses it)
+            Model-->>Brain: next action
+            Brain->>Eyes: look, only when needed
+            Eyes-->>Brain: table of buttons, fields, links (+ numbered screenshot if useful)
+            Brain->>Guard: is this action safe?
+            Guard-->>Brain: go, or ask you with an Allow / Deny card
+            Brain->>Do: app API first (Excel, files…), else UI Automation, real input only if unavoidable
+            Do-->>Brain: done: verified or unverified
+            Brain->>Model: result + the new screen
         end
-        Brain->>Hands: do it (UI Automation first, mouse/keyboard if needed)
-        Hands-->>Brain: done — then wait until the screen settles and check it changed
+        Brain->>You: short answer in the chat or the fox's bubble
     end
-    Brain->>You: short answer in the chat and in the fox's bubble
 ```
 
 **In plain words:**
-1. **You ask**: type, talk, or call Foxy from another agent.
-2. **Foxy looks only when he needs to**: "hi" or "thanks" gets one short model call, with no screen and no cursor. A task starts with just your words and the app in front; the model then reads the screen (a UI Automation table of every button, field and link) or a screenshot with numbered boxes when the table isn't enough.
-3. **The model decides** the next action using that table, built-in tips for the app or website in front, and your earlier messages.
-4. **The guard checks** every action in code, not in the prompt. Anything that sends, pays, deletes or installs waits for your Allow.
-5. **Foxy acts next to you**: UI Automation and window messages first (press, set value, insert text, post a key, scroll), in his own window with his own pointer. The real mouse and keyboard only when an app needs them, for a moment while your hands are still.
-6. **It checks the result**, then repeats until done, and tells you what it did.
+1. **You ask**: say "Foxy", hold a hotkey to talk, type in the chat, or call Foxy from another agent.
+2. **Foxy decides first**: greetings and questions get an answer straight away, with no screenshot and no cursor. Only real tasks use the PC.
+3. **Foxy looks only when needed**: Windows UI Automation gives a table of every button, field and link. A numbered screenshot is added only when the table isn't enough.
+4. **The guard checks every action in code**: anything that sends, pays, deletes or installs waits for your Allow. Suspicious links show their real destination.
+5. **Foxy acts without taking your mouse**: Office and file work goes through the apps' own interfaces; buttons and fields through UI Automation. Real mouse and keyboard input is borrowed for a split second only when an app needs it, and Foxy's own orange pointer shows where he works.
+6. **Every action reports whether it was verified**. Nothing counts as sent or saved on faith. A task that worked is remembered as a plan for next time.
+7. **You stay in charge**: move your mouse and type freely; a click, Esc or Stop ends the task, and talking to Foxy pauses it.
 
 | Crate | Job |
 |---|---|
@@ -221,6 +226,7 @@ sequenceDiagram
 | `foxy-face` | Layered click-through edge lanes, 17 poses, animations, speech bubble, approval card, quick bar and chat, settings, first-run welcome, tray, overlay cursor |
 | `foxy-voice` | Microphone capture with silence trimming and end-of-speech detection; offline transcription and the "Foxy" keyword spotter (sherpa-onnx, loaded at run time) |
 | `foxy-mcp` | MCP server over stdio (rmcp) |
+| `foxy-apps` | Typed app APIs used before the GUI: Excel, Word, Outlook (drafts only), PowerPoint through COM; files through the Shell (Recycle Bin, undoable) |
 
 Full design: [docs/superpowers/specs/2026-12-17-foxy-design.md](docs/superpowers/specs/2026-12-17-foxy-design.md).
 
