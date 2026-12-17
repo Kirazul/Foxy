@@ -206,11 +206,6 @@ pub fn warm_up() {
     });
 }
 
-/// Free the loaded model now (it loads again on the next take).
-pub fn unload() {
-    *engine() = None;
-}
-
 /// Load the model now (blocking) and report how long that took. For `foxy doctor`.
 pub fn load() -> Result<Duration> {
     let dir = installed().ok_or_else(|| anyhow!("the offline voice engine is not installed"))?;

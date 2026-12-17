@@ -61,6 +61,11 @@ impl Recorder {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
+    /// A view of this take's level that another thread can watch (a level meter, the end-of-speech check).
+    pub fn meter(&self) -> Meter {
+        Meter { level: self.level.clone(), stop: self.stop.clone() }
+    }
+
     /// Stop and return the take as WAV bytes with leading and trailing silence trimmed (200 ms kept).
     /// Fails with [`crate::NoSpeech`] (downcast the error) when less than 250 ms was voiced.
     pub fn stop(mut self) -> Result<Vec<u8>> {
@@ -82,6 +87,25 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         let _ = self.finish();
+    }
+}
+
+/// The live level of a [`Recorder`], readable from any thread. It outlives the take and reads 0 once it ends.
+#[derive(Clone)]
+pub struct Meter {
+    level: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Meter {
+    /// See [`Recorder::level`].
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// The take is still being recorded (false once it was stopped or dropped).
+    pub fn recording(&self) -> bool {
+        !self.stop.load(Ordering::SeqCst)
     }
 }
 

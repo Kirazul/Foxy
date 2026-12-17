@@ -109,8 +109,6 @@ pub fn parse_ids(body: &str) -> Result<Vec<String>, String> {
 const NOT_CHAT: &[&str] = &[
     "embed", "tts", "whisper", "transcribe", "speech", "audio", "image", "dall-e", "moderation", "rerank", "realtime",
 ];
-/// Words in ids of speech-to-text models.
-const SPEECH: &[&str] = &["whisper", "transcribe", "stt", "speech-to-text", "asr"];
 
 fn has_any(id: &str, words: &[&str]) -> bool {
     let id = id.to_ascii_lowercase();
@@ -123,13 +121,6 @@ pub fn chat_models(ids: &[String], kind: Kind) -> Vec<String> {
     if kind == Kind::OpenAi {
         out.sort_by_key(|m| m.to_ascii_lowercase());
     }
-    out
-}
-
-/// The speech-to-text models, alphabetical.
-pub fn speech_models(ids: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = ids.iter().filter(|m| has_any(m, SPEECH) && !has_any(m, &["tts"])).cloned().collect();
-    out.sort_by_key(|m| m.to_ascii_lowercase());
     out
 }
 
@@ -365,12 +356,6 @@ mod tests {
         assert_eq!(chat_models(&all, Kind::OpenAi), ids(&["Gemma2-9b", "llama-3.3-70b", "openai/gpt-oss-120b"]));
         let claude = ids(&["claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-4-5"]);
         assert_eq!(chat_models(&claude, Kind::Claude), claude, "the Claude API's newest-first order is kept");
-    }
-
-    #[test]
-    fn speech_list_filters_and_sorts() {
-        let all = ids(&["whisper-large-v3-turbo", "gpt-4o-mini-transcribe", "gpt-4o-mini-tts", "gpt-5-mini", "distil-whisper-large-v3-en"]);
-        assert_eq!(speech_models(&all), ids(&["distil-whisper-large-v3-en", "gpt-4o-mini-transcribe", "whisper-large-v3-turbo"]));
     }
 
     #[test]

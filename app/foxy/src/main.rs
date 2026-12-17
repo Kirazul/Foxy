@@ -1,6 +1,6 @@
 //! `foxy.exe`: one small executable with a few roles.
 //!
-//! - `foxy`            run Foxy (tray, hotkey Win+Shift+F, mascot, Settings, agent)
+//! - `foxy`            run Foxy (tray, hotkey Win+Shift+F, voice shortcut Ctrl+Alt+Space, mascot, Settings, agent)
 //! - `foxy do "task"`  run one task from the command line and print what happens
 //! - `foxy mcp`        MCP server over stdio, for Claude Code, Codex, Cursor…
 //! - `foxy doctor`     check that everything Foxy needs works on this PC
@@ -20,7 +20,8 @@ Foxy — uses your Windows PC like a person, with any AI model.
 
 USAGE
   foxy                 start Foxy (tray icon; Win+Shift+F: tap = quick bar, double-tap = full chat,
-                       hold = talk; right-click the tray icon for Settings)
+                       hold = talk; Ctrl+Alt+Space: hold = talk, tap = hands-free; right-click the tray
+                       icon for Settings)
   foxy do \"<task>\"     run one task now and print each step (risky steps are refused)
   foxy mcp             MCP server over stdio (e.g. `claude mcp add foxy -- foxy mcp`)
   foxy doctor          check this PC: model key and endpoint, voice, screen reading, OCR, microphone
@@ -32,10 +33,9 @@ SETTINGS (the Settings window saves these in your user environment; setx works t
                                 (default https://api.groq.com/openai/v1)
   FOXY_MODEL                    agent model (default openai/gpt-oss-120b)
   FOXY_REASONING                thinking effort: low, medium or high
-  FOXY_STT_BASE_URL             speech-to-text: \"local\" (default: offline on this PC, no key) or an
-                                OpenAI-compatible endpoint, with FOXY_STT_API_KEY / FOXY_STT_MODEL
-                                (model default whisper-large-v3-turbo)
   FOXY_HOTKEY                   e.g. Ctrl+Alt+F (default Win+Shift+F)
+  FOXY_VOICE_HOTKEY             voice shortcut (default Ctrl+Alt+Space, else Ctrl+Alt+V); speech is
+                                always recognised offline on this PC
   FOXY_FOX_SIZE / FOXY_THEME    small|medium|large, system|dark|light
   FOXY_FULL_ACCESS=1            risky steps run without asking (still logged; takeover and hard blocks stay)
   FOXY_READ_ONLY=1              Foxy can look but never act

@@ -1,5 +1,6 @@
 //! Record from the default microphone and transcribe:
-//! `cargo run -p foxy-voice --example record -- [seconds]` (default 3). Transcribes only if an API key is set.
+//! `cargo run --release -p foxy-voice --example record -- [seconds]` (default 3). Transcribes offline (the engine is
+//! downloaded to %LOCALAPPDATA%\Foxy\voice first if it is not installed).
 
 use std::time::{Duration, Instant};
 
@@ -19,10 +20,7 @@ fn main() -> anyhow::Result<()> {
     match rec.stop() {
         Ok(wav) => {
             println!("voiced take: {} bytes ({} ms)", wav.len(), (wav.len() - 44) / 32);
-            match foxy_core::ModelConfig::from_env() {
-                Some(cfg) => println!("heard: {}", foxy_voice::transcribe(&cfg, &wav, None)?),
-                None => println!("no API key set; skipping transcription"),
-            }
+            println!("heard: {}", foxy_voice::transcribe(&wav)?);
         }
         Err(e) if e.is::<foxy_voice::NoSpeech>() => println!("no speech heard (capture worked)"),
         Err(e) => return Err(e),

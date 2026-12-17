@@ -1,10 +1,13 @@
 //! The chat popup (spec 11.3), styled like Claude's desktop composer with Foxy's identity.
 //!
-//! - **Bar** (560×56 DIP): the quick composer: Foxy avatar, input, round orange send button. One tap of the
+//! - **Bar** (560×56 DIP): the quick composer: Foxy avatar, input, round mic and send buttons. One tap of the
 //!   hotkey opens it; it closes after sending (Foxy answers in his own bubble).
 //! - **Card** (420×560 DIP): the full chat: header (avatar, "Foxy", status, settings, close), the conversation
 //!   log, composer below. A quick second tap of the hotkey (or Ctrl+Up) opens it; it stays open while Foxy works
 //!   and lets clicks pass through then, so it can never get in Foxy's way.
+//!
+//! The mic button talks instead of typing: click, speak, click again (or just pause) to send; Esc cancels. While
+//! listening it turns into an orange stop button with a ring that follows the voice level.
 //!
 //! Both drag from any empty area and remember where they were put (per mode, relative to the work area).
 //! The window is created once and only shown/hidden, so opening is instant. The input is a real `EDIT`
@@ -12,7 +15,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -38,7 +42,7 @@ use crate::gfx::{self, RectF};
 use crate::text::{self, Wrapped};
 use crate::theme::{self, ACCENT, ACCENT_HOVER, ACCENT_PRESSED, DANGER, ON_ACCENT, Theme};
 use crate::win::{self, Dib, Font, Monitor};
-use crate::{FaceEvent, ui};
+use crate::{FaceEvent, Mic, ui};
 
 const BAR: (f64, f64) = (560.0, 56.0);
 const CARD: (f64, f64) = (420.0, 560.0);
@@ -49,6 +53,14 @@ const MAX_HISTORY: usize = 50;
 /// Log entries kept.
 const MAX_ENTRIES: usize = 300;
 const CUE: &str = "Ask Foxy to do anything…";
+/// How long a voice note ("I didn't hear anything") stays in the composer.
+const NOTE_FOR: Duration = Duration::from_secs(4);
+/// What the status line says while listening, by how the take will end.
+pub const UNTIL_CLICK: &str = "Listening… click to send";
+pub const UNTIL_RELEASE: &str = "Listening… let go to send";
+pub const UNTIL_TAP: &str = "Listening… tap again to send";
+const LISTENING: &str = "Listening…";
+const TRANSCRIBING: &str = "Transcribing…";
 /// One-click starters shown in the empty full chat.
 const SUGGESTIONS: [&str; 4] = [
     "Which Windows version is this PC running?",
@@ -101,6 +113,7 @@ fn classify(line: &str) -> (Kind, String) {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hot {
     Send,
+    Mic,
     Stop,
     Settings,
     Close,
@@ -113,6 +126,8 @@ struct Fonts {
     label: Font,
     serif: Font,
     icons: Font,
+    /// The mic and stop glyphs.
+    glyph: Font,
 }
 
 /// Where things are, in client pixels.
@@ -123,8 +138,9 @@ struct Rects {
     composer: RECT,
     avatar: (i32, i32, i32),
     send: (f32, f32, f32),
+    mic: (f32, f32, f32),
     stop: Option<RECT>,
-    listening: Option<RECT>,
+    status: Option<RECT>,
     edit: RECT,
     log: Option<RECT>,
     header: Option<RECT>,
@@ -141,7 +157,13 @@ struct Popup {
     brush: HBRUSH,
     card: bool,
     busy: bool,
-    listening: bool,
+    mic: Mic,
+    /// The status line while listening ([`UNTIL_CLICK`], …).
+    until: &'static str,
+    /// A voice note and when it arrived.
+    note: Option<(String, Instant)>,
+    /// The level ring's radius share, 0..1, eased towards the live level.
+    level: f32,
     visible: bool,
     has_text: bool,
     prev_fg: HWND,
@@ -180,6 +202,9 @@ thread_local! {
     /// Suggestion chip rects from the last paint (painting borrows the popup immutably).
     static CHIPS: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
 }
+
+/// The live microphone level (f32 bits), set from the app's thread.
+static LEVEL: AtomicU32 = AtomicU32::new(0);
 
 fn with<R>(f: impl FnOnce(&mut Popup) -> R) -> Option<R> {
     STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
@@ -226,7 +251,10 @@ pub fn init() -> anyhow::Result<()> {
             brush: HBRUSH::default(),
             card: false,
             busy: false,
-            listening: false,
+            mic: Mic::Off,
+            until: LISTENING,
+            note: None,
+            level: 0.0,
             visible: false,
             has_text: false,
             prev_fg: HWND::default(),
@@ -301,6 +329,12 @@ pub fn show(listening: bool) {
     open(listening, false);
 }
 
+/// A key started a take: show the chat listening (the status says [`LISTENING`] until [`until`] says more).
+pub fn listen() {
+    with(|p| p.until = LISTENING);
+    show(true);
+}
+
 /// Open the full chat.
 pub fn show_card() {
     open(false, true);
@@ -324,8 +358,7 @@ pub fn on_tap() {
 fn open(listening: bool, card: bool) {
     let focus = with(|p| {
         if listening {
-            p.listening = true;
-            p.pulse_since = Instant::now();
+            p.start_listening();
         }
         if !p.visible {
             let fg = win::foreground();
@@ -367,7 +400,11 @@ pub fn hide(restore: bool) {
             return None;
         }
         p.visible = false;
-        p.listening = false;
+        if p.mic == Mic::Listening {
+            // Closing the chat while it listens drops the take.
+            ui::emit(FaceEvent::VoiceCancel);
+            p.mic = Mic::Off;
+        }
         p.hover = None;
         p.pressed = None;
         // SAFETY: our own window.
@@ -387,16 +424,93 @@ pub fn toggle() {
     if is_visible() { hide(true) } else { show_card() }
 }
 
-pub fn set_listening(on: bool) {
+/// What the microphone is doing now (as the app last said, or as a click or key just started).
+pub fn mic() -> Mic {
+    with(|p| p.mic).unwrap_or_default()
+}
+
+/// The mic state changed (see [`crate::FaceCmd::Mic`]).
+pub fn set_mic(m: Mic) {
     with(|p| {
-        p.listening = on;
-        p.pulse_since = Instant::now();
-        if p.visible {
-            p.layout();
-            p.invalidate();
+        if m == Mic::Listening && p.mic != Mic::Listening {
+            p.start_listening();
         }
+        p.mic = m;
+        p.relayout();
+    });
+    if m == Mic::Off {
+        set_level(0.0);
+    }
+    ui::wake();
+}
+
+/// How the running take ends, for the status line ([`UNTIL_CLICK`], [`UNTIL_RELEASE`], [`UNTIL_TAP`]).
+pub fn until(how: &'static str) {
+    with(|p| {
+        p.until = how;
+        p.relayout();
+    });
+}
+
+/// A short voice note in the composer (see [`crate::FaceCmd::MicNote`]).
+pub fn set_note(note: &str) {
+    with(|p| {
+        p.note = Some((note.to_string(), Instant::now()));
+        p.relayout();
     });
     ui::wake();
+}
+
+/// The live microphone level, from any thread (see [`crate::set_mic_level`]).
+pub fn set_level(level: f32) {
+    LEVEL.store(level.to_bits(), Ordering::Relaxed);
+}
+
+/// The mic button: start listening, or stop and send. Ignored while the last take is still being transcribed.
+fn mic_click() {
+    match mic() {
+        Mic::Off => {
+            ui::emit(FaceEvent::VoiceStart { hands_free: true });
+            with(|p| p.until = UNTIL_CLICK);
+            set_mic(Mic::Listening);
+        }
+        Mic::Listening => {
+            ui::emit(FaceEvent::VoiceStop);
+            set_mic(Mic::Transcribing);
+        }
+        Mic::Transcribing => {}
+    }
+}
+
+/// Esc while listening: drop the take. Returns true when there was one.
+fn cancel_listening() -> bool {
+    if mic() != Mic::Listening {
+        return false;
+    }
+    ui::emit(FaceEvent::VoiceCancel);
+    set_mic(Mic::Off);
+    true
+}
+
+/// The composer's voice status: what listening waits for, the transcription (or download) progress, or a recent
+/// note. `None` leaves the whole width to the input.
+fn status_text(mic: Mic, until: &str, note: Option<&str>) -> Option<String> {
+    match mic {
+        Mic::Listening => Some(until.to_string()),
+        Mic::Transcribing => Some(note.unwrap_or(TRANSCRIBING).to_string()),
+        Mic::Off => note.map(str::to_string),
+    }
+}
+
+/// How far the level ring reaches for an RMS level (speech is ~0.02–0.3): 0..1, on a square-root curve so quiet
+/// voices still move it.
+fn ring_share(level: f32) -> f32 {
+    (level.max(0.0) / 0.2).sqrt().min(1.0)
+}
+
+/// Send what is in the input, as Enter would (a voice transcript).
+pub fn send_input() {
+    submit();
 }
 
 /// Put text in the input (voice transcript) and show the popup.
@@ -441,26 +555,32 @@ pub fn set_busy(on: bool) {
     });
 }
 
-/// Pulse the listening dot. Returns true while it needs frames.
+/// Animate the mic button (pulse, level ring, spinner) and let a voice note expire. Returns true while it needs
+/// frames.
 pub fn tick() -> bool {
     with(|p| {
-        if p.visible && p.listening {
-            let r = p.rects.send;
-            let pad = r.2 + 12.0;
-            let rc = RECT {
-                left: (r.0 - pad) as i32,
-                top: (r.1 - pad) as i32,
-                right: (r.0 + pad) as i32,
-                bottom: (r.1 + pad) as i32,
-            };
+        if !p.visible {
+            return false;
+        }
+        let mut more = false;
+        if p.mic != Mic::Off {
+            let target = ring_share(f32::from_bits(LEVEL.load(Ordering::Relaxed)));
+            // Quick to rise, slower to fall, like a VU meter.
+            p.level += (target - p.level) * if target > p.level { 0.5 } else { 0.15 };
+            let (cx, cy, r) = p.rects.mic;
+            let pad = r + p.px(10.0) as f32;
+            let rc = RECT { left: (cx - pad) as i32, top: (cy - pad) as i32, right: (cx + pad) as i32 + 1, bottom: (cy + pad) as i32 + 1 };
             // SAFETY: our own window.
             unsafe {
                 let _ = InvalidateRect(Some(p.hwnd), Some(&rc), false);
             };
-            true
-        } else {
-            false
+            more = true;
         }
+        if p.mic == Mic::Off && p.note.as_ref().is_some_and(|(_, t)| t.elapsed() >= NOTE_FOR) {
+            p.note = None;
+            p.relayout();
+        }
+        more || p.note.is_some()
     })
     .unwrap_or(false)
 }
@@ -554,6 +674,27 @@ fn edit_text(edit: HWND) -> String {
 }
 
 impl Popup {
+    fn start_listening(&mut self) {
+        self.mic = Mic::Listening;
+        self.pulse_since = Instant::now();
+        self.note = None;
+        self.level = 0.0;
+    }
+
+    /// Lay out again (the status line may have changed width) and repaint, if shown.
+    fn relayout(&mut self) {
+        if self.visible {
+            self.layout();
+            self.invalidate();
+        }
+    }
+
+    /// [`status_text`] for now: a note counts while it is fresh, or for as long as a transcription runs.
+    fn status(&self) -> Option<String> {
+        let note = self.note.as_ref().filter(|(_, t)| self.mic == Mic::Transcribing || t.elapsed() < NOTE_FOR).map(|(n, _)| n.as_str());
+        status_text(self.mic, self.until, note)
+    }
+
     fn apply_theme(&mut self, t: Theme) {
         if self.theme == t && !self.brush.is_invalid() {
             return;
@@ -586,6 +727,7 @@ impl Popup {
             label: Font::ui(13.0, 400, dpi),
             serif: Font::serif(14.5, 400, dpi),
             icons: Font::icons(12.0, dpi),
+            glyph: Font::icons(15.0, dpi),
         };
         // SAFETY: the EDIT copies nothing; the font outlives it because we keep it in self.fonts until replaced
         // (replacement happens after the new font is set).
@@ -671,10 +813,13 @@ impl Popup {
         let send_r = p(14.0) as f32;
         let send_cx = composer.right as f32 - inset as f32 + p(2.0) as f32 - send_r;
         r.send = (send_cx, cy as f32, send_r);
-        let mut right = (send_cx - send_r) as i32 - p(10.0);
-        if self.listening {
-            let tw = self.text_width(|f| &f.label, "Listening…");
-            r.listening = Some(RECT { left: right - tw, top: cy - p(10.0), right, bottom: cy + p(10.0) });
+        let mic_cx = send_cx - send_r - p(6.0) as f32 - send_r;
+        r.mic = (mic_cx, cy as f32, send_r);
+        let mut right = (mic_cx - send_r) as i32 - p(10.0);
+        if let Some(status) = self.status() {
+            // At most half the composer, so the input always keeps room.
+            let tw = self.text_width(|f| &f.label, &status).min((composer.right - composer.left) / 2);
+            r.status = Some(RECT { left: right - tw, top: cy - p(10.0), right, bottom: cy + p(10.0) });
             right -= tw + p(10.0);
         }
         let stop_w = p(56.0);
@@ -769,9 +914,12 @@ impl Popup {
     }
 
     fn hit(&self, x: i32, y: i32) -> Option<Hot> {
-        let (cx, cy, r) = self.rects.send;
-        if !self.listening && ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() <= r + 2.0 {
+        let round = |(cx, cy, r): (f32, f32, f32)| ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() <= r + 2.0;
+        if round(self.rects.send) {
             return Some(Hot::Send);
+        }
+        if self.mic != Mic::Transcribing && round(self.rects.mic) {
+            return Some(Hot::Mic);
         }
         let inside = |r: Option<RECT>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
         if inside(self.rects.stop) {
@@ -818,26 +966,22 @@ impl Popup {
                     gfx::blit(px, w, h, av, p(16.0) as i32, (hd.top + hd.bottom) / 2 - size / 2, 256);
                 }
             }
-            // Send button, or the pulsing mic dot while listening.
+            // The mic first: its pulse may brush the send button, never cover it.
+            self.paint_mic(px, w, h);
+            // Send button.
             let (cx, cy, rad) = r.send;
-            if self.listening {
-                let phase = (self.pulse_since.elapsed().as_millis() % 1200) as f32 / 1200.0;
-                gfx::fill_circle(px, w, h, cx, cy, p(5.0) + p(8.0) * phase, ACCENT, 0.45 * (1.0 - phase));
-                gfx::fill_circle(px, w, h, cx, cy, p(5.0), ACCENT, 1.0);
-            } else {
-                let color = match (self.has_text, self.hover, self.pressed) {
-                    (false, _, _) => t.muted,
-                    (true, _, Some(Hot::Send)) => ACCENT_PRESSED,
-                    (true, Some(Hot::Send), _) => ACCENT_HOVER,
-                    _ => ACCENT,
-                };
-                let alpha = if self.has_text { 1.0 } else { 0.55 };
-                gfx::fill_circle(px, w, h, cx, cy, rad, color, alpha);
-                let (a, s) = (p(5.0), p(1.8));
-                gfx::stroke_line(px, w, h, (cx, cy + a), (cx, cy - a), s, ON_ACCENT, 1.0);
-                gfx::stroke_line(px, w, h, (cx - a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
-                gfx::stroke_line(px, w, h, (cx + a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
-            }
+            let color = match (self.has_text, self.hover, self.pressed) {
+                (false, _, _) => t.muted,
+                (true, _, Some(Hot::Send)) => ACCENT_PRESSED,
+                (true, Some(Hot::Send), _) => ACCENT_HOVER,
+                _ => ACCENT,
+            };
+            let alpha = if self.has_text { 1.0 } else { 0.55 };
+            gfx::fill_circle(px, w, h, cx, cy, rad, color, alpha);
+            let (a, s) = (p(5.0), p(1.8));
+            gfx::stroke_line(px, w, h, (cx, cy + a), (cx, cy - a), s, ON_ACCENT, 1.0);
+            gfx::stroke_line(px, w, h, (cx - a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
+            gfx::stroke_line(px, w, h, (cx + a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
             for (rc, hot) in [(r.settings, Hot::Settings), (r.close, Hot::Close)] {
                 if let (Some(b), true) = (rc, self.hover == Some(hot)) {
                     let rf = RectF::new(b.left as f32, b.top as f32, (b.right - b.left) as f32, (b.bottom - b.top) as f32);
@@ -856,8 +1000,27 @@ impl Popup {
         if let Some(s) = r.stop {
             text::draw_line(dcm, fonts.label.0, "Stop", s, DANGER, windows::Win32::Graphics::Gdi::DT_CENTER);
         }
-        if let Some(l) = r.listening {
-            text::draw_line(dcm, fonts.label.0, "Listening…", l, t.secondary, DT_RIGHT);
+        if let (Some(l), Some(status)) = (r.status, self.status()) {
+            // Orange while listening (the deeper shade on light surfaces, for contrast).
+            let color = match self.mic {
+                Mic::Listening if t.dark => ACCENT,
+                Mic::Listening => ACCENT_PRESSED,
+                _ => t.secondary,
+            };
+            text::draw_line(dcm, fonts.label.0, &status, l, color, DT_RIGHT);
+        }
+        // The mic glyph (a stop square while listening; the spinner needs none).
+        let (mx, my, mr) = r.mic;
+        let glyph_rc = RECT { left: (mx - mr) as i32, top: (my - mr) as i32, right: (mx + mr) as i32 + 1, bottom: (my + mr) as i32 + 1 };
+        match self.mic {
+            Mic::Off => {
+                let color = if matches!(self.hover, Some(Hot::Mic)) { t.text } else { t.secondary };
+                text::draw_line(dcm, fonts.glyph.0, "\u{E720}", glyph_rc, color, windows::Win32::Graphics::Gdi::DT_CENTER);
+            }
+            Mic::Listening => {
+                text::draw_line(dcm, fonts.icons.0, "\u{E71A}", glyph_rc, ON_ACCENT, windows::Win32::Graphics::Gdi::DT_CENTER);
+            }
+            Mic::Transcribing => {}
         }
         if let Some(hd) = r.header {
             let x = (p(16.0) + p(18.0) + p(10.0)) as i32;
@@ -867,7 +1030,12 @@ impl Popup {
             };
             let name = RECT { left: x, top: hd.top, right: x + name_w + 2, bottom: hd.bottom };
             text::draw_line(dcm, fonts.semi.0, "Foxy", name, t.text, DT_LEFT);
-            let status = if self.busy { "Working · Esc to stop" } else { "Ready" };
+            let status = match (self.mic, self.busy) {
+                (Mic::Listening, _) => LISTENING,
+                (Mic::Transcribing, _) => TRANSCRIBING,
+                (Mic::Off, true) => "Working · Esc to stop",
+                (Mic::Off, false) => "Ready",
+            };
             let right = r.settings.map_or(w - p(90.0) as i32, |g| g.left - p(6.0) as i32);
             let st = RECT { left: x + name_w + p(8.0) as i32, top: hd.top, right, bottom: hd.bottom };
             text::draw_line(dcm, fonts.label.0, status, st, t.secondary, DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS);
@@ -885,6 +1053,44 @@ impl Popup {
         // SAFETY: copy the finished frame to the window.
         unsafe {
             let _ = BitBlt(dc, 0, 0, w, h, Some(dib.dc), 0, 0, SRCCOPY);
+        }
+    }
+
+    /// The round mic button: quiet until hovered; orange with a pulse and a level ring while listening; a spinner
+    /// while the take is turned into text.
+    fn paint_mic(&self, px: &mut [u32], w: i32, h: i32) {
+        let (cx, cy, rad) = self.rects.mic;
+        let t = self.theme;
+        let p = |d: f64| win::scale(d, self.dpi) as f32;
+        let hot = self.hover == Some(Hot::Mic);
+        let down = hot && self.pressed == Some(Hot::Mic);
+        match self.mic {
+            Mic::Off => {
+                if hot {
+                    let fill = if down { t.border } else { theme::mix(t.raised, t.border, if self.card { 0.8 } else { 0.6 }) };
+                    gfx::fill_circle(px, w, h, cx, cy, rad, fill, 1.0);
+                }
+            }
+            Mic::Listening => {
+                // A gentle breathing pulse, and a ring that follows the voice.
+                let phase = (self.pulse_since.elapsed().as_millis() % 1600) as f32 / 1600.0;
+                gfx::fill_circle(px, w, h, cx, cy, rad + p(7.0) * phase, ACCENT, 0.22 * (1.0 - phase));
+                if self.level > 0.02 {
+                    gfx::fill_circle(px, w, h, cx, cy, rad + p(1.0) + p(6.0) * self.level, ACCENT, 0.28);
+                }
+                let fill = if down { ACCENT_PRESSED } else if hot { ACCENT_HOVER } else { ACCENT };
+                gfx::fill_circle(px, w, h, cx, cy, rad, fill, 1.0);
+            }
+            Mic::Transcribing => {
+                // Eight dots chasing round, brightest first.
+                let turn = (self.pulse_since.elapsed().as_millis() % 900) as f32 / 900.0;
+                let ring = rad * 0.55;
+                for i in 0..8 {
+                    let a = (i as f32 / 8.0 + turn) * std::f32::consts::TAU;
+                    let fade = 1.0 - i as f32 / 8.0;
+                    gfx::fill_circle(px, w, h, cx + ring * a.cos(), cy + ring * a.sin(), p(1.6), ACCENT, 0.25 + 0.75 * fade);
+                }
+            }
         }
     }
 
@@ -1132,11 +1338,14 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return LRESULT(0);
             }
             if vk == VK_ESCAPE.0 {
-                // While Foxy works (or waits for an answer), Esc stops him; otherwise it closes the chat.
-                if with(|p| p.busy).unwrap_or(false) {
-                    ui::emit(FaceEvent::StopRequested);
-                } else {
-                    hide(true);
+                // Esc cancels listening first; while Foxy works (or waits for an answer) it stops him; otherwise
+                // it closes the chat.
+                if !cancel_listening() {
+                    if with(|p| p.busy).unwrap_or(false) {
+                        ui::emit(FaceEvent::StopRequested);
+                    } else {
+                        hide(true);
+                    }
                 }
                 return LRESULT(0);
             }
@@ -1243,7 +1452,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
                 // The quick bar closes when the user clicks elsewhere; the full chat stays until closed.
-                let keep = with(|p| p.listening || p.card).unwrap_or(true);
+                let keep = with(|p| p.mic != Mic::Off || p.card).unwrap_or(true);
                 if !keep {
                     hide(false);
                 }
@@ -1287,6 +1496,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             .flatten();
             match clicked {
                 Some(Hot::Send) => submit(),
+                Some(Hot::Mic) => mic_click(),
                 Some(Hot::Stop) => ui::emit(FaceEvent::StopRequested),
                 Some(Hot::Settings) => ui::emit(FaceEvent::OpenSettings),
                 Some(Hot::Close) => hide(true),
@@ -1382,6 +1592,24 @@ mod tests {
         assert_eq!(parse_offset(" 3 , 9 "), Some((3, 9)));
         assert_eq!(parse_offset("x,1"), None);
         assert_eq!(parse_offset(""), None);
+    }
+
+    #[test]
+    fn voice_status_line() {
+        assert_eq!(status_text(Mic::Listening, UNTIL_CLICK, Some("old note")).as_deref(), Some(UNTIL_CLICK));
+        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, None).as_deref(), Some(TRANSCRIBING));
+        assert_eq!(status_text(Mic::Transcribing, UNTIL_CLICK, Some("Getting voice ready: 40%")).as_deref(), Some("Getting voice ready: 40%"));
+        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, Some("I didn't hear anything")).as_deref(), Some("I didn't hear anything"));
+        assert_eq!(status_text(Mic::Off, UNTIL_CLICK, None), None, "idle: the input gets the whole width");
+    }
+
+    #[test]
+    fn level_ring_follows_the_voice() {
+        assert_eq!(ring_share(0.0), 0.0);
+        assert_eq!(ring_share(-1.0), 0.0);
+        assert!(ring_share(0.02) > 0.25, "a quiet voice still moves it");
+        assert!(ring_share(0.05) < ring_share(0.1));
+        assert_eq!(ring_share(0.5), 1.0);
     }
 
     #[test]

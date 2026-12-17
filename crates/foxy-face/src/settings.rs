@@ -1,5 +1,6 @@
 //! The Settings window: model provider (the Claude API or any OpenAI-compatible endpoint), API key, model with
-//! auto-detected pick list, thinking effort, speech-to-text, fox size, theme, hotkey and full access.
+//! auto-detected pick list, thinking effort, offline voice and its shortcut, fox size, theme, hotkey and full
+//! access.
 //!
 //! Same look as the chat: Claude-desktop neutrals, Foxy orange as the only accent, one DIB painted per frame
 //! and real `EDIT` children for text (IME, clipboard, undo). A normal top-level window: drag it by the title,
@@ -39,7 +40,8 @@ use crate::assets::{self, Image};
 use crate::gfx::{self, RectF};
 use crate::theme::{self, ACCENT, ACCENT_HOVER, ACCENT_PRESSED, DANGER, ON_ACCENT, Theme};
 use crate::win::{self, Dib, Font, Monitor};
-use crate::{FaceEvent, FoxSize, ModelList, Settings, hotkey, ui};
+use crate::hotkey::Which;
+use crate::{FaceEvent, FoxSize, ModelList, Settings, VoiceEngine, hotkey, ui};
 
 // ---------------------------------------------------------------------------------------------------------------
 // Presets (pure)
@@ -63,15 +65,6 @@ pub(crate) const PROVIDERS: [Preset; 5] = [
 ];
 pub(crate) const CUSTOM: usize = PROVIDERS.len() - 1;
 
-/// Speech-to-text providers. Local runs on this PC with no key (FOXY_STT_BASE_URL=local, also the default).
-pub(crate) const VOICES: [Preset; 4] = [
-    Preset { name: "Local (offline)", base: foxy_core::LOCAL_STT, model: "" },
-    Preset { name: "Groq", base: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo" },
-    Preset { name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-4o-mini-transcribe" },
-    Preset { name: "Custom", base: "", model: "" },
-];
-const VOICE_CUSTOM: usize = VOICES.len() - 1;
-
 fn same_url(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.trim().trim_end_matches('/').to_ascii_lowercase();
     !a.trim().is_empty() && norm(a) == norm(b)
@@ -80,14 +73,6 @@ fn same_url(a: &str, b: &str) -> bool {
 /// Which chat preset a base URL belongs to (Custom if none).
 pub(crate) fn provider_of(base: &str) -> usize {
     PROVIDERS[..CUSTOM].iter().position(|p| same_url(base, p.base)).unwrap_or(CUSTOM)
-}
-
-/// Which voice preset a speech-to-text URL belongs to ("" and "local" are Local).
-pub(crate) fn voice_of(stt_base: &str) -> usize {
-    if stt_base.trim().is_empty() || foxy_core::is_local_stt(stt_base) {
-        return 0;
-    }
-    VOICES[1..VOICE_CUSTOM].iter().position(|p| same_url(stt_base, p.base)).map_or(VOICE_CUSTOM, |i| i + 1)
 }
 
 /// The Claude API (native Messages API, `x-api-key` auth) rather than an OpenAI-compatible endpoint.
@@ -165,6 +150,21 @@ pub(crate) fn mods_label(ctrl: bool, alt: bool, shift: bool, win: bool) -> Strin
         .join("+")
 }
 
+/// Why `voice` can't be the voice shortcut next to Foxy's `main` hotkey (both are labels or specs), if it can't.
+pub(crate) fn voice_hotkey_problem(main: &str, voice: &str) -> Option<&'static str> {
+    hotkey::same(main, voice).then_some("That is already Foxy's hotkey: pick another")
+}
+
+/// The offline engine's state as Settings › Voice shows it, and how it reads.
+pub(crate) fn engine_line(e: VoiceEngine) -> (String, Tone) {
+    match e {
+        VoiceEngine::Ready => ("✓ Installed on this PC".into(), Tone::Ok),
+        VoiceEngine::NotDownloaded { mb } => (format!("{mb} MB download on first use"), Tone::Muted),
+        VoiceEngine::Downloading { percent } => (format!("Downloading… {percent}%"), Tone::Ok),
+        VoiceEngine::Unknown => ("Checking…".into(), Tone::Muted),
+    }
+}
+
 /// A recorded key combination as a hotkey label ("Ctrl+Alt+F"), or why it can't be one.
 pub(crate) fn recorded_hotkey(ctrl: bool, alt: bool, shift: bool, win: bool, vk: u32) -> Result<String, &'static str> {
     if !(ctrl || alt || win) {
@@ -186,7 +186,6 @@ pub(crate) fn next_probe() -> u32 {
 /// The status line for a model list: "✓ 14 models · 230 ms", "no models listed", or the error.
 pub(crate) fn models_note(list: &ModelList) -> (String, Tone) {
     match &list.models {
-        Ok(m) if m.is_empty() && list.stt => ("No speech models listed: type one".into(), Tone::Muted),
         Ok(m) if m.is_empty() => (format!("✓ Connected in {} ms, no models listed", list.ms), Tone::Ok),
         Ok(m) => (format!("✓ {} model{} · {} ms", m.len(), if m.len() == 1 { "" } else { "s" }, list.ms), Tone::Ok),
         Err(e) => (e.clone(), Tone::Bad),
@@ -1122,10 +1121,7 @@ const TITLE_H: f64 = 56.0;
 const E_BASE: usize = 0;
 const E_KEY: usize = 1;
 const E_MODEL: usize = 2;
-const E_STT_BASE: usize = 3;
-const E_STT_KEY: usize = 4;
-const E_STT_MODEL: usize = 5;
-const PASSWORDS: [bool; 6] = [false, true, false, false, true, false];
+const PASSWORDS: [bool; 3] = [false, true, false];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -1139,17 +1135,17 @@ enum Hot {
     Close,
     Tab(Tab),
     Provider(usize),
-    Voice(usize),
     Effort(usize),
     Size(usize),
     Theme(usize),
     FullAccess,
-    /// Show/hide a key (false = chat, true = speech).
-    Reveal(bool),
-    /// Open the model list (false = chat, true = speech).
-    Drop(bool),
+    /// Show/hide the key.
+    Reveal,
+    /// Open the model list.
+    Drop,
     Row(usize),
     Hotkey,
+    VoiceHotkey,
     Test,
     Cancel,
     Save,
@@ -1157,7 +1153,6 @@ enum Hot {
 
 /// The open model list.
 struct DropList {
-    stt: bool,
     filter: String,
     sel: Option<usize>,
     first: usize,
@@ -1169,15 +1164,17 @@ struct Window {
     tab: Tab,
     s: Settings,
     provider: usize,
-    voice: usize,
-    reveal: [bool; 2],
-    found: [Vec<String>; 2],
-    notes: [Option<(String, Tone)>; 2],
+    reveal: bool,
+    found: Vec<String>,
+    note: Option<(String, Tone)>,
     probe: u32,
     probed: u64,
     drop: Option<DropList>,
     recording: Option<String>,
+    /// The recorder is for the voice shortcut (Voice tab), not Foxy's hotkey.
+    recording_voice: bool,
     hotkey_note: Option<(String, Tone)>,
+    voice_note: Option<(String, Tone)>,
     hover: Option<Hot>,
     pressed: Option<Hot>,
     items: Vec<Item<Hot>>,
@@ -1187,6 +1184,8 @@ struct Window {
 thread_local! {
     static STATE: RefCell<Option<Window>> = const { RefCell::new(None) };
     static COLORS: Cell<Colors> = const { Cell::new((0xFAF9F5, 0x30302E, 0)) };
+    /// The offline speech engine, as the app last reported it.
+    static ENGINE: Cell<VoiceEngine> = const { Cell::new(VoiceEngine::Unknown) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Window) -> R) -> Option<R> {
@@ -1202,15 +1201,16 @@ pub fn init() -> anyhow::Result<()> {
             tab: Tab::Model,
             s: Settings::default(),
             provider: 0,
-            voice: 0,
-            reveal: [false; 2],
-            found: [Vec::new(), Vec::new()],
-            notes: [None, None],
+            reveal: false,
+            found: Vec::new(),
+            note: None,
             probe: 0,
             probed: 0,
             drop: None,
             recording: None,
+            recording_voice: false,
             hotkey_note: None,
+            voice_note: None,
             hover: None,
             pressed: None,
             items: Vec::new(),
@@ -1251,12 +1251,23 @@ pub fn show(s: Settings) {
     }
 }
 
-/// The hotkey couldn't be registered: show Settings again on the General tab with the reason.
-pub fn hotkey_failed(e: &str) {
+/// A shortcut couldn't be registered: show Settings again on its tab (General, or Voice for the voice shortcut)
+/// with the reason.
+pub fn hotkey_failed(which: Which, e: &str) {
     let open = with(|w| {
-        w.tab = Tab::General;
-        w.s.hotkey = hotkey::current_label();
-        w.hotkey_note = Some((e.to_string(), Tone::Bad));
+        let note = Some((e.to_string(), Tone::Bad));
+        match which {
+            Which::Main => {
+                w.tab = Tab::General;
+                w.s.hotkey = hotkey::current_label(which);
+                w.hotkey_note = note;
+            }
+            Which::Voice => {
+                w.tab = Tab::Voice;
+                w.s.voice_hotkey = hotkey::current_label(which);
+                w.voice_note = note;
+            }
+        }
         if !w.visible {
             w.c.apply_theme(theme_for(&w.s.theme));
             w.c.show_centered(SIZE);
@@ -1270,16 +1281,41 @@ pub fn hotkey_failed(e: &str) {
     }
 }
 
+/// One of Foxy's registered shortcuts was pressed. Windows hands those to the hotkey, not to this window, so
+/// while the recorder waits for a key the press is recorded here instead. Returns true when it was used.
+pub fn hotkey_pressed(which: Which) -> bool {
+    with(|w| {
+        if w.recording.is_none() {
+            return false;
+        }
+        w.accept(Ok(hotkey::current_label(which)));
+        w.relayout();
+        true
+    })
+    .unwrap_or(false)
+}
+
 /// Models found at an endpoint (answer to a probe).
 pub fn models(list: &ModelList) {
     with(|w| {
         if !w.visible || list.id != w.probe {
             return;
         }
-        let k = usize::from(list.stt);
-        w.found[k] = list.models.clone().unwrap_or_default();
-        w.notes[k] = Some(models_note(list));
+        w.found = list.models.clone().unwrap_or_default();
+        w.note = Some(models_note(list));
         w.relayout();
+    });
+}
+
+/// The offline speech engine's state changed (installed, downloading…): Settings › Voice shows it.
+pub fn voice_engine(e: VoiceEngine) {
+    if ENGINE.with(|g| g.replace(e)) == e {
+        return;
+    }
+    with(|w| {
+        if w.visible && w.tab == Tab::Voice {
+            w.relayout();
+        }
     });
 }
 
@@ -1301,7 +1337,6 @@ fn close() {
         w.pressed = None;
         // Typed keys are not kept around once the window closes.
         set_text(w.c.edits[E_KEY], "");
-        set_text(w.c.edits[E_STT_KEY], "");
         // SAFETY: our own window.
         unsafe {
             let _ = ShowWindow(w.c.hwnd, SW_HIDE);
@@ -1329,26 +1364,19 @@ impl Window {
         set_text(e[E_BASE], &s.base_url);
         set_text(e[E_MODEL], &s.model);
         set_text(e[E_KEY], "");
-        set_text(e[E_STT_BASE], if foxy_core::is_local_stt(&s.stt_base_url) { "" } else { &s.stt_base_url });
-        set_text(e[E_STT_MODEL], &s.stt_model);
-        set_text(e[E_STT_KEY], "");
         set_cue(e[E_BASE], "https://…/v1");
         set_cue(e[E_MODEL], "Model id");
-        set_cue(e[E_STT_BASE], "https://…/v1");
-        set_cue(e[E_STT_MODEL], "whisper-large-v3-turbo");
         set_cue(e[E_KEY], if s.has_key { "•••••••• saved — type to replace" } else { "Paste your API key" });
-        set_cue(e[E_STT_KEY], if s.stt_has_key { "•••••••• saved — type to replace" } else { "Optional: uses the chat key" });
-        self.reveal = [false; 2];
+        self.reveal = false;
         reveal(e[E_KEY], false);
-        reveal(e[E_STT_KEY], false);
         self.provider = provider_of(&s.base_url);
-        self.voice = voice_of(&s.stt_base_url);
         self.tab = Tab::Model;
-        self.found = [Vec::new(), Vec::new()];
-        self.notes = [None, None];
+        self.found = Vec::new();
+        self.note = None;
         self.drop = None;
         self.recording = None;
         self.hotkey_note = None;
+        self.voice_note = None;
         self.probed = 0;
         self.s = s;
     }
@@ -1360,14 +1388,10 @@ impl Window {
     /// The window's values as Settings (typed keys included, once).
     fn collect(&self) -> Settings {
         let typed = |i: usize| Some(self.text(i)).filter(|k| !k.is_empty());
-        let local = self.voice == 0;
         Settings {
             base_url: self.text(E_BASE).trim_end_matches('/').to_string(),
             model: self.text(E_MODEL),
             new_key: typed(E_KEY),
-            stt_base_url: if local { foxy_core::LOCAL_STT.into() } else { self.text(E_STT_BASE).trim_end_matches('/').to_string() },
-            stt_model: self.text(E_STT_MODEL),
-            stt_new_key: if local { None } else { typed(E_STT_KEY) },
             ..self.s.clone()
         }
     }
@@ -1378,16 +1402,15 @@ impl Window {
         let bad_url = |u: &str| !(u.starts_with("https://") || u.starts_with("http://"));
         if bad_url(&s.base_url) {
             self.tab = Tab::Model;
-            self.notes[0] = Some(("Base URL must start with https://".into(), Tone::Bad));
+            self.note = Some(("Base URL must start with https://".into(), Tone::Bad));
             self.relayout();
             self.c.focus(E_BASE);
             return None;
         }
-        if self.voice != 0 && bad_url(&s.stt_base_url) {
+        if let Some(why) = voice_hotkey_problem(&s.hotkey, &s.voice_hotkey) {
             self.tab = Tab::Voice;
-            self.notes[1] = Some(("Base URL must start with https://".into(), Tone::Bad));
+            self.voice_note = Some((why.into(), Tone::Bad));
             self.relayout();
-            self.c.focus(E_STT_BASE);
             return None;
         }
         Some(s)
@@ -1397,14 +1420,13 @@ impl Window {
     fn start_probe(&mut self) {
         let s = self.collect();
         if !s.has_key && s.new_key.is_none() {
-            self.notes[0] = Some(("Add an API key to see the models".into(), Tone::Muted));
+            self.note = Some(("Add an API key to see the models".into(), Tone::Muted));
             self.relayout();
             return;
         }
         self.probe = next_probe();
         self.probed = signature(&s);
-        let busy = Some(("Checking…".to_string(), Tone::Muted));
-        self.notes = [busy.clone(), busy];
+        self.note = Some(("Checking…".to_string(), Tone::Muted));
         ui::emit(FaceEvent::ProbeModels { id: self.probe, settings: s });
         self.relayout();
     }
@@ -1424,7 +1446,7 @@ impl Window {
             set_text(self.c.edits[E_BASE], p.base);
             set_text(self.c.edits[E_MODEL], p.model);
             self.s.effort.clear();
-            self.found[0].clear();
+            self.found.clear();
             self.start_probe();
         } else {
             self.c.focus(E_BASE);
@@ -1432,33 +1454,14 @@ impl Window {
         self.relayout();
     }
 
-    fn pick_voice(&mut self, i: usize) {
-        self.voice = i;
-        let p = VOICES[i];
-        match i {
-            0 | VOICE_CUSTOM => {}
-            _ => {
-                set_text(self.c.edits[E_STT_BASE], p.base);
-                set_text(self.c.edits[E_STT_MODEL], p.model);
-            }
-        }
-        self.found[1].clear();
-        self.relayout();
-        if i == VOICE_CUSTOM {
-            self.c.focus(E_STT_BASE);
-        } else {
-            self.probe_if_changed();
-        }
-    }
-
     fn rows(&self) -> Vec<String> {
-        self.drop.as_ref().map(|d| filter_models(&self.found[usize::from(d.stt)], &d.filter)).unwrap_or_default()
+        self.drop.as_ref().map(|d| filter_models(&self.found, &d.filter)).unwrap_or_default()
     }
 
-    fn open_drop(&mut self, stt: bool, filter: String) {
-        let current = self.text(if stt { E_STT_MODEL } else { E_MODEL });
-        let mut d = DropList { stt, filter, sel: None, first: 0 };
-        let rows = filter_models(&self.found[usize::from(stt)], &d.filter);
+    fn open_drop(&mut self, filter: String) {
+        let current = self.text(E_MODEL);
+        let mut d = DropList { filter, sel: None, first: 0 };
+        let rows = filter_models(&self.found, &d.filter);
         d.sel = rows.iter().position(|m| *m == current).or(if d.filter.is_empty() { None } else { Some(0) });
         if rows.is_empty() {
             d.sel = None;
@@ -1466,7 +1469,7 @@ impl Window {
         self.drop = Some(d);
         self.relayout();
         self.keep_sel_visible();
-        self.c.focus(if stt { E_STT_MODEL } else { E_MODEL });
+        self.c.focus(E_MODEL);
     }
 
     fn close_drop(&mut self) {
@@ -1477,8 +1480,8 @@ impl Window {
 
     fn pick_row(&mut self, i: usize) {
         let rows = self.rows();
-        if let (Some(m), Some(d)) = (rows.get(i), self.drop.as_ref()) {
-            let e = self.c.edits[if d.stt { E_STT_MODEL } else { E_MODEL }];
+        if let (Some(m), true) = (rows.get(i), self.drop.is_some()) {
+            let e = self.c.edits[E_MODEL];
             set_text(e, m);
             // SAFETY: caret to the end of our own EDIT.
             unsafe { SendMessageW(e, EM_SETSEL, Some(WPARAM(m.len())), Some(LPARAM(m.len() as isize))) };
@@ -1533,8 +1536,8 @@ impl Window {
 
     fn relayout(&mut self) {
         self.items = self.layout();
-        let drop_edit = self.drop.as_ref().map(|d| if d.stt { E_STT_MODEL } else { E_MODEL });
-        self.c.sync_edits(&self.items, |i| drop_edit.is_some_and(|d| d != i));
+        let dropping = self.drop.is_some();
+        self.c.sync_edits(&self.items, |i| dropping && i != E_MODEL);
         self.c.invalidate();
     }
 
@@ -1581,7 +1584,7 @@ impl Window {
         let cancel = rect(save.left - p(8.0) - p(88.0), by, save.left - p(8.0), by + bh);
         items.push(Item::Button { r: cancel, s: "Cancel".into(), style: Btn::Secondary, enabled: true, hot: Hot::Cancel });
         items.push(Item::Button { r: save, s: "Save".into(), style: Btn::Primary, enabled: true, hot: Hot::Save });
-        if self.tab != Tab::General {
+        if self.tab == Tab::Model {
             let tw = self.c.text_w(F::Semi, "Test connection") + p(28.0);
             items.push(Item::Button { r: rect(x0, by, x0 + tw, by + bh), s: "Test connection".into(), style: Btn::Secondary, enabled: true, hot: Hot::Test });
         }
@@ -1591,8 +1594,8 @@ impl Window {
         items
     }
 
-    fn note(&self, k: usize) -> Option<(String, u32)> {
-        self.notes[k].as_ref().map(|(s, tone)| (s.clone(), tone.color(&self.c.theme)))
+    fn note(&self) -> Option<(String, u32)> {
+        self.note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&self.c.theme)))
     }
 
     fn layout_model(&self, items: &mut Vec<Item<Hot>>, y: i32) {
@@ -1611,11 +1614,11 @@ impl Window {
         items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_BASE, button: None });
         let y = y + p(72.0);
         self.label_row(items, y, "API key", None);
-        let word = if self.reveal[0] { "Hide" } else { "Show" };
-        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_KEY, button: Some((Glyph::Word(word), Hot::Reveal(false))) });
+        let word = if self.reveal { "Hide" } else { "Show" };
+        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_KEY, button: Some((Glyph::Word(word), Hot::Reveal)) });
         let y = y + p(72.0);
-        self.label_row(items, y, "Model", self.note(0));
-        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_MODEL, button: Some((Glyph::Chevron, Hot::Drop(false))) });
+        self.label_row(items, y, "Model", self.note());
+        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_MODEL, button: Some((Glyph::Chevron, Hot::Drop)) });
         let y = y + p(72.0);
         self.label_row(items, y, "Thinking effort", None);
         items.extend(self.c.chips(x0, y + p(22.0), &["Low", "Medium", "High"], effort_index(&self.s.effort, &base), Hot::Effort));
@@ -1629,32 +1632,37 @@ impl Window {
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
-        let fh = p(38.0);
-        self.label_row(items, y, "Speech-to-text provider", None);
-        let names: Vec<&str> = VOICES.iter().map(|p| p.name).collect();
-        items.extend(self.c.chips(x0, y + p(22.0), &names, self.voice, Hot::Voice));
+        // What it is and where it stands, in one panel.
+        let (state, tone) = engine_line(ENGINE.with(Cell::get));
+        self.label_row(items, y, "Offline voice", Some((state, if tone == Tone::Ok { ACCENT_TEXT } else { tone.color(&t) })));
+        let panel = rect(x0, y + p(26.0), x1, y + p(136.0));
+        items.push(Item::Panel { r: panel });
+        let what = "Speech recognition runs offline on this PC — free and private. English, French, German, Spanish; \
+                    the language is detected automatically.";
+        items.push(Item::Para { r: rect(panel.left + p(16.0), panel.top + p(14.0), panel.right - p(16.0), panel.top + p(66.0)), s: what.into(), font: F::Label, color: t.text });
+        let model = "NVIDIA FastConformer · nothing you say leaves this PC";
+        items.push(Item::Text { r: rect(panel.left + p(16.0), panel.bottom - p(32.0), panel.right - p(16.0), panel.bottom - p(10.0)), s: model.into(), font: F::Small, color: t.muted, align: DT_LEFT });
+        // The voice shortcut, recorded like the main hotkey.
+        let y = panel.bottom + p(22.0);
+        let note = self.voice_note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&t)));
+        self.label_row(items, y, "Voice shortcut", note);
+        let (s, active) = match &self.recording {
+            Some(partial) if self.recording_voice && partial.is_empty() => ("Press a shortcut… (Esc cancels)".to_string(), true),
+            Some(partial) if self.recording_voice => (format!("{partial}+…"), true),
+            _ if self.s.voice_hotkey.is_empty() => ("Click, then press a shortcut".to_string(), false),
+            _ => (self.s.voice_hotkey.clone(), false),
+        };
+        items.push(Item::Pick { r: rect(x0, y + p(22.0), x1, y + p(60.0)), s, active, hot: Hot::VoiceHotkey });
         let y = y + p(70.0);
-        if self.voice == 0 {
-            let msg = "Free and private: your voice is turned into text on this PC, with no key and no internet. \
-                       English, French, German and Spanish, with punctuation.";
-            items.push(Item::Para { r: rect(x0, y, x1, y + p(60.0)), s: msg.into(), font: F::Label, color: t.secondary });
-            let hint = "Hold the hotkey to talk and let go to send.";
-            items.push(Item::Para { r: rect(x0, y + p(72.0), x1, y + p(112.0)), s: hint.into(), font: F::Small, color: t.muted });
-            return;
-        } else {
-            self.label_row(items, y, "Base URL", None);
-            items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_STT_BASE, button: None });
-            let y = y + p(72.0);
-            self.label_row(items, y, "API key", Some(("optional".into(), t.muted)));
-            let word = if self.reveal[1] { "Hide" } else { "Show" };
-            items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_STT_KEY, button: Some((Glyph::Word(word), Hot::Reveal(true))) });
+        let rows = [("Hold", "Talk, and let go to send"), ("Tap", "Talk hands-free: a pause or a second tap sends")];
+        for (i, (k, what)) in rows.iter().enumerate() {
+            let ry = y + i as i32 * p(24.0);
+            items.push(Item::Text { r: rect(x0, ry, x0 + p(56.0), ry + p(22.0)), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });
+            items.push(Item::Text { r: rect(x0 + p(56.0), ry, x1, ry + p(22.0)), s: what.to_string(), font: F::Label, color: t.secondary, align: DT_LEFT });
         }
-        let y = y + p(144.0);
-        self.label_row(items, y, "Model", self.note(1));
-        items.push(Item::Field { r: rect(x0, y + p(22.0), x1, y + p(22.0) + fh), edit: E_STT_MODEL, button: Some((Glyph::Chevron, Hot::Drop(true))) });
-        let y = y + p(72.0);
-        let hint = "Hold the hotkey to talk and let go to send. Groq's whisper-large-v3-turbo is fast and cheap.";
-        items.push(Item::Para { r: rect(x0, y, x1, y + p(40.0)), s: hint.into(), font: F::Small, color: t.muted });
+        let main = if self.s.hotkey.is_empty() { "Foxy's hotkey".to_string() } else { self.s.hotkey.clone() };
+        let more = format!("Holding {main} talks too, and so does the mic button next to Send in the chat. Esc cancels.");
+        items.push(Item::Para { r: rect(x0, y + p(60.0), x1, y + p(100.0)), s: more, font: F::Small, color: t.muted });
     }
 
     fn layout_general(&self, items: &mut Vec<Item<Hot>>, y: i32) {
@@ -1691,9 +1699,8 @@ impl Window {
     /// The model list under (or above) its field, filling the space it has.
     fn list_item(&self, items: &[Item<Hot>], footer: i32) -> Option<Item<Hot>> {
         let d = self.drop.as_ref()?;
-        let edit = if d.stt { E_STT_MODEL } else { E_MODEL };
         let field = items.iter().find_map(|it| match it {
-            Item::Field { r, edit: e, .. } if *e == edit => Some(*r),
+            Item::Field { r, edit: e, .. } if *e == E_MODEL => Some(*r),
             _ => None,
         })?;
         let p = |x: f64| self.c.px(x);
@@ -1708,7 +1715,7 @@ impl Window {
             let hgt = want.min(above);
             rect(field.left, field.top - p(4.0) - hgt, field.right, field.top - p(4.0))
         };
-        let empty = if self.found[usize::from(d.stt)].is_empty() {
+        let empty = if self.found.is_empty() {
             "No models listed yet. Check the key, then press Test connection. You can also type a model id."
         } else {
             "No model matches. Keep typing to use it anyway."
@@ -1726,7 +1733,6 @@ impl Window {
                 self.relayout();
             }
             Hot::Provider(i) => self.pick_provider(i),
-            Hot::Voice(i) => self.pick_voice(i),
             Hot::Effort(i) => {
                 self.s.effort = EFFORTS[i].into();
                 self.relayout();
@@ -1746,22 +1752,26 @@ impl Window {
                 self.s.full_access = !self.s.full_access;
                 self.relayout();
             }
-            Hot::Reveal(stt) => {
-                let k = usize::from(stt);
-                self.reveal[k] = !self.reveal[k];
-                reveal(self.c.edits[if stt { E_STT_KEY } else { E_KEY }], self.reveal[k]);
+            Hot::Reveal => {
+                self.reveal = !self.reveal;
+                reveal(self.c.edits[E_KEY], self.reveal);
                 self.relayout();
             }
-            Hot::Drop(stt) => {
-                if self.drop.as_ref().is_some_and(|d| d.stt == stt) {
+            Hot::Drop => {
+                if self.drop.is_some() {
                     self.close_drop();
                 } else {
-                    self.open_drop(stt, String::new());
+                    self.open_drop(String::new());
                 }
             }
-            Hot::Hotkey => {
+            Hot::Hotkey | Hot::VoiceHotkey => {
                 self.recording = Some(String::new());
-                self.hotkey_note = None;
+                self.recording_voice = hot == Hot::VoiceHotkey;
+                if self.recording_voice {
+                    self.voice_note = None;
+                } else {
+                    self.hotkey_note = None;
+                }
                 // SAFETY: keys go to our own window while recording.
                 unsafe {
                     let _ = SetFocus(Some(self.c.hwnd));
@@ -1787,22 +1797,40 @@ impl Window {
         } else if vk == VK_ESCAPE.0 as u32 && !(ctrl || alt || shift || winkey) {
             self.recording = None;
         } else {
-            match recorded_hotkey(ctrl, alt, shift, winkey, vk) {
-                Ok(label) => {
-                    self.recording = None;
-                    self.hotkey_note = (label != hotkey::current_label()).then(|| ("Applies when you press Save".to_string(), Tone::Muted));
-                    self.s.hotkey = label;
-                }
-                Err(why) => self.hotkey_note = Some((why.to_string(), Tone::Bad)),
-            }
+            self.accept(recorded_hotkey(ctrl, alt, shift, winkey, vk));
         }
         self.relayout();
         true
     }
 
+    /// A shortcut recorded for the hotkey being recorded (or why it can't be one): keep it unless it is the other
+    /// shortcut, and say whether Save is still needed.
+    fn accept(&mut self, recorded: Result<String, &'static str>) {
+        let voice = self.recording_voice;
+        let (which, other) = if voice { (Which::Voice, &self.s.hotkey) } else { (Which::Main, &self.s.voice_hotkey) };
+        let result = recorded.and_then(|label| {
+            let clash = if voice { voice_hotkey_problem(other, &label) } else { voice_hotkey_problem(&label, other) };
+            match clash {
+                Some(why) if voice => Err(why),
+                Some(_) => Err("That is already the voice shortcut: pick another"),
+                None => Ok(label),
+            }
+        });
+        let note = match result {
+            Ok(label) => {
+                self.recording = None;
+                let note = (label != hotkey::current_label(which)).then(|| ("Applies when you press Save".to_string(), Tone::Muted));
+                *if voice { &mut self.s.voice_hotkey } else { &mut self.s.hotkey } = label;
+                note
+            }
+            Err(why) => Some((why.to_string(), Tone::Bad)),
+        };
+        *if voice { &mut self.voice_note } else { &mut self.hotkey_note } = note;
+    }
+
     /// Enter, Esc, Tab, Up or Down from an EDIT. Returns true when handled.
     fn form_key(&mut self, vk: u16, edit: Option<usize>) -> Option<Action> {
-        let model_edit = edit.is_some_and(|e| e == E_MODEL || e == E_STT_MODEL);
+        let model_edit = edit == Some(E_MODEL);
         if vk == VK_RETURN.0 {
             if let Some(d) = self.drop.as_ref() {
                 if let Some(s) = d.sel {
@@ -1823,15 +1851,14 @@ impl Window {
         }
         if vk == VK_TAB.0 {
             self.close_drop();
-            if edit.is_some_and(|e| [E_BASE, E_KEY, E_STT_BASE, E_STT_KEY].contains(&e)) {
+            if edit.is_some_and(|e| [E_BASE, E_KEY].contains(&e)) {
                 self.probe_if_changed();
             }
             return Some(self.c.next_edit(edit, key_down(VK_SHIFT)).map_or(Action::None, |n| Action::Focus(self.c.edits[n])));
         }
         if model_edit && (vk == VK_DOWN.0 || vk == VK_UP.0) {
-            let stt = edit == Some(E_STT_MODEL);
             if self.drop.is_none() {
-                self.open_drop(stt, String::new());
+                self.open_drop(String::new());
             } else {
                 self.move_sel(if vk == VK_DOWN.0 { 1 } else { -1 });
             }
@@ -1842,19 +1869,18 @@ impl Window {
 
     /// EN_CHANGE from EDIT `i`.
     fn changed(&mut self, i: usize) {
-        if i == E_MODEL || i == E_STT_MODEL {
-            let stt = i == E_STT_MODEL;
-            if !self.found[usize::from(stt)].is_empty() {
+        if i == E_MODEL {
+            if !self.found.is_empty() {
                 let filter = self.text(i);
-                let any = !filter_models(&self.found[usize::from(stt)], &filter).is_empty();
+                let any = !filter_models(&self.found, &filter).is_empty();
                 match self.drop.as_mut() {
-                    Some(d) if d.stt == stt => {
+                    Some(d) => {
                         d.filter = filter;
                         d.first = 0;
                         d.sel = any.then_some(0);
                         self.relayout();
                     }
-                    _ => self.open_drop(stt, filter),
+                    None => self.open_drop(filter),
                 }
             }
         } else if i == E_BASE {
@@ -1862,10 +1888,6 @@ impl Window {
             if p != CUSTOM || self.provider != CUSTOM {
                 self.provider = p;
             }
-            self.relayout();
-        } else if i == E_STT_BASE {
-            let v = voice_of(&self.text(E_STT_BASE));
-            self.voice = if v == 0 { VOICE_CUSTOM } else { v };
             self.relayout();
         }
     }
@@ -1893,7 +1915,7 @@ fn act(a: Option<Action>) {
 /// A fingerprint of the endpoints and typed keys, to probe again only when one changed (never stored as text).
 fn signature(s: &Settings) -> u64 {
     let mut h = DefaultHasher::new();
-    (&s.base_url, &s.new_key, &s.stt_base_url, &s.stt_new_key).hash(&mut h);
+    (&s.base_url, &s.new_key).hash(&mut h);
     h.finish()
 }
 
@@ -1940,7 +1962,7 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                 }
                 EN_KILLFOCUS => {
                     with(|w| {
-                        if [E_BASE, E_KEY, E_STT_BASE, E_STT_KEY].contains(&id) && w.visible {
+                        if [E_BASE, E_KEY].contains(&id) && w.visible {
                             w.probe_if_changed();
                         }
                         w.c.invalidate();
@@ -2007,10 +2029,10 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let (x, y) = client_cursor(hwnd);
             let focus = with(|w| {
                 let h = w.c.hit(&w.items, x, y);
-                if w.drop.is_some() && !matches!(h, Some(Hot::Row(_) | Hot::Drop(_))) && !w.c.on_list(&w.items, x, y) {
+                if w.drop.is_some() && !matches!(h, Some(Hot::Row(_) | Hot::Drop)) && !w.c.on_list(&w.items, x, y) {
                     w.close_drop();
                 }
-                if w.recording.is_some() && h != Some(Hot::Hotkey) {
+                if w.recording.is_some() && !matches!(h, Some(Hot::Hotkey | Hot::VoiceHotkey)) {
                     w.recording = None;
                     w.relayout();
                 }
@@ -2090,12 +2112,6 @@ mod tests {
         assert_eq!(provider_of("https://api.aquadevs.com/v1"), CUSTOM);
         assert_eq!(provider_of(""), CUSTOM);
         assert_eq!(PROVIDERS[0].model, "claude-haiku-5-5");
-        assert_eq!(voice_of(""), 0);
-        assert_eq!(voice_of("local"), 0);
-        assert_eq!(VOICES[0].base, foxy_core::LOCAL_STT);
-        assert_eq!(voice_of("https://api.groq.com/openai/v1/"), 1);
-        assert_eq!(voice_of("https://api.openai.com/v1"), 2);
-        assert_eq!(voice_of("http://localhost:8000/v1"), VOICE_CUSTOM);
     }
 
     #[test]
@@ -2133,12 +2149,29 @@ mod tests {
 
     #[test]
     fn notes_for_model_lists() {
-        let ok = ModelList { id: 1, stt: false, models: Ok(vec!["a".into(), "b".into()]), ms: 120 };
+        let ok = ModelList { id: 1, models: Ok(vec!["a".into(), "b".into()]), ms: 120 };
         assert_eq!(models_note(&ok), ("✓ 2 models · 120 ms".into(), Tone::Ok));
-        let none = ModelList { id: 1, stt: true, models: Ok(vec![]), ms: 5 };
-        assert_eq!(models_note(&none).1, Tone::Muted);
-        let bad = ModelList { id: 1, stt: false, models: Err("HTTP 401: invalid key".into()), ms: 5 };
+        let none = ModelList { id: 1, models: Ok(vec![]), ms: 5 };
+        assert_eq!(models_note(&none), ("✓ Connected in 5 ms, no models listed".into(), Tone::Ok));
+        let bad = ModelList { id: 1, models: Err("HTTP 401: invalid key".into()), ms: 5 };
         assert_eq!(models_note(&bad), ("HTTP 401: invalid key".into(), Tone::Bad));
+    }
+
+    #[test]
+    fn voice_shortcut_must_differ_from_the_hotkey() {
+        assert!(voice_hotkey_problem("Shift+Win+F", "Ctrl+Alt+Space").is_none());
+        assert!(voice_hotkey_problem("Ctrl+Alt+Space", "ctrl+alt+space").is_some());
+        assert!(voice_hotkey_problem("Win+Shift+F", "Shift+Win+F").is_some(), "same keys in another order");
+        assert!(voice_hotkey_problem("", "").is_none(), "unset shortcuts fall back to different defaults");
+        assert_eq!(recorded_hotkey(true, true, false, false, 0x20), Ok("Ctrl+Alt+Space".into()));
+    }
+
+    #[test]
+    fn voice_engine_lines() {
+        assert_eq!(engine_line(VoiceEngine::Ready).1, Tone::Ok);
+        assert_eq!(engine_line(VoiceEngine::NotDownloaded { mb: 115 }).0, "115 MB download on first use");
+        assert_eq!(engine_line(VoiceEngine::Downloading { percent: 40 }).0, "Downloading… 40%");
+        assert_eq!(engine_line(VoiceEngine::Unknown).1, Tone::Muted);
     }
 
     #[test]

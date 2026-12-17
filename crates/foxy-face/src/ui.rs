@@ -1,4 +1,4 @@
-//! The UI thread: a hidden main window that receives commands, the hotkey, tray callbacks and the
+//! The UI thread: a hidden main window that receives commands, the hotkeys, tray callbacks and the
 //! animation timer, and routes them to the other modules.
 //!
 //! Every module keeps its state in a thread-local `RefCell` and only borrows it briefly. Window procedures
@@ -26,6 +26,7 @@ pub const WM_FACE_TRAY: u32 = WM_APP + 2;
 
 const TIMER_ANIM: usize = 1;
 pub const TIMER_HOTKEY: usize = 2;
+pub const TIMER_VOICE_KEY: usize = 3;
 /// ~60 fps; Windows rounds timers to its tick anyway, and frames are computed from elapsed time.
 const FRAME_MS: u32 = 15;
 
@@ -146,8 +147,8 @@ fn setup() -> anyhow::Result<HWND> {
     popup::init()?;
     settings::init()?;
     onboarding::init()?;
-    let label = hotkey::register(hwnd);
-    tray::init(hwnd, &label);
+    hotkey::register_all(hwnd);
+    tray::init(hwnd);
     Ok(hwnd)
 }
 
@@ -181,8 +182,11 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::CancelApproval(id) => card::cancel(id),
         FaceCmd::ShowPopup => popup::show(false),
         FaceCmd::HidePopup => popup::hide(false),
-        FaceCmd::Listening(on) => popup::set_listening(on),
+        FaceCmd::Mic(m) => popup::set_mic(m),
+        FaceCmd::MicNote(note) => popup::set_note(&note),
+        FaceCmd::VoiceEngine(e) => settings::voice_engine(e),
         FaceCmd::SetInput(text) => popup::set_input(&text),
+        FaceCmd::SendInput => popup::send_input(),
         FaceCmd::Log(line) => {
             cursor::on_log(&line);
             popup::log(&line);
@@ -202,7 +206,8 @@ fn handle(cmd: FaceCmd) {
             settings::models(&list);
             onboarding::models(&list);
         }
-        FaceCmd::SetHotkey(spec) => set_hotkey(&spec),
+        FaceCmd::SetHotkey(spec) => set_hotkey(hotkey::Which::Main, &spec),
+        FaceCmd::SetVoiceHotkey(spec) => set_hotkey(hotkey::Which::Voice, &spec),
         FaceCmd::Restyle => popup::restyle(),
         FaceCmd::ShowWelcome(s) => onboarding::show(s),
         FaceCmd::Quit => quit(),
@@ -210,11 +215,11 @@ fn handle(cmd: FaceCmd) {
     sync_anchor();
 }
 
-/// Register a new global hotkey; the tray tooltip follows, and Settings shows why if the combo is taken.
-fn set_hotkey(spec: &str) {
-    match hotkey::set(main_hwnd(), spec) {
-        Ok(label) => tray::set_hotkey(&label),
-        Err(e) => settings::hotkey_failed(&e),
+/// Register a new global shortcut; the tray tooltip follows, and Settings shows why if the combo is taken.
+fn set_hotkey(which: hotkey::Which, spec: &str) {
+    match hotkey::set(main_hwnd(), which, spec) {
+        Ok(_) => tray::refresh(),
+        Err(e) => settings::hotkey_failed(which, &e),
     }
 }
 
@@ -236,7 +241,7 @@ pub fn quit() {
     }
     card::deny_all();
     tray::remove();
-    hotkey::unregister(main_hwnd());
+    hotkey::unregister_all(main_hwnd());
     overlay::destroy();
     bubble::destroy();
     card::destroy();
@@ -272,11 +277,19 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_HOTKEY => {
-            hotkey::poll(hwnd);
+            hotkey::poll(hwnd, hotkey::Which::Main);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_VOICE_KEY => {
+            hotkey::poll(hwnd, hotkey::Which::Voice);
             LRESULT(0)
         }
         WM_HOTKEY => {
-            hotkey::pressed(hwnd);
+            if let Some(which) = hotkey::Which::from_id(wp.0)
+                && !settings::hotkey_pressed(which)
+            {
+                hotkey::pressed(hwnd, which);
+            }
             LRESULT(0)
         }
         WM_FACE_TRAY => {

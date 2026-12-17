@@ -1,5 +1,5 @@
 //! The tray icon: Foxy's peeking head. Left click toggles the popup; right click opens Open / Settings… / Stop /
-//! Quit. The tooltip names the hotkey and what tapping, double-tapping and holding it do.
+//! Quit. The tooltip names the hotkey, what tapping, double-tapping and holding it do, and the voice shortcut.
 
 use std::cell::RefCell;
 
@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use crate::hotkey::{self, Which};
 use crate::{FaceEvent, assets, cursor, popup, ui, win};
 
 const ID: u32 = 1;
@@ -63,35 +64,42 @@ fn add(hwnd: HWND, t: &mut Tray) {
     }
 }
 
-/// Add the tray icon; `hotkey` is the label of the registered hotkey (empty if none).
-pub fn init(hwnd: HWND, hotkey: &str) {
+/// Add the tray icon (after the shortcuts are registered: its tooltip names them).
+pub fn init(hwnd: HWND) {
     // SAFETY: plain queries.
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) }.max(16);
     let icon = assets::icon(size)
         .and_then(|img| cursor::make_icon(&img, None))
         .unwrap_or_default();
-    let mut t = Tray { icon, tip: tooltip(hotkey), hotkey: hotkey.to_string(), added: false };
+    let (main, voice) = (hotkey::current_label(Which::Main), hotkey::current_label(Which::Voice));
+    let mut t = Tray { icon, tip: tooltip(&main, &voice), hotkey: main, added: false };
     add(hwnd, &mut t);
     STATE.with(|s| *s.borrow_mut() = Some(t));
 }
 
-/// The tooltip: the hotkey and its three gestures (Windows cuts tooltips at 127 characters).
-fn tooltip(hotkey: &str) -> String {
-    if hotkey.is_empty() {
+/// The tooltip: the hotkey and its three gestures, then the voice shortcut (Windows cuts tooltips at 127
+/// characters).
+fn tooltip(hotkey: &str, voice: &str) -> String {
+    let mut tip = if hotkey.is_empty() {
         "Foxy — click to chat".to_string()
     } else {
         format!("Foxy — {hotkey}: tap = quick bar, double-tap = full chat, hold = talk")
+    };
+    if !voice.is_empty() {
+        tip.push_str(&format!(" · {voice} = voice"));
     }
+    tip
 }
 
-/// The hotkey changed (Settings): update the tooltip and the menu.
-pub fn set_hotkey(hotkey: &str) {
+/// A shortcut changed (Settings): update the tooltip and the menu.
+pub fn refresh() {
+    let (main, voice) = (hotkey::current_label(Which::Main), hotkey::current_label(Which::Voice));
     STATE.with(|s| {
         if let Ok(mut s) = s.try_borrow_mut()
             && let Some(t) = s.as_mut()
         {
-            t.hotkey = hotkey.to_string();
-            t.tip = tooltip(hotkey);
+            t.tip = tooltip(&main, &voice);
+            t.hotkey = main;
             if t.added {
                 let nid = data(ui::main_hwnd(), t);
                 // SAFETY: nid is fully initialised for our own icon.
@@ -172,5 +180,19 @@ fn menu(hwnd: HWND) {
         CMD_STOP => ui::emit(FaceEvent::StopRequested),
         CMD_QUIT => ui::quit(),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_names_both_shortcuts_and_fits() {
+        let t = tooltip("Shift+Win+F", "Ctrl+Alt+Space");
+        assert!(t.contains("Shift+Win+F: tap") && t.ends_with("Ctrl+Alt+Space = voice"), "{t}");
+        assert!(t.encode_utf16().count() <= 127, "Windows cuts tooltips at 127 characters: {}", t.len());
+        assert_eq!(tooltip("", ""), "Foxy — click to chat");
+        assert!(!tooltip("Ctrl+Alt+F", "").contains("voice"));
     }
 }

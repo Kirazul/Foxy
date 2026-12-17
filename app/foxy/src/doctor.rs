@@ -47,11 +47,6 @@ pub fn run() -> Result<i32> {
                 models::Kind::OpenAi => "OpenAI-compatible",
             };
             line(true, "model key", &format!("found, model {} at {} ({kind})", cfg.model, cfg.base_url));
-            if cfg.stt_is_local() {
-                all &= local_voice();
-            } else {
-                line(true, "voice (speech-to-text)", &format!("{} at {}", cfg.stt_model, cfg.stt_base_url));
-            }
             match models::list(&cfg.base_url, &cfg.api_key) {
                 Ok((ids, ms)) => {
                     let listed = ids.contains(&cfg.model);
@@ -63,9 +58,7 @@ pub fn run() -> Result<i32> {
         }
     }
 
-    if crate::config::model().is_none() {
-        all &= local_voice(); // voice defaults to offline, which needs no key
-    }
+    all &= local_voice(); // offline: needs no key
 
     // Screen reading.
     match foxy_eyes::Eyes::new() {
