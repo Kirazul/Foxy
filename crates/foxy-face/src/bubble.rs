@@ -38,6 +38,10 @@ struct Layout {
     shadow: (f32, f32),
     /// The tail pointing at Foxy: base centre, outward direction, half width, length.
     tail: ((f32, f32), (f32, f32), f32, f32),
+    /// Shadow, border, body and tail: painted once per layout, so a typing frame only draws text.
+    base: Option<Vec<u32>>,
+    /// What the window shows now (characters, opacity), so a tick that changes neither draws nothing.
+    shown: Option<(usize, u8)>,
 }
 
 struct Bubble {
@@ -245,57 +249,50 @@ impl Bubble {
             pad,
             shadow: (px(3.0) as f32, px(12.0) as f32),
             tail: (base, dir, px(7.0) as f32, px(7.0) as f32),
+            base: None,
+            shown: None,
         })
     }
 
     fn render(&mut self) {
-        let Some(l) = self.layout.as_ref() else { return };
+        let started = Instant::now();
+        let opacity = self.opacity();
+        let Some(l) = self.layout.as_mut() else { return };
         let total = l.wrapped.chars();
         let chars = match self.typing_since {
             Some(t0) => ((t0.elapsed().as_secs_f64() * 1000.0 / TYPE_MS) as usize + 1).min(total),
             None => total,
         };
         self.shown_chars = chars;
-        let opacity = self.opacity();
         if self.dib.as_ref().is_none_or(|d| d.w != l.win.w || d.h != l.win.h) {
             self.dib = Dib::new(l.win.w, l.win.h);
+            l.shown = None;
         }
         let Some(dib) = self.dib.as_mut() else { return };
-        let (w, h) = (dib.w, dib.h);
-        let px = dib.px();
-        px.fill(0);
-        gfx::shadow(px, w, h, l.body, l.radius, l.shadow.0, l.shadow.1, 0x000000, 0.18);
-        let ((bx, by), (dx, dy), hw, len) = l.tail;
-        let tri = |inset: f32| {
-            // Base pushed into the body, tip pulled back by the border width.
-            let (cx, cy) = (bx - dx * 2.0, by - dy * 2.0);
-            let (tx, ty) = (-dy, dx);
-            let k = hw - inset;
-            vec![
-                (cx + tx * k, cy + ty * k),
-                (bx + dx * (len - inset * 1.4), by + dy * (len - inset * 1.4)),
-                (cx - tx * k, cy - ty * k),
-            ]
-        };
-        gfx::fill_round_rect(px, w, h, l.body, l.radius, BORDER, 1.0);
-        gfx::fill_polygon(px, w, h, &tri(0.0), BORDER, 1.0);
-        let inner = RectF::new(l.body.x + 1.0, l.body.y + 1.0, l.body.w - 2.0, l.body.h - 2.0);
-        gfx::fill_round_rect(px, w, h, inner, l.radius - 1.0, BG, 1.0);
-        gfx::fill_polygon(px, w, h, &tri(1.0), BG, 1.0);
-        let saved = px.to_vec();
-        if let Some(font) = self.font.as_ref() {
-            text::draw_wrapped(
-                dib.dc,
-                font.0,
-                &l.wrapped,
-                l.body.x as i32 + l.pad.0,
-                l.body.y as i32 + l.pad.1,
-                FG,
-                chars,
-            );
+        match l.shown {
+            Some((c, o)) if c == chars && o == opacity => return,
+            // Only the fade moved: the window keeps its pixels, the overall opacity changes.
+            Some((c, _)) if c == chars => {}
+            _ => {
+                let base = l.base.get_or_insert_with(|| paint_base(l.win.w, l.win.h, l.body, l.radius, l.shadow, l.tail));
+                dib.px().copy_from_slice(base);
+                if let Some(font) = self.font.as_ref() {
+                    text::draw_wrapped(
+                        dib.dc,
+                        font.0,
+                        &l.wrapped,
+                        l.body.x as i32 + l.pad.0,
+                        l.body.y as i32 + l.pad.1,
+                        FG,
+                        chars,
+                    );
+                }
+                gfx::restore_alpha(dib.px(), base);
+            }
         }
-        gfx::restore_alpha(dib.px(), &saved);
         dib.present(self.hwnd, l.win.x, l.win.y, opacity);
+        l.shown = Some((chars, opacity));
+        crate::perf::frame("bubble", started);
     }
 
     fn opacity(&self) -> u8 {
@@ -324,6 +321,30 @@ impl Bubble {
         }
         self.shown_chars < total || self.fade_since.is_some()
     }
+}
+
+/// The bubble without its text: soft shadow, border, body and the tail pointing at Foxy.
+fn paint_base(w: i32, h: i32, body: RectF, radius: f32, shadow: (f32, f32), tail: ((f32, f32), (f32, f32), f32, f32)) -> Vec<u32> {
+    let mut px = vec![0u32; (w.max(1) * h.max(1)) as usize];
+    gfx::shadow(&mut px, w, h, body, radius, shadow.0, shadow.1, 0x000000, 0.18);
+    let ((bx, by), (dx, dy), hw, len) = tail;
+    let tri = |inset: f32| {
+        // Base pushed into the body, tip pulled back by the border width.
+        let (cx, cy) = (bx - dx * 2.0, by - dy * 2.0);
+        let (tx, ty) = (-dy, dx);
+        let k = hw - inset;
+        vec![
+            (cx + tx * k, cy + ty * k),
+            (bx + dx * (len - inset * 1.4), by + dy * (len - inset * 1.4)),
+            (cx - tx * k, cy - ty * k),
+        ]
+    };
+    gfx::fill_round_rect(&mut px, w, h, body, radius, BORDER, 1.0);
+    gfx::fill_polygon(&mut px, w, h, &tri(0.0), BORDER, 1.0);
+    let inner = RectF::new(body.x + 1.0, body.y + 1.0, body.w - 2.0, body.h - 2.0);
+    gfx::fill_round_rect(&mut px, w, h, inner, radius - 1.0, BG, 1.0);
+    gfx::fill_polygon(&mut px, w, h, &tri(1.0), BG, 1.0);
+    px
 }
 
 unsafe extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

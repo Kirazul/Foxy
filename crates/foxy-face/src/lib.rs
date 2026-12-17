@@ -17,12 +17,15 @@ mod anim;
 mod assets;
 mod bubble;
 mod card;
+mod comp;
 mod cursor;
 mod edge;
 mod gfx;
 mod hotkey;
 mod onboarding;
 mod overlay;
+#[doc(hidden)]
+pub mod perf;
 mod popup;
 mod settings;
 mod text;
