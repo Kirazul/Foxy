@@ -364,6 +364,13 @@ impl Font {
         Font(raw_font(serif_face(), -scale(px, dpi), weight))
     }
 
+    /// Monospace for code (Cascadia Mono, else Consolas) at `px` DIP for `dpi`.
+    pub fn mono(px: f64, dpi: u32) -> Font {
+        static FACE: OnceLock<&'static str> = OnceLock::new();
+        let face = FACE.get_or_init(|| if face_exists("Cascadia Mono") { "Cascadia Mono" } else { "Consolas" });
+        Font(raw_font(face, -scale(px, dpi), 400))
+    }
+
     /// The system icon font (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets before).
     pub fn icons(px: f64, dpi: u32) -> Font {
         Font(raw_font(icon_face(), -scale(px, dpi), 400))
@@ -376,8 +383,15 @@ pub fn icon_face() -> &'static str {
     FACE.get_or_init(|| if face_exists("Segoe Fluent Icons") { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" })
 }
 
-/// Foxy's own small UI state (window positions) lives in HKCU\Software\Foxy. Never secrets.
-const STATE_KEY: &str = "Software\\Foxy";
+/// Foxy's own small UI state (window positions, where the fox sits) lives in HKCU\Software\Foxy. Never
+/// secrets. A test copy (`FOXY_INSTANCE=<name>`: demos, stress runs) keeps its own under Software\Foxy\Test\<name>,
+/// so it never moves the user's own windows or fox.
+fn state_key() -> String {
+    match std::env::var("FOXY_INSTANCE").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        Some(i) => format!("Software\\Foxy\\Test\\{i}"),
+        None => "Software\\Foxy".into(),
+    }
+}
 
 pub fn state_get(name: &str) -> Option<String> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
@@ -387,7 +401,7 @@ pub fn state_get(name: &str) -> Option<String> {
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            &windows::core::HSTRING::from(STATE_KEY),
+            &windows::core::HSTRING::from(state_key()),
             &windows::core::HSTRING::from(name),
             RRF_RT_REG_SZ,
             None,
@@ -409,7 +423,7 @@ pub fn state_set(name: &str, value: &str) {
     let _ = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
-            &windows::core::HSTRING::from(STATE_KEY),
+            &windows::core::HSTRING::from(state_key()),
             &windows::core::HSTRING::from(name),
             REG_SZ.0,
             Some(data.as_ptr().cast()),
@@ -775,4 +789,35 @@ mod url_tests {
         assert!(!openable("https://a.com/ x"));
         assert!(!openable("calc.exe"));
     }
+}
+
+/// A message time in the user's own format: "14:05" today, "18/12/2026 14:05" before.
+pub fn clock(at: u64) -> String {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let local = |secs: u64| -> Option<SYSTEMTIME> {
+        let ft = (secs + 11_644_473_600) * 10_000_000;
+        let ft = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
+        let (mut utc, mut loc) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        // SAFETY: valid in and out pointers to locals.
+        unsafe {
+            FileTimeToSystemTime(&ft, &mut utc).ok()?;
+            SystemTimeToTzSpecificLocalTime(None, &utc, &mut loc).ok()?;
+        }
+        Some(loc)
+    };
+    let Some(st) = local(at) else { return String::new() };
+    let mut buf = [0u16; 64];
+    // SAFETY: the user's default locale; buffers are local.
+    let n = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&st), PCWSTR::null(), Some(&mut buf)) };
+    let time = String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize]);
+    let today = local(crate::chatlog::now()).is_some_and(|n| (n.wYear, n.wMonth, n.wDay) == (st.wYear, st.wMonth, st.wDay));
+    if today {
+        return time;
+    }
+    let mut dbuf = [0u16; 64];
+    // SAFETY: as above.
+    let n = unsafe { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&st), PCWSTR::null(), Some(&mut dbuf), PCWSTR::null()) };
+    format!("{} {time}", String::from_utf16_lossy(&dbuf[..(n.max(1) - 1) as usize]))
 }

@@ -25,14 +25,15 @@ use anyhow::Result;
 use foxy_brain::{Client, Host};
 use foxy_core::i18n::{Msg, t, tf};
 use foxy_core::{Pose, Rect};
-use foxy_face::{Face, FaceCmd, FaceEvent, Mic, ModelList, Settings, VoiceEngine};
+use foxy_face::sound::{self, Cue};
+use foxy_face::{Face, FaceCmd, FaceEvent, Mic, Mode, ModelList, OllamaInfo, Settings, VoiceEngine, VoiceModelInfo};
 use foxy_guard::Takeover;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
 use windows::core::{HSTRING, w};
 
-use crate::{config, models};
+use crate::{config, models, relaunch};
 
 /// State shared between the event router and the agent's host.
 #[derive(Default)]
@@ -64,6 +65,18 @@ struct Shared {
     false_starts: AtomicU8,
     next_id: AtomicU64,
     memory: Mutex<Memory>,
+    /// The next request comes from a voice take (its end gets a sound even when Foxy only talks).
+    from_voice: AtomicBool,
+    /// The wake phrase and sensitivity the running listener was started with.
+    wake_for: Mutex<(String, u8)>,
+    /// A speech model download: (model id, percent), and the last error per model.
+    model_job: Mutex<Option<(String, u8)>>,
+    model_error: Mutex<Option<(String, String)>>,
+    model_cancel: AtomicBool,
+    /// Ollama's models and a pull in progress, as Settings shows them.
+    ollama: Mutex<Option<OllamaInfo>>,
+    /// The no-key demo is playing.
+    demo: AtomicBool,
 }
 
 /// What the agent sees of the app: Foxy's face plus approvals and questions routed through the router.
@@ -138,6 +151,8 @@ impl Host for AppHost {
     }
     fn status(&self, status: &foxy_core::TaskStatus) {
         use foxy_core::TaskStatus;
+        // The chat's state fox follows every phase.
+        self.face.send(FaceCmd::TaskStatus(status.clone()));
         // The bubble already follows the task (say); it only needs the waits the user should know about.
         match status {
             TaskStatus::Stalled { .. } | TaskStatus::Retrying { .. } => {
@@ -191,6 +206,7 @@ impl AppHost {
         }
         self.face.send(FaceCmd::Say(tf(Msg::MayI, &[("action", &action)])));
         self.face.send(FaceCmd::Approve { id, text });
+        sound::play(Cue::Ask);
         // The card is the main way to answer; a yes or no in the chat or by voice counts too, so a card that
         // didn't show (or is hidden behind another one) never leaves the task waiting unseen.
         let started = Instant::now();
@@ -281,24 +297,44 @@ pub fn run() -> Result<i32> {
     config::apply_language();
     // One Foxy per user session.
     // SAFETY: creating a named mutex; the handle lives for the whole process.
-    let _instance = unsafe { CreateMutexW(None, true, w!("Local\\FoxyAgent-1")) };
+    let _instance = unsafe { CreateMutexW(None, true, &relaunch::object_name("FoxyAgent-1")) };
     // SAFETY: reads the last error of the call above on this thread.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        message(t(Msg::AlreadyRunning));
+        // Foxy is already running: wake that one up (he peeks out and says how to reach him) and leave quietly.
+        // A running Foxy too old to listen for this gets the old message box.
+        if !relaunch::signal() {
+            message(t(Msg::AlreadyRunning));
+        }
         return Ok(0);
     }
+    // Opened before anything is shown, so a second launch from now on reaches this one.
+    let relaunched = relaunch::listen();
 
+    // Keys saved in plain text by older versions move to Windows Credential Manager.
+    if relaunch::instance().is_none() {
+        config::migrate_keys();
+    }
+    apply_mode(config::mode());
     let (events_tx, events_rx) = mpsc::channel::<FaceEvent>();
     let face = Face::start(events_tx.clone())?;
+    face.send(FaceCmd::Mode(config::mode()));
     let takeover = Takeover::start();
     let shared = Arc::new(Shared::default());
-    let (tasks_tx, tasks_rx) = mpsc::channel::<String>();
+    let (tasks_tx, tasks_rx) = mpsc::channel::<(String, bool)>();
 
     let host = AppHost { face: face.clone(), shared: shared.clone(), takeover: takeover.clone(), overlay: AtomicBool::new(false) };
     std::thread::Builder::new().name("foxy-agent".into()).spawn(move || agent_worker(host, tasks_rx))?;
     face.send(FaceCmd::VoiceEngine(voice_engine()));
 
     greet(&face, &shared);
+    if let Some(ev) = relaunched {
+        let (face, shared) = (face.clone(), shared.clone());
+        std::thread::Builder::new().name("foxy-relaunch".into()).spawn(move || {
+            while ev.wait() {
+                say_here(&face, &shared);
+            }
+        })?;
+    }
     set_wake_word(&face, &shared, &events_tx, config::wake_word());
     route_events(&face, &shared, &takeover, &tasks_tx, &events_tx, events_rx);
     face.join();
@@ -338,23 +374,55 @@ fn announce(face: &Face, shared: &Arc<Shared>, pose: Pose, text: &str) {
     face.send(FaceCmd::Enter { target: None });
     face.send(FaceCmd::Pose(pose));
     face.send(FaceCmd::Say(text.to_string()));
-    let (face, shared, wait) = (face.clone(), shared.clone(), reading_time(text));
+    leave_after(face, shared, reading_time(text));
+}
+
+/// Each announcement's leave timer: only the newest one sends Foxy away (an older one ending while a newer
+/// bubble shows would take him away mid-sentence).
+static ANNOUNCED: AtomicU64 = AtomicU64::new(0);
+
+fn leave_after(face: &Face, shared: &Arc<Shared>, wait: Duration) {
+    let me = ANNOUNCED.fetch_add(1, Ordering::SeqCst) + 1;
+    let (face, shared) = (face.clone(), shared.clone());
     std::thread::spawn(move || {
         std::thread::sleep(wait);
-        if !shared.busy.load(Ordering::SeqCst) {
+        if ANNOUNCED.load(Ordering::SeqCst) == me && !shared.busy.load(Ordering::SeqCst) {
             face.send(FaceCmd::Leave);
         }
     });
+}
+
+/// How long the "I'm already here" bubble keeps Foxy on screen (clicking him or it opens the chat meanwhile).
+const HERE_FOR: Duration = Duration::from_secs(20);
+
+/// Foxy was launched again while running: he peeks out and says how to reach him. He stays while the bubble does.
+fn say_here(face: &Face, shared: &Arc<Shared>) {
+    let (phrase, _) = wake_setting();
+    let text = here_text(&face.hotkey(), config::wake_word().then_some(phrase.as_str()));
+    face.send(FaceCmd::Enter { target: None });
+    face.send(FaceCmd::Pose(Pose::Happy));
+    face.send(FaceCmd::SayReachable(text));
+    leave_after(face, shared, HERE_FOR);
+}
+
+/// Pure: "I'm already here! Press Win+Shift+F, say “Hey Foxy”, or click me." (only what works right now).
+fn here_text(hotkey: &str, phrase: Option<&str>) -> String {
+    match (hotkey.trim(), phrase.map(str::trim).filter(|p| !p.is_empty())) {
+        ("", _) => t(Msg::RelaunchClick).to_string(),
+        (key, Some(phrase)) => tf(Msg::RelaunchVoice, &[("key", &key), ("phrase", &phrase)]),
+        (key, None) => tf(Msg::RelaunchKey, &[("key", &key)]),
+    }
 }
 
 /// No model key: say so and open Settings.
 fn need_model(face: &Face, shared: &Arc<Shared>, prefix: &str) {
     face.send(FaceCmd::Log(format!("✗ {}", t(Msg::NoModelYet))));
     announce(face, shared, Pose::Ask, &format!("{prefix}{}", t(Msg::NeedModel)));
-    face.send(FaceCmd::ShowSettings(config::current(face)));
+    open_settings(face, shared);
 }
 
-fn open_settings(face: &Face) {
+fn open_settings(face: &Face, shared: &Shared) {
+    face.send(FaceCmd::VoiceModels(voice_models(shared)));
     face.send(FaceCmd::ShowSettings(config::current(face)));
 }
 
@@ -364,6 +432,8 @@ fn apply_settings(face: &Face, s: &Settings) -> bool {
         Ok(()) => {
             foxy_face::set_fox_size(s.fox_size);
             config::apply_language();
+            // The General tab's shared-cursor switch is saved; the mode still decides while it is not "Ask first".
+            apply_mode(config::mode());
             face.send(FaceCmd::Restyle);
             if !s.hotkey.is_empty() && s.hotkey != face.hotkey() {
                 face.send(FaceCmd::SetHotkey(s.hotkey.clone()));
@@ -407,7 +477,7 @@ fn route_events(
     face: &Face,
     shared: &Arc<Shared>,
     takeover: &Takeover,
-    tasks: &Sender<String>,
+    tasks: &Sender<(String, bool)>,
     events_tx: &Sender<FaceEvent>,
     events: Receiver<FaceEvent>,
 ) {
@@ -419,8 +489,9 @@ fn route_events(
                 if text.is_empty() {
                     continue;
                 }
+                let voice = shared.from_voice.swap(false, Ordering::SeqCst);
                 if text.eq_ignore_ascii_case("/settings") {
-                    open_settings(face);
+                    open_settings(face, shared);
                 } else if text.eq_ignore_ascii_case("/new") && !shared.busy.load(Ordering::SeqCst) {
                     shared.memory.lock().unwrap_or_else(PoisonError::into_inner).turns.clear();
                     face.send(FaceCmd::Log(format!("· {}", t(Msg::NewConversation))));
@@ -429,11 +500,15 @@ fn route_events(
                     let _ = answer.send(text);
                 } else if shared.running.load(Ordering::SeqCst) {
                     interject(face, shared, takeover, &text);
+                } else if shared.demo.load(Ordering::SeqCst) {
+                    // The demo plays on its own; a real request waits until it is over.
+                    face.send(FaceCmd::SetInput(text));
                 } else if config::model().is_none() {
                     need_model(face, shared, "");
                 } else {
+                    foxy_voice::speak::stop();
                     face.send(FaceCmd::Log(format!("you: {text}")));
-                    let _ = tasks.send(text);
+                    let _ = tasks.send((text, voice));
                 }
             }
             FaceEvent::Approval { id, allow } => {
@@ -443,6 +518,7 @@ fn route_events(
             }
             FaceEvent::StopRequested => stop_task(face, shared, takeover),
             FaceEvent::VoiceStart { hands_free } => {
+                foxy_voice::speak::stop();
                 if take.is_none() {
                     take = start_take(face, shared, events_tx, hands_free);
                 }
@@ -472,17 +548,45 @@ fn route_events(
                     shared.false_starts.fetch_add(1, Ordering::SeqCst);
                 }
                 end_take(shared);
-                resume(shared);
+                resume(face, shared);
                 mic_idle(face, shared);
             }
             FaceEvent::HotkeyTap => {}
-            FaceEvent::OpenSettings => open_settings(face),
+            FaceEvent::OpenSettings => open_settings(face, shared),
             FaceEvent::SaveSettings(s) => {
                 if apply_settings(face, &s) {
+                    // A new phrase or sensitivity applies at once: the listener starts again with it.
+                    let wanted = (s.wake_phrase.clone(), s.wake_sensitivity);
+                    if *shared.wake_for.lock().unwrap_or_else(PoisonError::into_inner) != wanted {
+                        set_wake_word(face, shared, events_tx, false);
+                    }
                     set_wake_word(face, shared, events_tx, s.wake_word);
+                    if !s.speak_replies {
+                        foxy_voice::speak::stop();
+                    }
                     settings_saved(face, shared);
                 }
             }
+            FaceEvent::NewChat => {
+                shared.memory.lock().unwrap_or_else(PoisonError::into_inner).turns.clear();
+                foxy_voice::speak::stop();
+            }
+            FaceEvent::SetMode(m) => set_mode(face, m),
+            FaceEvent::VoiceModel { id, download } => {
+                if download {
+                    start_model_download(face, shared, &id);
+                } else {
+                    delete_model(face, shared, &id);
+                }
+            }
+            FaceEvent::CancelVoiceModel => shared.model_cancel.store(true, Ordering::SeqCst),
+            FaceEvent::OllamaList => {
+                let (face, shared) = (face.clone(), shared.clone());
+                std::thread::spawn(move || ollama_list(&face, &shared));
+            }
+            FaceEvent::OllamaPull(model) => start_ollama_pull(face, shared, model),
+            FaceEvent::StopSpeaking => foxy_voice::speak::stop(),
+            FaceEvent::Demo => start_demo(face, shared),
             FaceEvent::ProbeModels { id, settings } => {
                 let face = face.clone();
                 std::thread::spawn(move || probe_models(&face, id, &settings));
@@ -501,6 +605,7 @@ fn route_events(
             }
             FaceEvent::Welcome { name, settings } => {
                 let saved = settings.as_ref().is_some_and(|s| apply_settings(face, s));
+                shared.demo.store(false, Ordering::SeqCst);
                 if saved {
                     set_wake_word(face, shared, events_tx, config::wake_word());
                 }
@@ -531,12 +636,15 @@ fn stop_task(face: &Face, shared: &Shared, takeover: &Takeover) {
         let _ = tx.send(false);
     }
     shared.question.lock().unwrap_or_else(PoisonError::into_inner).take();
-    resume(shared); // so the task sees it was cancelled
+    foxy_voice::speak::stop();
+    resume(face, shared); // so the task sees it was cancelled
 }
 
 /// The running task goes on (if it was paused).
-fn resume(shared: &Shared) {
-    shared.paused.store(false, Ordering::SeqCst);
+fn resume(face: &Face, shared: &Shared) {
+    if shared.paused.swap(false, Ordering::SeqCst) {
+        face.send(FaceCmd::Paused(false));
+    }
 }
 
 /// A voice note that ends a take ("I didn't hear anything"): in the chat if it is open, else in Foxy's bubble
@@ -602,7 +710,7 @@ fn interject(face: &Face, shared: &Shared, takeover: &Takeover, text: &str) {
         Interjection::Stop => stop_task(face, shared, takeover),
         Interjection::Say(t) => shared.interjections.lock().unwrap_or_else(PoisonError::into_inner).push_back(t),
     }
-    resume(shared);
+    resume(face, shared);
 }
 
 /// Turn the wake word listener on or off. Starting it may first download its small model (when the speech engine
@@ -632,12 +740,22 @@ fn start_wake_word(face: &Face, shared: &Arc<Shared>, events: Sender<FaceEvent>)
         foxy_voice::wake::install(&mut |_, _| {})?;
     }
     let (face2, shared2) = (face.clone(), shared.clone());
-    let listener = foxy_voice::wake::Listener::start(move |heard| on_heard(&face2, &shared2, &events, heard))?;
+    let (phrase, sensitivity) = wake_setting();
+    let listener = foxy_voice::wake::Listener::start_for(&phrase, sensitivity, move |heard| on_heard(&face2, &shared2, &events, heard))?;
     // Turned off while it was starting: drop it again.
     if config::wake_word() {
         *shared.wake.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
+        *shared.wake_for.lock().unwrap_or_else(PoisonError::into_inner) = (phrase, sensitivity);
     }
     Ok(())
+}
+
+/// The wake phrase and sensitivity saved now.
+fn wake_setting() -> (String, u8) {
+    (
+        foxy_voice::keyword::phrase_from(config::get("FOXY_WAKE_PHRASE").as_deref()),
+        foxy_voice::keyword::sensitivity_from(config::get("FOXY_WAKE_SENSITIVITY").as_deref()),
+    )
 }
 
 /// The listener heard "Foxy" (always a take), or someone starting to talk (a take only while a task runs, to
@@ -708,11 +826,14 @@ fn start_take(face: &Face, shared: &Arc<Shared>, events: &Sender<FaceEvent>, han
         w.mute(true);
     }
     face.send(FaceCmd::Mic(Mic::Listening));
+    if !by_speech {
+        sound::play(Cue::Listen);
+    }
     // A running task waits while the user talks to Foxy (the wake word, the mic button). Plain speech (music,
     // a video, someone in the room) never pauses it: its words count only if they are meant for Foxy (see
     // `for_foxy`, after transcription).
-    if shared.running.load(Ordering::SeqCst) && !by_speech {
-        shared.paused.store(true, Ordering::SeqCst);
+    if shared.running.load(Ordering::SeqCst) && !by_speech && !shared.paused.swap(true, Ordering::SeqCst) {
+        face.send(FaceCmd::Paused(true));
     }
     *shared.speech_end.lock().unwrap_or_else(PoisonError::into_inner) = None;
     // Load the offline model while the user talks, so the text is ready the moment they stop.
@@ -773,12 +894,16 @@ fn transcribe_and_send(rec: foxy_voice::Recorder, by_speech: bool, face: &Face, 
             false
         }
         Ok((text, _)) if foxy_face::chat_open() => {
+            shared.from_voice.store(true, Ordering::SeqCst);
+            sound::play(Cue::Sent);
             face.send(FaceCmd::SetInput(text));
             std::thread::sleep(Duration::from_millis(600));
             face.send(FaceCmd::SendInput);
             true
         }
         Ok((text, _)) => {
+            shared.from_voice.store(true, Ordering::SeqCst);
+            sound::play(Cue::Sent);
             face.send(FaceCmd::Pose(Pose::Think));
             face.send(FaceCmd::Say(format!("\u{201c}{text}\u{201d}")));
             let _ = events.send(FaceEvent::Submit(text));
@@ -805,7 +930,7 @@ fn transcribe_and_send(rec: foxy_voice::Recorder, by_speech: bool, face: &Face, 
         std::thread::sleep(Duration::from_millis(500));
     }
     if !shared.taking.load(Ordering::SeqCst) && !shared.transcribing.load(Ordering::SeqCst) {
-        resume(shared);
+        resume(face, shared);
     }
 }
 
@@ -837,9 +962,11 @@ fn transcribe(rec: foxy_voice::Recorder, face: &Face) -> Result<(String, bool), 
         return Err(t(Msg::VoiceNotReady));
     }
     // "Foxy, open Spotify." → "Open Spotify."
+    let (phrase, _) = wake_setting();
     match foxy_voice::transcribe(&wav).map(|t| {
-        let stripped = foxy_voice::wake::strip_wake_word(&t);
-        let named = stripped.trim() != t.trim() || t.to_lowercase().contains("foxy");
+        let stripped = foxy_voice::wake::strip_wake_phrase(&t, &phrase);
+        let low = t.to_lowercase();
+        let named = stripped.trim() != t.trim() || low.contains("foxy") || low.contains(&phrase.to_lowercase());
         (stripped, named)
     }) {
         Ok((text, named)) if !text.trim().is_empty() => Ok((text.trim().to_string(), named)),
@@ -893,7 +1020,7 @@ fn download_voice(face: &Face) -> bool {
 }
 
 /// Owns the screen reader and runs tasks one by one, each with the model settings of that moment.
-fn agent_worker(host: AppHost, tasks: Receiver<String>) {
+fn agent_worker(host: AppHost, tasks: Receiver<(String, bool)>) {
     let mut eyes = match foxy_eyes::Eyes::new() {
         Ok(e) => e,
         Err(e) => {
@@ -905,7 +1032,7 @@ fn agent_worker(host: AppHost, tasks: Receiver<String>) {
     // request starts right away (Foxy then simply stays).
     let mut leave_at: Option<Instant> = None;
     loop {
-        let goal = match leave_at {
+        let (goal, from_voice) = match leave_at {
             Some(at) => match tasks.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(g) => g,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -940,9 +1067,11 @@ fn agent_worker(host: AppHost, tasks: Receiver<String>) {
         // call and for answers that never act.
         host.takeover.share(foxy_core::ghost::enabled());
         host.takeover.arm(true);
-        let mut out = foxy_brain::run_task(&goal, &client, &mut eyes, &host, &host.takeover);
+        // Guide mode: Foxy shows the way and the user acts (acting tools are also refused, see `apply_mode`).
+        let asked = if config::mode() == Mode::Guide { format!("{goal}\n\n({})", GUIDE_NOTE) } else { goal.clone() };
+        let mut out = foxy_brain::run_task(&asked, &client, &mut eyes, &host, &host.takeover);
         host.shared.running.store(false, Ordering::SeqCst);
-        resume(&host.shared);
+        resume(face, &host.shared);
         host.shared.interjections.lock().unwrap_or_else(PoisonError::into_inner).clear();
         host.takeover.arm(false);
         if host.takeover.taken_over() && !out.success {
@@ -950,8 +1079,16 @@ fn agent_worker(host: AppHost, tasks: Receiver<String>) {
         }
         host.shared.memory.lock().unwrap_or_else(PoisonError::into_inner).remember(&goal, &out.summary);
         // Foxy's cursor overlay (shown by his first action, see `driving`) goes when the task ends.
-        if host.overlay.swap(false, Ordering::SeqCst) {
+        let acted = host.overlay.swap(false, Ordering::SeqCst);
+        if acted {
             face.send(FaceCmd::CursorSkin(false));
+        }
+        // A sound when something was done on the PC or the request was spoken (never for a typed chat reply).
+        if acted || from_voice {
+            sound::play(if out.success { Cue::Done } else { Cue::Error });
+        }
+        if config::get("FOXY_SPEAK_REPLIES").is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on")) {
+            foxy_voice::speak::say(&out.summary);
         }
         face.send(FaceCmd::Pose(if out.success { Pose::Happy } else { Pose::Puzzled }));
         face.send(FaceCmd::Say(out.summary.clone()));
@@ -965,6 +1102,220 @@ fn agent_worker(host: AppHost, tasks: Receiver<String>) {
         // has been on screen long enough to read.
         leave_at = Some(Instant::now() + reading_time(&out.summary));
     }
+}
+
+/// Told to the model with each request in Guide mode.
+const GUIDE_NOTE: &str = "Guide mode: do not act on the PC. Show the user where to click and what to do, one step at a time; they do it themselves.";
+
+/// Make `mode` take effect for the next steps: Background never moves the user's mouse (Foxy's own pointer),
+/// Drive uses the user's real mouse and keyboard, Guide refuses every acting tool (FOXY_READ_ONLY) and only shows
+/// the way; Ask first follows the saved settings. Approvals are never turned off by a mode.
+fn apply_mode(mode: Mode) {
+    let shared_cursor = match mode {
+        Mode::Background => Some("1".to_string()),
+        Mode::Drive => Some("0".to_string()),
+        Mode::AskFirst | Mode::Guide => config::saved_value("FOXY_SHARED_CURSOR"),
+    };
+    let read_only = if mode == Mode::Guide { Some("1".to_string()) } else { config::saved_value("FOXY_READ_ONLY") };
+    // SAFETY: Rust documents `set_var`/`remove_var` as always safe on Windows (the OS serialises access).
+    unsafe {
+        for (name, v) in [("FOXY_SHARED_CURSOR", shared_cursor), ("FOXY_READ_ONLY", read_only), ("FOXY_MODE", Some(mode.code().to_string()))] {
+            match v {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+}
+
+/// The chat header's switch: save the mode, apply it, and show it.
+fn set_mode(face: &Face, mode: Mode) {
+    let value = (mode != Mode::default()).then(|| mode.code().to_string());
+    if let Err(e) = config::save(&[("FOXY_MODE", value)]) {
+        face.send(FaceCmd::Log(format!("✗ {}", tf(Msg::SaveFailed, &[("error", &e)]))));
+    }
+    apply_mode(mode);
+    face.send(FaceCmd::Mode(mode));
+}
+
+/// The offline speech models as Settings shows them.
+fn voice_models(shared: &Shared) -> Vec<VoiceModelInfo> {
+    use foxy_voice::models::{self, Speed};
+    let job = shared.model_job.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let err = shared.model_error.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let chosen = models::chosen().id;
+    models::CATALOG
+        .iter()
+        .map(|m| VoiceModelInfo {
+            id: m.id.into(),
+            name: m.name.into(),
+            languages: m.languages.iter().map(|l| l.to_string()).collect(),
+            mb: m.download_bytes().div_ceil(1_000_000),
+            speed: match m.speed {
+                Speed::Fastest => 0,
+                Speed::Fast => 1,
+                Speed::Slower => 2,
+            },
+            downloaded: models::is_downloaded(m),
+            bundled: models::is_bundled(m),
+            chosen: m.id == chosen,
+            progress: job.as_ref().filter(|(id, _)| id == m.id).map(|(_, p)| *p),
+            error: err.as_ref().filter(|(id, _)| id == m.id).map(|(_, e)| e.clone()),
+        })
+        .collect()
+}
+
+/// Download a speech model in the background, with progress in Settings (one at a time; Cancel keeps the
+/// partial file so the next try resumes).
+fn start_model_download(face: &Face, shared: &Arc<Shared>, id: &str) {
+    let Some(m) = foxy_voice::models::by_id(id) else { return };
+    {
+        let mut job = shared.model_job.lock().unwrap_or_else(PoisonError::into_inner);
+        if job.is_some() {
+            return;
+        }
+        *job = Some((m.id.to_string(), 0));
+    }
+    *shared.model_error.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    shared.model_cancel.store(false, Ordering::SeqCst);
+    face.send(FaceCmd::VoiceModels(voice_models(shared)));
+    let (face, shared) = (face.clone(), shared.clone());
+    std::thread::spawn(move || {
+        let mut last = 0u64;
+        let result = foxy_voice::models::download(
+            m,
+            &mut |done, total| {
+                let pct = (done * 100 / total.max(1)).min(99);
+                if pct != last {
+                    last = pct;
+                    *shared.model_job.lock().unwrap_or_else(PoisonError::into_inner) = Some((m.id.to_string(), pct as u8));
+                    face.send(FaceCmd::VoiceModels(voice_models(&shared)));
+                }
+            },
+            &shared.model_cancel,
+        );
+        *shared.model_job.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        if let Err(e) = result
+            && e.downcast_ref::<foxy_voice::fetch::Cancelled>().is_none()
+        {
+            *shared.model_error.lock().unwrap_or_else(PoisonError::into_inner) = Some((m.id.to_string(), tf(Msg::VoiceFailed, &[("error", &format!("{e:#}"))])));
+        }
+        face.send(FaceCmd::VoiceModels(voice_models(&shared)));
+        face.send(FaceCmd::VoiceEngine(voice_engine()));
+    });
+}
+
+/// Delete a downloaded speech model (never the one in use, nor one that came with the installer).
+fn delete_model(face: &Face, shared: &Shared, id: &str) {
+    let Some(m) = foxy_voice::models::by_id(id) else { return };
+    if m.id == foxy_voice::models::chosen().id || foxy_voice::models::is_bundled(m) {
+        return;
+    }
+    if let Err(e) = foxy_voice::models::delete(m) {
+        *shared.model_error.lock().unwrap_or_else(PoisonError::into_inner) = Some((m.id.to_string(), format!("{e:#}")));
+    }
+    face.send(FaceCmd::VoiceModels(voice_models(shared)));
+}
+
+/// Ollama's API root: the saved endpoint when it is Ollama, else its usual address.
+fn ollama_root() -> String {
+    let base = config::get("FOXY_BASE_URL").filter(|b| b.contains(":11434")).unwrap_or_else(|| "http://localhost:11434/v1".into());
+    models::ollama_root(&base)
+}
+
+/// Tell Settings what Ollama has (or that it isn't running).
+fn ollama_list(face: &Face, shared: &Shared) {
+    let found = models::ollama_models(&ollama_root());
+    let info = {
+        let mut o = shared.ollama.lock().unwrap_or_else(PoisonError::into_inner);
+        *o = match (found, o.take()) {
+            (Some(models), prev) => Some(OllamaInfo { models, ..prev.unwrap_or_default() }),
+            (None, Some(prev)) if prev.pulling.is_some() => Some(prev),
+            (None, _) => None,
+        };
+        o.clone()
+    };
+    face.send(FaceCmd::Ollama(info));
+}
+
+/// Pull a model into Ollama with progress in Settings.
+fn start_ollama_pull(face: &Face, shared: &Arc<Shared>, model: String) {
+    {
+        let mut o = shared.ollama.lock().unwrap_or_else(PoisonError::into_inner);
+        let info = o.get_or_insert_with(OllamaInfo::default);
+        if info.pulling.is_some() {
+            return;
+        }
+        info.pulling = Some((model.clone(), 0));
+        info.error = None;
+        face.send(FaceCmd::Ollama(Some(info.clone())));
+    }
+    let (face, shared) = (face.clone(), shared.clone());
+    std::thread::spawn(move || {
+        let mut last = 0u8;
+        let result = models::ollama_pull(&ollama_root(), &model, &mut |pct| {
+            if pct != last {
+                last = pct;
+                let info = {
+                    let mut o = shared.ollama.lock().unwrap_or_else(PoisonError::into_inner);
+                    let info = o.get_or_insert_with(OllamaInfo::default);
+                    info.pulling = Some((model.clone(), pct));
+                    info.clone()
+                };
+                face.send(FaceCmd::Ollama(Some(info)));
+            }
+        });
+        {
+            let mut o = shared.ollama.lock().unwrap_or_else(PoisonError::into_inner);
+            let info = o.get_or_insert_with(OllamaInfo::default);
+            info.pulling = None;
+            info.error = result.err();
+        }
+        ollama_list(&face, &shared);
+    });
+}
+
+/// "See it work first": a short scripted run in the chat that needs no key and touches nothing on the PC.
+fn start_demo(face: &Face, shared: &Arc<Shared>) {
+    if shared.busy.load(Ordering::SeqCst) || shared.demo.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (face, shared) = (face.clone(), shared.clone());
+    std::thread::spawn(move || {
+        for step in demo_script() {
+            if !shared.demo.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(step.0);
+            face.send(step.1);
+        }
+        face.send(FaceCmd::Busy(false));
+        face.send(FaceCmd::Leave);
+        shared.demo.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The demo, as (wait before, command) pairs. Every line says it is a demo; nothing is clicked or typed.
+fn demo_script() -> Vec<(Duration, FaceCmd)> {
+    let ms = Duration::from_millis;
+    let log = |s: String| FaceCmd::Log(s);
+    vec![
+        (ms(0), FaceCmd::ShowChat),
+        (ms(200), log(format!("· {}", t(Msg::DemoIntro)))),
+        (ms(400), log(format!("you: {}", t(Msg::DemoAsk)))),
+        (ms(100), FaceCmd::Busy(true)),
+        (ms(0), FaceCmd::Enter { target: None }),
+        (ms(0), FaceCmd::Pose(Pose::Think)),
+        (ms(1200), log(format!("· {}", t(Msg::DemoStep1)))),
+        (ms(0), FaceCmd::Pose(Pose::Type)),
+        (ms(1400), log(format!("· {}", t(Msg::DemoStep2)))),
+        (ms(1400), log(format!("· {}", t(Msg::DemoStep3)))),
+        (ms(0), FaceCmd::Pose(Pose::Curious)),
+        (ms(1400), FaceCmd::Pose(Pose::Happy)),
+        (ms(0), log(format!("✓ {}", t(Msg::DemoDone)))),
+        (ms(0), FaceCmd::Say(t(Msg::DemoDone).to_string())),
+        (ms(3500), FaceCmd::Pose(Pose::Peek)),
+    ]
 }
 
 /// How long Foxy keeps an answer on screen: enough to read it, 3 to 14 seconds.
@@ -1042,6 +1393,27 @@ mod tests {
         assert_eq!(turns[0].0, "q2");
         m.last = Some(Instant::now() - MEMORY_IDLE - Duration::from_secs(1));
         assert!(m.recall().is_empty());
+    }
+
+    #[test]
+    fn the_demo_never_acts() {
+        for (_, cmd) in demo_script() {
+            assert!(
+                !matches!(cmd, FaceCmd::Approve { .. } | FaceCmd::CursorSkin(_) | FaceCmd::SendInput | FaceCmd::Target(_)),
+                "the demo only talks and poses"
+            );
+        }
+    }
+
+    #[test]
+    fn the_relaunch_bubble_says_only_what_works() {
+        foxy_core::i18n::set(foxy_core::i18n::Lang::En);
+        let both = here_text("Win+Shift+F", Some("Hey Foxy"));
+        assert!(both.contains("Win+Shift+F") && both.contains("Hey Foxy") && both.contains("click me"), "{both}");
+        let key = here_text("Win+Shift+F", None);
+        assert!(key.contains("Win+Shift+F") && !key.contains('“'), "{key}");
+        assert_eq!(here_text("", Some("Foxy")), t(Msg::RelaunchClick));
+        assert_eq!(here_text("Ctrl+Alt+F", Some("  ")), here_text("Ctrl+Alt+F", None));
     }
 
     #[test]

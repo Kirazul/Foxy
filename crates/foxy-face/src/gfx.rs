@@ -298,6 +298,28 @@ pub fn circle_mask(img: &mut Image) {
     }
 }
 
+/// `src` scaled by `k` about the point `pivot` into `dst` (both `w`×`h`, premultiplied), bilinear; what falls
+/// outside `src` is transparent. For the bubble's grow-in and shrink-out.
+pub fn scale_about(dst: &mut [u32], src: &[u32], w: i32, h: i32, k: f32, pivot: (f32, f32)) {
+    let inv = 1.0 / k.max(0.01);
+    let px = |x: i32, y: i32| if x < 0 || y < 0 || x >= w || y >= h { 0 } else { src[(y * w + x) as usize] };
+    for y in 0..h {
+        let sy = pivot.1 + (y as f32 + 0.5 - pivot.1) * inv - 0.5;
+        let (y0, fy) = (sy.floor() as i32, ((sy - sy.floor()) * 256.0) as u32);
+        for x in 0..w {
+            let sx = pivot.0 + (x as f32 + 0.5 - pivot.0) * inv - 0.5;
+            let (x0, fx) = (sx.floor() as i32, ((sx - sx.floor()) * 256.0) as u32);
+            let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
+            let (wa, wb, wc, wd) = ((256 - fx) * (256 - fy), fx * (256 - fy), (256 - fx) * fy, fx * fy);
+            let ch = |s: u32| {
+                let v = ((a >> s) & 0xFF) * wa + ((b >> s) & 0xFF) * wb + ((c >> s) & 0xFF) * wc + ((d >> s) & 0xFF) * wd;
+                ((v + 32768) >> 16).min(255) << s
+            };
+            dst[(y * w + x) as usize] = ch(24) | ch(16) | ch(8) | ch(0);
+        }
+    }
+}
+
 /// GDI text drawing wipes the alpha byte. Put alpha back from `saved` (taken before the text was drawn),
 /// for pixels inside opaque areas only, so text drawn on opaque backgrounds stays crisp.
 pub fn restore_alpha(buf: &mut [u32], saved: &[u32]) {
@@ -332,6 +354,20 @@ mod tests {
         assert_eq!(round_rect_coverage(&r, 8.0, 0.0, 0.0), 0.0);
         let edge = round_rect_coverage(&r, 8.0, 20.0, 19.5);
         assert!(edge > 0.0 && edge <= 1.0);
+    }
+
+    #[test]
+    fn scaling_keeps_the_pivot_and_shrinks_around_it() {
+        let (w, h) = (20, 10);
+        let src: Vec<u32> = (0..w * h).map(|i| 0xFF00_0000 | i as u32).collect();
+        let mut dst = vec![0; src.len()];
+        scale_about(&mut dst, &src, w, h, 1.0, (0.0, 0.0));
+        assert_eq!(dst, src, "scale 1 is a copy");
+        let white = vec![0xFFFF_FFFFu32; (w * h) as usize];
+        scale_about(&mut dst, &white, w, h, 0.5, (10.0, 5.0));
+        assert_eq!(dst[(5 * w + 10) as usize], 0xFFFF_FFFF, "the middle stays");
+        assert_eq!(dst[0], 0, "the corners are left empty");
+        assert_eq!(dst[(w * h - 1) as usize], 0);
     }
 
     #[test]

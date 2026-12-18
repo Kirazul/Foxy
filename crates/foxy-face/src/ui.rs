@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::{FaceCmd, FaceEvent, bubble, card, cursor, guard, hotkey, onboarding, overlay, popup, settings, tray, win};
+use crate::{FaceCmd, FaceEvent, bubble, card, cursor, fox, guard, hit, hotkey, onboarding, overlay, popup, settings, tray, win};
 
 /// Posted to the main window when a command is waiting in the channel.
 pub const WM_FACE_CMD: u32 = WM_APP + 1;
@@ -146,9 +146,10 @@ fn setup() -> anyhow::Result<HWND> {
 
     overlay::init()?;
     bubble::init()?;
+    fox::init()?;
     card::init()?;
     popup::init()?;
-    settings::init()?;
+    settings::init(popup::hwnds().0)?;
     onboarding::init()?;
     hotkey::register_all(hwnd);
     tray::init(hwnd);
@@ -177,8 +178,17 @@ fn handle(cmd: FaceCmd) {
     match cmd {
         FaceCmd::Enter { target } => overlay::enter(target),
         FaceCmd::Target(r) => overlay::target(r),
-        FaceCmd::Pose(p) => overlay::pose(p),
+        FaceCmd::Pose(p) => {
+            overlay::pose(p);
+            popup::set_pose(p);
+        }
+        FaceCmd::Paused(on) => popup::set_paused(on),
+        FaceCmd::TaskStatus(st) => popup::set_task_status(st),
+        FaceCmd::Mode(m) => popup::set_mode(m),
+        FaceCmd::VoiceModels(list) => settings::voice_models(list),
+        FaceCmd::Ollama(info) => settings::ollama(info),
         FaceCmd::Say(text) => bubble::say(&text),
+        FaceCmd::SayReachable(text) => bubble::say_with(&text, true),
         FaceCmd::Leave => {
             bubble::say("");
             overlay::leave();
@@ -198,7 +208,11 @@ fn handle(cmd: FaceCmd) {
             cursor::on_log(&line);
             popup::log(&line);
         }
-        FaceCmd::Busy(on) => popup::set_busy(on),
+        FaceCmd::Busy(on) => {
+            hit::set_busy(on);
+            popup::set_busy(on);
+            fox::sync();
+        }
         FaceCmd::CursorSkin(on) => {
             if on {
                 if !cursor::apply_skin() {
@@ -288,6 +302,7 @@ pub fn quit() {
     tray::remove();
     hotkey::unregister_all(main_hwnd());
     overlay::destroy();
+    fox::destroy();
     bubble::destroy();
     card::destroy();
     popup::destroy();
@@ -302,6 +317,7 @@ fn tick() {
     let now = std::time::Instant::now();
     let a = overlay::tick(now);
     sync_anchor();
+    fox::sync();
     let b = bubble::tick(now);
     let c = popup::tick();
     let d = guard::repay();
@@ -333,6 +349,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_TIMER if wp.0 == TIMER_VOICE_KEY => {
             hotkey::poll(hwnd, hotkey::Which::Voice);
+            LRESULT(0)
+        }
+        hotkey::WM_KEY_WATCH => {
+            hotkey::observed(hwnd, wp.0, lp.0 != 0);
             LRESULT(0)
         }
         WM_HOTKEY => {

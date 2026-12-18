@@ -7,8 +7,11 @@
 
 mod capture;
 mod endpoint;
-mod fetch;
+pub mod fetch;
+pub mod keyword;
 pub mod local;
+pub mod models;
+pub mod speak;
 mod sherpa;
 pub mod wake;
 mod wav;

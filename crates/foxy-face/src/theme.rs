@@ -54,6 +54,12 @@ pub const LIGHT: Theme = Theme {
 /// The bubble next to Foxy is always light.
 pub const BUBBLE: Theme = Theme { surface: 0xFAF9F5, ..LIGHT };
 
+/// The speech bubble's palette for theme `t`: the light bubble, or in dark mode the raised surface (a step lighter
+/// than the chat, so it stands off a dark desktop) with a slightly stronger hairline.
+pub fn bubble(t: Theme) -> Theme {
+    if t.dark { Theme { surface: DARK.raised, border: 0x4A4945, ..DARK } } else { BUBBLE }
+}
+
 /// The current theme (cheap: one registry read).
 pub fn current() -> Theme {
     match std::env::var("FOXY_THEME").ok().as_deref().map(str::trim) {

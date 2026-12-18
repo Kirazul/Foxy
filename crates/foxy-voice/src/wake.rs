@@ -15,7 +15,7 @@ use anyhow::{Result, anyhow};
 
 use crate::fetch::{self, Artifact};
 use crate::sherpa::{KwsTuning, Spotter, TransducerFiles};
-use crate::{SAMPLE_RATE, capture, local};
+use crate::{SAMPLE_RATE, capture, keyword, local};
 
 /// The model's folder inside the voice folder (as named in its archive).
 const KWS_DIR: &str = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01";
@@ -211,19 +211,27 @@ impl Detector {
         Detector::tuned(TUNING.threshold, TUNING.score)
     }
 
+    /// Listen for `phrase` (see [`keyword::check`]; an unusable one falls back to "Foxy") at `sensitivity` (0–100).
+    pub fn for_phrase(phrase: &str, sensitivity: u8) -> Result<Detector> {
+        let runtime = local::installed().ok_or_else(|| anyhow!("the offline voice engine is not installed"))?;
+        let dir = model_folder().ok_or_else(|| anyhow!("the wake word model is not installed"))?;
+        let line = keyword::keyword_line(phrase).unwrap_or_else(|| KEYWORDS.to_string());
+        Detector::load(&runtime, &dir, &line, KwsTuning { threshold: keyword::threshold(sensitivity), ..TUNING })
+    }
+
     /// [`Detector::new`] with another threshold and boost (for tuning them).
     #[doc(hidden)]
     pub fn tuned(threshold: f32, score: f32) -> Result<Detector> {
         let runtime = local::installed().ok_or_else(|| anyhow!("the offline voice engine is not installed"))?;
         let dir = model_folder().ok_or_else(|| anyhow!("the wake word model is not installed"))?;
-        Detector::load(&runtime, &dir, KwsTuning { threshold, score, ..TUNING })
+        Detector::load(&runtime, &dir, KEYWORDS, KwsTuning { threshold, score, ..TUNING })
     }
 
-    fn load(runtime: &Path, dir: &Path, tuning: KwsTuning) -> Result<Detector> {
+    fn load(runtime: &Path, dir: &Path, keywords: &str, tuning: KwsTuning) -> Result<Detector> {
         let m = dir.join(KWS_DIR);
         let (encoder, decoder, joiner, tokens) = (m.join(ENCODER), m.join(DECODER), m.join(JOINER), m.join("tokens.txt"));
         let files = TransducerFiles { encoder: &encoder, decoder: &decoder, joiner: &joiner, tokens: &tokens };
-        let spotter = Spotter::new(local::api(runtime)?, &files, KEYWORDS, tuning)?;
+        let spotter = Spotter::new(local::api(runtime)?, &files, keywords, tuning)?;
         Ok(Detector { spotter, gate: Gate::new(), ring: Ring::new(PRE_ROLL_MS.max(LEAD_MS)), always: false })
     }
 
@@ -287,6 +295,11 @@ impl Listener {
         Listener::with(Detector::new()?, heard)
     }
 
+    /// [`Listener::start`] for another wake phrase and sensitivity (0–100).
+    pub fn start_for(phrase: &str, sensitivity: u8, heard: impl FnMut(Heard) + Send + 'static) -> Result<Listener> {
+        Listener::with(Detector::for_phrase(phrase, sensitivity)?, heard)
+    }
+
     fn with(mut detector: Detector, mut heard: impl FnMut(Heard) + Send + 'static) -> Result<Listener> {
         let stop = Arc::new(AtomicBool::new(false));
         let muted = Arc::new(AtomicBool::new(false));
@@ -327,22 +340,55 @@ impl Drop for Listener {
 /// A take started by the wake word begins with it ("Foxy, open Spotify."): drop it, and a greeting before it,
 /// and capitalise what is left ("Open Spotify.").
 pub fn strip_wake_word(text: &str) -> String {
+    strip_wake_phrase(text, keyword::DEFAULT_PHRASE)
+}
+
+const GREETINGS: [&str; 5] = ["hey", "hi", "ok", "okay", "hello"];
+
+/// [`strip_wake_word`] for any wake phrase: its words are dropped from the start of `text` (a greeting the
+/// transcript adds or leaves out is fine: "Hey Foxy" also strips "Foxy, …" and "OK Foxy, …").
+pub fn strip_wake_phrase(text: &str, phrase: &str) -> String {
+    let all: Vec<String> = phrase.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let core: Vec<String> = match all.iter().position(|w| !GREETINGS.contains(&w.as_str())) {
+        Some(i) => all[i..].to_vec(),
+        None => all,
+    };
+    if core.is_empty() {
+        return text.trim().to_string();
+    }
+    let starts_with_core = |s: &str| {
+        let mut s = s;
+        core.iter().all(|want| {
+            let ok = words(s).is_some_and(|w| same_word(&w, want));
+            s = skip_first(s);
+            ok
+        })
+    };
     let mut rest = text.trim();
-    if words(rest).is_some_and(|w| ["hey", "hi", "ok", "okay", "hello"].contains(&w.as_str())) {
+    if words(rest).is_some_and(|w| GREETINGS.contains(&w.as_str())) {
         let after = skip_first(rest);
-        if words(after).is_some_and(|w| is_wake_word(&w)) {
+        if starts_with_core(after) {
             rest = after;
         }
     }
-    if !words(rest).is_some_and(|w| is_wake_word(&w)) {
+    if !starts_with_core(rest) {
         return text.trim().to_string();
     }
-    let rest = skip_first(rest);
+    for _ in &core {
+        rest = skip_first(rest);
+    }
     let mut c = rest.chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c).collect(),
         None => String::new(),
     }
+}
+
+/// The same spoken word, allowing for how the speech engine may spell "Foxy" or "OK".
+fn same_word(heard: &str, want: &str) -> bool {
+    heard == want
+        || (is_wake_word(heard) && is_wake_word(want))
+        || (["ok", "okay"].contains(&heard) && ["ok", "okay"].contains(&want))
 }
 
 /// The first word of `s`, lowercase.
@@ -426,5 +472,11 @@ mod tests {
         assert_eq!(strip_wake_word("Hey, open Notepad."), "Hey, open Notepad.");
         assert_eq!(strip_wake_word("Fox News is on."), "Fox News is on.");
         assert_eq!(strip_wake_word("Open Spotify, Foxy."), "Open Spotify, Foxy.");
+        assert_eq!(strip_wake_phrase("Hey Jarvis, open Paint.", "Hey Jarvis"), "Open Paint.");
+        assert_eq!(strip_wake_phrase("Jarvis open Paint", "Hey Jarvis"), "Open Paint");
+        assert_eq!(strip_wake_phrase("Okay Foxy, mute.", "OK Foxy"), "Mute.");
+        assert_eq!(strip_wake_phrase("Hey Foxy what time is it", "Foxy"), "What time is it");
+        assert_eq!(strip_wake_phrase("Jar open Paint", "Jarvis"), "Jar open Paint");
+        assert_eq!(strip_wake_phrase("Computer, lights.", "ok computer"), "Lights.");
     }
 }

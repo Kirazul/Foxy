@@ -197,6 +197,7 @@ pub(crate) struct Fonts {
     small: Font,
     title: Font,
     hero: Font,
+    icons: Font,
 }
 
 impl Fonts {
@@ -208,6 +209,7 @@ impl Fonts {
             small: Font::ui(12.0, 400, dpi),
             title: Font::ui(16.0, 600, dpi),
             hero: Font::serif(24.0, 400, dpi),
+            icons: Font::icons(14.0, dpi),
         }
     }
 
@@ -253,6 +255,8 @@ pub(crate) enum Glyph {
     Close,
     Chevron,
     Word(&'static str),
+    /// A glyph of the system icon font (back arrow, trash…).
+    Icon(&'static str),
 }
 
 /// One painted thing. `H` is the window's "hot spot" type (what a click means).
@@ -290,6 +294,12 @@ pub(crate) enum Item<H> {
     Badge { r: RECT, mark: &'static str, color: u32, logo: &'static str },
     /// A scroll bar thumb.
     Thumb { r: RECT },
+    /// A flat area in the surface colour: covers what scrolled under the title or the footer, and takes clicks.
+    Fill { r: RECT },
+    /// A 0–100 slider across `r`; drag or click it.
+    Slider { r: RECT, value: u8, hot: H },
+    /// A progress bar, `pct` 0–100.
+    Progress { r: RECT, pct: u8 },
     /// A drop-down list of rows starting at row `first`; painted on top of everything before it.
     List { r: RECT, rows: Vec<String>, sel: Option<usize>, first: usize, row_h: i32, empty: String, hot: fn(usize) -> H },
 }
@@ -346,8 +356,50 @@ impl Chrome {
         passwords: &[bool],
         colors: &'static LocalKey<Cell<Colors>>,
     ) -> anyhow::Result<Chrome> {
+        Chrome::build(class, title, proc, passwords, colors, None)
+    }
+
+    /// [`Chrome::new`] as a hidden page inside `parent` (Settings inside the chat).
+    pub fn new_child(
+        class: &'static str,
+        title: &str,
+        proc: WNDPROC,
+        passwords: &[bool],
+        colors: &'static LocalKey<Cell<Colors>>,
+        parent: HWND,
+    ) -> anyhow::Result<Chrome> {
+        Chrome::build(class, title, proc, passwords, colors, Some(parent))
+    }
+
+    fn build(
+        class: &'static str,
+        title: &str,
+        proc: WNDPROC,
+        passwords: &[bool],
+        colors: &'static LocalKey<Cell<Colors>>,
+        parent: Option<HWND>,
+    ) -> anyhow::Result<Chrome> {
         let cls = ui::register_class(class, proc);
-        let hwnd = ui::create(&cls, WS_EX_APPWINDOW, WS_POPUP | WS_CLIPCHILDREN)?;
+        let hwnd = match parent {
+            // SAFETY: a child of our own window, created hidden.
+            Some(parent) => unsafe {
+                CreateWindowExW(
+                    Default::default(),
+                    PCWSTR(cls.as_ptr()),
+                    PCWSTR::null(),
+                    WS_CHILD | WS_CLIPCHILDREN,
+                    0,
+                    0,
+                    1,
+                    1,
+                    Some(parent),
+                    None,
+                    Some(win::hinstance()),
+                    None,
+                )
+            }?,
+            None => ui::create(&cls, WS_EX_APPWINDOW, WS_POPUP | WS_CLIPCHILDREN)?,
+        };
         let t = win::wide(title);
         // SAFETY: our own window; t is null-terminated.
         unsafe {
@@ -382,8 +434,10 @@ impl Chrome {
             EDIT_PROC.with(|p| p.set(orig));
             edits.push(edit);
         }
-        win::exclude_from_capture(hwnd);
-        win::dwm_round(hwnd, false);
+        if parent.is_none() {
+            win::exclude_from_capture(hwnd);
+            win::dwm_round(hwnd, false);
+        }
         let mut c = Chrome {
             hwnd,
             edits,
@@ -396,7 +450,9 @@ impl Chrome {
             icons: [HICON::default(); 2],
             tracking: false,
         };
-        c.set_icons();
+        if parent.is_none() {
+            c.set_icons();
+        }
         c.apply_theme(theme::current());
         c.apply_dpi(Monitor::at_cursor().dpi);
         Ok(c)
@@ -631,6 +687,9 @@ impl Chrome {
     pub fn hit<H: Copy>(&self, items: &[Item<H>], x: i32, y: i32) -> Option<H> {
         for it in items.iter().rev() {
             match it {
+                // What scrolled under the title or footer can't be clicked there.
+                Item::Fill { r } if inside(r, x, y) => return None,
+                Item::Slider { r, hot, .. } if inside(r, x, y) => return Some(*hot),
                 Item::List { r, rows, first, row_h, hot, .. } => {
                     if inside(r, x, y) {
                         let i = first + ((y - r.top - self.px(4.0)).max(0) / (*row_h).max(1)) as usize;
@@ -711,6 +770,27 @@ impl Chrome {
                     }
                 }
                 Item::Rule { r } => gfx::fill_rect(dib.px(), bw, bh, r.left, r.top, r.right - r.left, 1, t.border),
+                Item::Fill { r } => gfx::fill_rect(dib.px(), bw, bh, r.left, r.top, r.right - r.left, r.bottom - r.top, t.surface),
+                Item::Slider { r, value, hot } => {
+                    let px = dib.px();
+                    let cy = (r.top + r.bottom) as f32 / 2.0;
+                    let (x0, x1) = (r.left as f32 + p(8.0), r.right as f32 - p(8.0));
+                    let kx = x0 + (x1 - x0) * f32::from((*value).min(100)) / 100.0;
+                    gfx::fill_round_rect(px, bw, bh, RectF::new(x0, cy - p(2.0), x1 - x0, p(4.0)), p(2.0), theme::mix(t.border, t.muted, 0.5), 1.0);
+                    gfx::fill_round_rect(px, bw, bh, RectF::new(x0, cy - p(2.0), kx - x0, p(4.0)), p(2.0), ACCENT, 1.0);
+                    let hov = hover == Some(*hot) || pressed == Some(*hot);
+                    gfx::fill_circle(px, bw, bh, kx, cy, p(if hov { 8.0 } else { 7.0 }), ACCENT, 1.0);
+                    gfx::fill_circle(px, bw, bh, kx, cy, p(3.0), ON_ACCENT, 1.0);
+                }
+                Item::Progress { r, pct } => {
+                    let px = dib.px();
+                    let rad = (r.bottom - r.top) as f32 / 2.0;
+                    gfx::fill_round_rect(px, bw, bh, rf(*r), rad, theme::mix(t.border, t.muted, 0.4), 1.0);
+                    let wdt = (r.right - r.left) as f32 * f32::from((*pct).min(100)) / 100.0;
+                    if wdt > 0.5 {
+                        gfx::fill_round_rect(px, bw, bh, RectF::new(r.left as f32, r.top as f32, wdt.max(rad * 2.0), (r.bottom - r.top) as f32), rad, ACCENT, 1.0);
+                    }
+                }
                 Item::Row { r, on, hot, .. } => {
                     let px = dib.px();
                     if *on {
@@ -930,6 +1010,7 @@ impl Chrome {
                 gfx::stroke_line(px, bw, bh, (cx + a, cy - a / 2.0), (cx, cy + a / 2.0), p(1.6), color, 1.0);
             }
             Glyph::Word(s) => crate::text::draw_line(dib.dc, fonts.get(F::Label), s, r, color, DT_CENTER),
+            Glyph::Icon(s) => crate::text::draw_line(dib.dc, fonts.icons.0, s, r, color, DT_CENTER),
         }
     }
 
@@ -1165,14 +1246,23 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 // The Settings window
 // ---------------------------------------------------------------------------------------------------------------
 
-const SIZE: (f64, f64) = (460.0, 648.0);
-const TITLE_H: f64 = 56.0;
+const TITLE_H: f64 = 52.0;
+/// Where the tab's content starts (under the title and the tabs).
+const BODY_TOP: f64 = 104.0;
+/// The footer's height (Cancel, Save).
+const FOOTER_H: f64 = 64.0;
 
 /// EDIT children, in tab order.
 const E_BASE: usize = 0;
 const E_KEY: usize = 1;
 const E_MODEL: usize = 2;
-const PASSWORDS: [bool; 3] = [false, true, false];
+/// Your own wake phrase.
+const E_WAKE: usize = 3;
+const PASSWORDS: [bool; 4] = [false, true, false, false];
+/// Ready-made wake phrases (the last chip is "Custom").
+const WAKE_PRESETS: [&str; 3] = ["Foxy", "Hey Foxy", "OK Foxy"];
+/// The Ollama model Settings offers to pull: good at tool calls, fits in 8 GB of memory.
+pub(crate) const OLLAMA_RECOMMENDED: &str = "qwen3:8b";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -1184,6 +1274,7 @@ enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hot {
     Close,
+    Back,
     Tab(Tab),
     /// Something in the provider / model area.
     C(CHot),
@@ -1202,6 +1293,18 @@ enum Hot {
     Test,
     Cancel,
     Save,
+    Sounds,
+    Volume,
+    SpeakReplies,
+    /// A wake phrase chip: a preset, or [`WAKE_PRESETS`]`.len()` for "Custom".
+    WakePhrase(usize),
+    Sensitivity,
+    /// Offline speech model `i` of the list: use it, download it, delete it.
+    ModelUse(usize),
+    ModelGet(usize),
+    ModelDelete(usize),
+    ModelCancel,
+    OllamaPull,
 }
 
 struct Window {
@@ -1222,7 +1325,19 @@ struct Window {
     hover: Option<Hot>,
     pressed: Option<Hot>,
     items: Vec<Item<Hot>>,
-    prev_fg: HWND,
+    /// The tab's content is scrolled up this far, and how tall it was at the last layout.
+    scroll: i32,
+    content_h: i32,
+    /// A slider being dragged.
+    sliding: Option<Hot>,
+    /// The wake phrase is the user's own (the text box shows).
+    wake_custom: bool,
+    /// The data notice for the chosen provider must be agreed to before saving.
+    disclose_pending: bool,
+    /// The offline speech models, as the app last reported them.
+    models: Vec<crate::VoiceModelInfo>,
+    /// Ollama's models (None: not running or not asked).
+    ollama: Option<crate::OllamaInfo>,
 }
 
 thread_local! {
@@ -1236,11 +1351,14 @@ fn with<R>(f: impl FnOnce(&mut Window) -> R) -> Option<R> {
     STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
 }
 
-pub fn init() -> anyhow::Result<()> {
-    let c = Chrome::new("FoxyFaceSettings", t(Msg::SettingsTitle), Some(settings_proc), &PASSWORDS, &COLORS)?;
-    crate::guard::register(c.hwnd, "Settings window", crate::guard::Kind::Painted, || with(|w| w.visible), || {
-        close();
-    });
+/// Create the Settings page inside the chat window `parent` (hidden until [`show`]).
+pub fn init(parent: HWND) -> anyhow::Result<()> {
+    let c = Chrome::new_child("FoxyFaceSettings", t(Msg::SettingsTitle), Some(settings_proc), &PASSWORDS, &COLORS, parent)?;
+    crate::guard::register(c.hwnd, "Settings page", crate::guard::Kind::Painted, || {
+        // (None: one of the two is busy; the guard asks again.)
+        let page = with(|w| w.visible)?;
+        Some(page && crate::popup::page_on_screen()?)
+    }, close);
     STATE.with(|s| {
         *s.borrow_mut() = Some(Window {
             c,
@@ -1257,7 +1375,13 @@ pub fn init() -> anyhow::Result<()> {
             hover: None,
             pressed: None,
             items: Vec::new(),
-            prev_fg: HWND::default(),
+            scroll: 0,
+            content_h: 0,
+            sliding: None,
+            wake_custom: false,
+            disclose_pending: false,
+            models: Vec::new(),
+            ollama: None,
         })
     });
     Ok(())
@@ -1273,27 +1397,105 @@ pub fn destroy() {
 
 /// Open the window with `s` (or just bring it forward if it is already open).
 pub fn show(s: Settings) {
-    let open = with(|w| {
+    let fresh = with(|w| {
         if w.visible {
-            return (w.c.hwnd, None);
-        }
-        let fg = win::foreground();
-        if fg != w.c.hwnd {
-            w.prev_fg = fg;
+            return false;
         }
         w.load(s);
         w.c.apply_theme(theme_for(&w.s.theme));
-        w.c.show_centered(SIZE);
         w.visible = true;
         if w.s.has_key {
             w.connect.start_probe(&w.c);
         }
-        w.relayout();
-        (w.c.hwnd, None)
+        true
     });
-    if let Some((hwnd, focus)) = open {
-        win::force_foreground(hwnd, focus);
+    if fresh.is_some() {
+        open_page();
     }
+    if fresh == Some(true) {
+        ui::emit(FaceEvent::OllamaList);
+    }
+}
+
+/// Put the page on screen: the chat opens (as the full chat) with Settings over it, and the page takes the keys.
+fn open_page() {
+    crate::popup::show_page(true);
+    let (w, h) = crate::popup::client_size();
+    fit_page(w, h);
+    let hwnd = with(|w| {
+        crate::guard::showing(w.c.hwnd);
+        // SAFETY: our own child window.
+        unsafe {
+            let _ = ShowWindow(w.c.hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
+        }
+        w.relayout();
+        w.c.hwnd
+    });
+    if let Some(hwnd) = hwnd {
+        // SAFETY: focus our own child (the chat already has the foreground).
+        unsafe {
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
+}
+
+/// The chat window was resized (or opened): the page fills it.
+pub fn fit_page(w: i32, h: i32) {
+    with(|win_| {
+        let dpi = crate::popup::dpi();
+        if dpi != 0 {
+            win_.c.apply_dpi(dpi);
+        }
+        // SAFETY: our own child.
+        unsafe {
+            let _ = SetWindowPos(win_.c.hwnd, None, 0, 0, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+        win_.relayout();
+    });
+}
+
+/// The keyboard goes to the page (the chat was activated while it shows).
+pub fn focus_page() {
+    let hwnd = with(|w| w.visible.then_some(w.c.hwnd)).flatten();
+    if let Some(hwnd) = hwnd {
+        // SAFETY: our own child.
+        unsafe {
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
+}
+
+/// The chat closed while the page showed: drop the changes (as Cancel does).
+pub fn cancel_page() {
+    if with(|w| w.visible).unwrap_or(false) {
+        hide();
+    }
+}
+
+/// The offline speech models changed (catalog, download progress).
+pub fn voice_models(mut list: Vec<crate::VoiceModelInfo>) {
+    with(|w| {
+        // While the page is open, the model picked there (not saved yet) stays the one marked.
+        if w.visible && !w.s.voice_model.is_empty() {
+            for m in &mut list {
+                m.chosen = m.id == w.s.voice_model;
+            }
+        }
+        w.models = list;
+        if w.visible && w.tab == Tab::Voice {
+            w.relayout();
+        }
+    });
+}
+
+/// Ollama's models (or that it isn't running), and a pull's progress.
+pub fn ollama(info: Option<crate::OllamaInfo>) {
+    with(|w| {
+        w.ollama = info;
+        if w.visible && w.tab == Tab::Model {
+            w.relayout();
+        }
+    });
 }
 
 /// A shortcut couldn't be registered: show Settings again on its tab (General, or Voice for the voice shortcut)
@@ -1313,16 +1515,16 @@ pub fn hotkey_failed(which: Which, e: &str) {
                 w.voice_note = note;
             }
         }
-        if !w.visible {
+        let fresh = !w.visible;
+        if fresh {
             w.c.apply_theme(theme_for(&w.s.theme));
-            w.c.show_centered(SIZE);
             w.visible = true;
         }
         w.relayout();
-        w.c.hwnd
+        fresh
     });
-    if let Some(hwnd) = open {
-        win::force_foreground(hwnd, None);
+    if open.is_some() {
+        open_page();
     }
 }
 
@@ -1357,11 +1559,12 @@ pub fn signed_in(id: u32, result: &Result<Secret, String>) {
         }
         let got = w.connect.signed_in(&w.c, id, result);
         w.relayout();
-        got.then_some(w.c.hwnd)
+        got.then_some(())
     })
     .flatten();
-    if let Some(hwnd) = front {
-        win::force_foreground(hwnd, None);
+    if front.is_some() {
+        crate::popup::show_card();
+        focus_page();
     }
 }
 
@@ -1422,11 +1625,13 @@ fn lang_label(l: Lang) -> String {
 }
 
 fn close() {
-    let prev = with(|w| {
+    let closed = with(|w| {
         if !w.visible {
-            return None;
+            return false;
         }
         w.visible = false;
+        w.sliding = None;
+        w.disclose_pending = false;
         w.connect.stop_wait(&w.c);
         w.connect.close_drop();
         w.recording = None;
@@ -1439,20 +1644,60 @@ fn close() {
         unsafe {
             let _ = ShowWindow(w.c.hwnd, SW_HIDE);
         }
-        Some(w.prev_fg)
+        true
     })
-    .flatten();
-    if let Some(prev) = prev {
-        win::restore_foreground(prev);
+    .unwrap_or(false);
+    if closed {
+        // Back to the conversation.
+        crate::popup::show_page(false);
     }
 }
 
 fn save() {
     let s = with(|w| w.validated()).flatten();
+    // A new provider sees what is on screen: the user agrees to that before it is saved.
+    let s = s.and_then(|s| {
+        with(|w| {
+            let host = data_host(&s.base_url);
+            if host.as_deref().is_some_and(|h| h != w.s.disclosed) && !w.disclose_pending {
+                w.disclose_pending = true;
+                w.tab = Tab::Model;
+                w.scroll = i32::MAX;
+                w.relayout();
+                return None;
+            }
+            Some(Settings { disclosed: host.unwrap_or_else(|| w.s.disclosed.clone()), ..s })
+        })
+        .flatten()
+    });
     if let Some(s) = s {
         ui::emit(FaceEvent::SaveSettings(s));
         // The chat already shows the chosen theme (live preview), and the app re-applies it once saved.
         close();
+    }
+}
+
+/// The host that sees the user's screen text and screenshots for this endpoint, or None when the model runs on
+/// this PC (nothing leaves it).
+pub(crate) fn data_host(base: &str) -> Option<String> {
+    let rest = base.trim().split("://").nth(1).unwrap_or(base.trim());
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let name = if host.starts_with('[') { host.split(']').next().unwrap_or(host).trim_start_matches('[') } else { host.split(':').next().unwrap_or(host) };
+    let local = name.is_empty() || name.eq_ignore_ascii_case("localhost") || name == "::1" || name.starts_with("127.") || name.ends_with(".localhost");
+    (!local).then(|| name.to_ascii_lowercase())
+}
+
+/// What to say about a custom wake phrase (None: nothing to warn about).
+fn wake_note(phrase: &str) -> Option<(String, Tone)> {
+    use foxy_voice::keyword::Check;
+    match foxy_voice::keyword::check(phrase) {
+        Check::Good => None,
+        Check::Empty => Some((t(Msg::WakeEmpty).into(), Tone::Bad)),
+        Check::NotLetters => Some((t(Msg::WakeLetters).into(), Tone::Bad)),
+        Check::TooLong => Some((t(Msg::WakeTooLong).into(), Tone::Bad)),
+        Check::TooShort => Some((t(Msg::WakeTooShort).into(), Tone::Muted)),
+        Check::Common(word) => Some((tf(Msg::WakeCommon, &[("word", &word)]), Tone::Muted)),
     }
 }
 
@@ -1467,6 +1712,11 @@ impl Window {
         // Without a saved choice (Settings built elsewhere), Cancel keeps the language in use now.
         let empty = s.language.trim().is_empty();
         self.lang_saved = if empty { i18n::current() } else { i18n::from_setting(Some(&s.language)) };
+        self.scroll = 0;
+        self.sliding = None;
+        self.disclose_pending = false;
+        self.wake_custom = !s.wake_phrase.is_empty() && !WAKE_PRESETS.iter().any(|p| p.eq_ignore_ascii_case(&s.wake_phrase));
+        set_text(self.c.edits[E_WAKE], if self.wake_custom { &s.wake_phrase } else { "" });
         self.s = s;
         if !empty {
             self.s.language = self.lang_saved.code().to_string();
@@ -1499,7 +1749,17 @@ impl Window {
             self.c.focus(self.connect.problem_edit());
             return None;
         }
-        let s = self.collect();
+        let mut s = self.collect();
+        if self.wake_custom {
+            let phrase = edit_text(self.c.edits[E_WAKE]).split_whitespace().collect::<Vec<_>>().join(" ");
+            if !foxy_voice::keyword::check(&phrase).usable() {
+                self.tab = Tab::Voice;
+                self.relayout();
+                self.c.focus(E_WAKE);
+                return None;
+            }
+            s.wake_phrase = phrase;
+        }
         if let Some(why) = voice_hotkey_problem(&s.hotkey, &s.voice_hotkey) {
             self.tab = Tab::Voice;
             self.voice_note = Some((why.into(), Tone::Bad));
@@ -1512,8 +1772,21 @@ impl Window {
     fn relayout(&mut self) {
         self.items = self.layout();
         let dropping = self.connect.dropping();
-        let model_tab = self.tab == Tab::Model;
-        self.c.sync_edits(&self.items, |i| !model_tab || (dropping && i != E_MODEL));
+        let tab = self.tab;
+        // Text boxes show on their tab, and only while wholly inside the scrolled area (never over the title).
+        let (_, h) = self.c.client();
+        let (top, bottom) = (self.c.px(BODY_TOP), h - self.c.px(FOOTER_H));
+        let field = |i: usize| {
+            self.items.iter().find_map(|it| match it {
+                Item::Field { r, edit, .. } if *edit == i => Some(*r),
+                _ => None,
+            })
+        };
+        let hidden = |i: usize| {
+            let on_tab = if i == E_WAKE { tab == Tab::Voice && self.wake_custom && self.s.wake_word } else { tab == Tab::Model };
+            !on_tab || (dropping && i != E_MODEL) || field(i).is_none_or(|r| r.top < top || r.bottom > bottom)
+        };
+        self.c.sync_edits(&self.items, hidden);
         self.c.invalidate();
     }
 
@@ -1529,15 +1802,48 @@ impl Window {
         }
     }
 
-    fn layout(&self) -> Vec<Item<Hot>> {
+    /// The page: a title with a back arrow, the tabs, the tab's content (it scrolls when taller than the window),
+    /// and Cancel / Save.
+    fn layout(&mut self) -> Vec<Item<Hot>> {
         let t_ = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, h) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
+        let (top, fy) = (p(BODY_TOP), h - p(FOOTER_H));
+        // The content first, at its scroll position; what runs past the top or the bottom is covered below.
         let mut items = Vec::new();
-        // Title bar.
-        items.push(Item::Text { r: rect(x0, 0, x1 - p(40.0), p(TITLE_H)), s: t(Msg::Settings).into(), font: F::Title, color: t_.text, align: DT_LEFT });
-        items.push(Item::Icon { r: rect(w - p(48.0), p(12.0), w - p(16.0), p(44.0)), glyph: Glyph::Close, hot: Hot::Close });
+        if self.tab == Tab::Model && (self.connect.picking || self.connect.dropping()) {
+            // The provider list and the model list scroll by themselves.
+            self.scroll = 0;
+        }
+        let y0 = top + p(8.0) - self.scroll;
+        let end = match self.tab {
+            Tab::Model => self.layout_model(&mut items, y0, fy - p(8.0)),
+            Tab::Voice => self.layout_voice(&mut items, y0),
+            Tab::General => self.layout_general(&mut items, y0),
+        };
+        let content = end - y0 + p(16.0);
+        let view = fy - top;
+        let max = (content - view).max(0);
+        if self.scroll > max || self.content_h != content {
+            self.content_h = content;
+            if self.scroll > max {
+                self.scroll = max;
+                return self.layout();
+            }
+        }
+        if max > 0 {
+            // A thin thumb shows where you are.
+            let th = (view * view / content).max(p(24.0));
+            let ty = top + (view - th) * self.scroll / max;
+            items.push(Item::Thumb { r: rect(w - p(7.0), ty, w - p(4.0), ty + th) });
+        }
+        items.push(Item::Fill { r: rect(0, 0, w, top) });
+        items.push(Item::Fill { r: rect(0, fy, w, h) });
+        // Title: back to the conversation.
+        items.push(Item::Icon { r: rect(p(12.0), p(10.0), p(44.0), p(42.0)), glyph: Glyph::Icon("\u{E72B}"), hot: Hot::Back });
+        items.push(Item::Text { r: rect(p(50.0), 0, x1 - p(40.0), p(TITLE_H)), s: t(Msg::Settings).into(), font: F::Title, color: t_.text, align: DT_LEFT });
+        items.push(Item::Icon { r: rect(w - p(46.0), p(10.0), w - p(14.0), p(42.0)), glyph: Glyph::Close, hot: Hot::Close });
         // Tabs.
         let tabs = rect(x0, p(TITLE_H), x1, p(TITLE_H + 36.0));
         items.push(Item::Panel { r: tabs });
@@ -1546,25 +1852,21 @@ impl Window {
             let l = tabs.left + p(3.0) + i as i32 * seg_w;
             items.push(Item::Segment { r: rect(l, tabs.top + p(3.0), l + seg_w, tabs.bottom - p(3.0)), s: t(name).into(), on: self.tab == tab, hot: Hot::Tab(tab) });
         }
-        let top = p(112.0);
-        let fy = h - p(68.0);
-        match self.tab {
-            Tab::Model => self.layout_model(&mut items, top, fy - p(8.0)),
-            Tab::Voice => self.layout_voice(&mut items, top),
-            Tab::General => self.layout_general(&mut items, top),
-        }
         // Footer: buttons as wide as their words (88 DIP at least).
         items.push(Item::Rule { r: rect(0, fy, w, fy + 1) });
-        let (by, bh) = (h - p(52.0), p(36.0));
+        let (by, bh) = (h - p(50.0), p(36.0));
         let bw = |s: &str| p(88.0).max(self.c.text_w(F::Semi, s) + p(28.0));
-        let save = rect(x1 - bw(t(Msg::Save)), by, x1, by + bh);
+        let save_label = if self.disclose_pending { t(Msg::AgreeSave) } else { t(Msg::Save) };
+        let save = rect(x1 - bw(save_label), by, x1, by + bh);
         let cancel = rect(save.left - p(8.0) - bw(t(Msg::Cancel)), by, save.left - p(8.0), by + bh);
         items.push(Item::Button { r: cancel, s: t(Msg::Cancel).into(), style: Btn::Secondary, enabled: true, hot: Hot::Cancel });
-        items.push(Item::Button { r: save, s: t(Msg::Save).into(), style: Btn::Primary, enabled: true, hot: Hot::Save });
+        items.push(Item::Button { r: save, s: save_label.into(), style: Btn::Primary, enabled: true, hot: Hot::Save });
         if self.tab == Tab::Model && !self.connect.picking {
             let test = t(Msg::TestConnection);
             let tw = (self.c.text_w(F::Semi, test) + p(28.0)).min(cancel.left - p(8.0) - x0);
-            items.push(Item::Button { r: rect(x0, by, x0 + tw, by + bh), s: test.into(), style: Btn::Secondary, enabled: true, hot: Hot::Test });
+            if tw > p(60.0) {
+                items.push(Item::Button { r: rect(x0, by, x0 + tw, by + bh), s: test.into(), style: Btn::Secondary, enabled: true, hot: Hot::Test });
+            }
         }
         if self.tab == Tab::Model
             && let Some(list) = self.connect.list_item(&self.c, &items, p(104.0), fy - p(8.0), |i| Hot::C(CHot::Row(i)))
@@ -1579,22 +1881,58 @@ impl Window {
         items
     }
 
-    fn layout_model(&self, items: &mut Vec<Item<Hot>>, y: i32, bottom: i32) {
+    fn layout_model(&self, items: &mut Vec<Item<Hot>>, y: i32, bottom: i32) -> i32 {
+        let t_ = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
         if self.connect.picking {
             self.label_row(items, y, t(Msg::ChooseBrain), None);
-            self.connect.layout(&self.c, items, (x0, x1, y + p(24.0), bottom), Hot::C);
-            return;
+            return self.connect.layout(&self.c, items, (x0, x1, y + p(24.0), bottom), Hot::C);
         }
-        let y = self.connect.layout(&self.c, items, (x0, x1, y, bottom), Hot::C);
+        let mut y = self.connect.layout(&self.c, items, (x0, x1, y, bottom), Hot::C);
         let base = self.connect.p().base;
-        if y + p(56.0) <= bottom {
-            self.label_row(items, y, t(Msg::ThinkingEffort), None);
-            let names = [t(Msg::EffortLow), t(Msg::EffortMedium), t(Msg::EffortHigh)];
-            items.extend(self.c.chips(x0, y + p(22.0), &names, effort_index(&self.s.effort, base), Hot::Effort));
+        self.label_row(items, y, t(Msg::ThinkingEffort), None);
+        let names = [t(Msg::EffortLow), t(Msg::EffortMedium), t(Msg::EffortHigh)];
+        items.extend(self.c.chips(x0, y + p(22.0), &names, effort_index(&self.s.effort, base), Hot::Effort));
+        y += p(66.0);
+        // Ollama on this PC: its models, and one click to get a good one.
+        if self.connect.p().id == "ollama"
+            && let Some(o) = &self.ollama
+        {
+            let have = if o.models.is_empty() { t(Msg::OllamaNone).to_string() } else { o.models.join(", ") };
+            self.label_row(items, y, t(Msg::OllamaModels), None);
+            let hh = self.c.para_h(F::Small, &have, x1 - x0);
+            items.push(Item::Para { r: rect(x0, y + p(24.0), x1, y + p(24.0) + hh), s: have, font: F::Small, color: t_.secondary });
+            y += p(24.0) + hh + p(10.0);
+            match &o.pulling {
+                Some((m, pct)) => {
+                    items.push(Item::Text { r: rect(x0, y, x1, y + p(20.0)), s: tf(Msg::OllamaPulling, &[("model", m), ("pct", &pct.to_string())]), font: F::Small, color: t_.secondary, align: DT_LEFT });
+                    items.push(Item::Progress { r: rect(x0, y + p(26.0), x1, y + p(32.0)), pct: *pct });
+                    y += p(44.0);
+                }
+                None if !o.models.iter().any(|m| m == OLLAMA_RECOMMENDED) => {
+                    let label = tf(Msg::OllamaGet, &[("model", &OLLAMA_RECOMMENDED)]);
+                    let bw = self.c.text_w(F::Semi, &label) + p(28.0);
+                    items.push(Item::Button { r: rect(x0, y, x0 + bw.min(x1 - x0), y + p(34.0)), s: label, style: Btn::Secondary, enabled: true, hot: Hot::OllamaPull });
+                    y += p(44.0);
+                }
+                None => {}
+            }
+            if let Some(e) = &o.error {
+                items.push(Item::Text { r: rect(x0, y, x1, y + p(18.0)), s: e.clone(), font: F::Small, color: DANGER, align: DT_LEFT });
+                y += p(26.0);
+            }
         }
+        // What leaves this PC, and to whom.
+        let base_url = self.collect().base_url;
+        let (note, color) = match data_host(&base_url) {
+            Some(host) => (tf(Msg::DataSentTo, &[("host", &host)]), if self.disclose_pending { ACCENT_TEXT } else { t_.muted }),
+            None => (t(Msg::DataStaysHere).to_string(), t_.muted),
+        };
+        let nh = self.c.para_h(F::Small, &note, x1 - x0);
+        items.push(Item::Para { r: rect(x0, y, x1, y + nh), s: note, font: F::Small, color });
+        y + nh
     }
 
     /// A toggle row with its title and the paragraph under it. Returns where the next row starts.
@@ -1610,24 +1948,23 @@ impl Window {
         y + p(28.0) + ph + p(12.0)
     }
 
-    fn layout_voice(&self, items: &mut Vec<Item<Hot>>, y: i32) {
+    fn layout_voice(&self, items: &mut Vec<Item<Hot>>, y: i32) -> i32 {
         let t_ = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
         let (x0, x1) = (p(24.0), w - p(24.0));
-        // What it is and where it stands, in one panel (as tall as its text).
+        // What it is and where it stands, then the speech models to choose from.
         let (state, tone) = engine_line(ENGINE.with(Cell::get));
         self.label_row(items, y, t(Msg::OfflineVoice), Some((state, if tone == Tone::Ok { ACCENT_TEXT } else { tone.color(&t_) })));
-        let what = t(Msg::VoiceAbout);
-        let inner = (x1 - x0) - p(32.0);
-        let what_h = self.c.para_h(F::Label, what, inner);
-        let panel = rect(x0, y + p(26.0), x1, y + p(26.0) + p(14.0) + what_h + p(40.0));
-        items.push(Item::Panel { r: panel });
-        items.push(Item::Para { r: rect(panel.left + p(16.0), panel.top + p(14.0), panel.right - p(16.0), panel.top + p(14.0) + what_h), s: what.into(), font: F::Label, color: t_.text });
-        let model = format!("NVIDIA FastConformer · {}", t(Msg::VoicePrivate));
-        items.push(Item::Text { r: rect(panel.left + p(16.0), panel.bottom - p(32.0), panel.right - p(16.0), panel.bottom - p(10.0)), s: model, font: F::Small, color: t_.muted, align: DT_LEFT });
+        let what = format!("{} {}", t(Msg::VoiceAbout), t(Msg::VoicePrivate));
+        let what_h = self.c.para_h(F::Small, &what, x1 - x0);
+        items.push(Item::Para { r: rect(x0, y + p(24.0), x1, y + p(24.0) + what_h), s: what, font: F::Small, color: t_.muted });
+        let mut y = y + p(24.0) + what_h + p(10.0);
+        for (i, m) in self.models.iter().enumerate() {
+            y = self.model_row(items, y, i, m) + p(8.0);
+        }
         // The voice shortcut, recorded like the main hotkey.
-        let y = panel.bottom + p(18.0);
+        let y = y + p(10.0);
         let note = self.voice_note.as_ref().map(|(s, tone)| (s.clone(), tone.color(&t_)));
         self.label_row(items, y, t(Msg::VoiceShortcut), note);
         let (s, active) = match &self.recording {
@@ -1654,12 +1991,104 @@ impl Window {
         let more_h = self.c.para_h(F::Small, &more, x1 - x0);
         let y = y + p(6.0);
         items.push(Item::Para { r: rect(x0, y, x1, y + more_h), s: more, font: F::Small, color: t_.muted });
-        // The wake word.
+        // The wake word: on/off, which phrase, how readily it is heard.
         let y = y + more_h + p(14.0);
-        self.toggle_row(items, y, self.s.wake_word, Hot::WakeWord, t(Msg::WakeWord), t(Msg::WakeWordWhy));
+        let mut y = self.toggle_row(items, y, self.s.wake_word, Hot::WakeWord, t(Msg::WakeWord), t(Msg::WakeWordWhy));
+        if self.s.wake_word {
+            self.label_row(items, y, t(Msg::WakePhrase), None);
+            let mut names: Vec<&str> = WAKE_PRESETS.to_vec();
+            names.push(t(Msg::WakeCustom));
+            let on = if self.wake_custom {
+                WAKE_PRESETS.len()
+            } else {
+                WAKE_PRESETS.iter().position(|p| p.eq_ignore_ascii_case(&self.s.wake_phrase)).unwrap_or(0)
+            };
+            items.extend(self.c.chips(x0, y + p(22.0), &names, on, Hot::WakePhrase));
+            y += p(64.0);
+            if self.wake_custom {
+                items.push(Item::Field { r: rect(x0, y, x1, y + p(38.0)), edit: E_WAKE, button: None });
+                y += p(44.0);
+                if let Some((note, tone)) = wake_note(&edit_text(self.c.edits[E_WAKE])) {
+                    let nh = self.c.para_h(F::Small, &note, x1 - x0);
+                    items.push(Item::Para { r: rect(x0, y, x1, y + nh), s: note, font: F::Small, color: tone.color(&t_) });
+                    y += nh + p(8.0);
+                }
+            }
+            let pct = format!("{}%", self.s.wake_sensitivity);
+            self.label_row(items, y, t(Msg::WakeSensitivity), Some((pct, t_.muted)));
+            items.push(Item::Slider { r: rect(x0 - p(8.0), y + p(22.0), x1 + p(8.0), y + p(46.0)), value: self.s.wake_sensitivity, hot: Hot::Sensitivity });
+            let hint = t(Msg::WakeSensitivityWhy);
+            let hh = self.c.para_h(F::Small, hint, x1 - x0);
+            items.push(Item::Para { r: rect(x0, y + p(50.0), x1, y + p(50.0) + hh), s: hint.into(), font: F::Small, color: t_.muted });
+            y += p(50.0) + hh + p(14.0);
+        }
+        self.toggle_row(items, y, self.s.speak_replies, Hot::SpeakReplies, t(Msg::SpeakReplies), t(Msg::SpeakRepliesWhy))
     }
 
-    fn layout_general(&self, items: &mut Vec<Item<Hot>>, y: i32) {
+    /// One offline speech model: its name, languages, size and speed, and what can be done with it.
+    fn model_row(&self, items: &mut Vec<Item<Hot>>, y: i32, i: usize, m: &crate::VoiceModelInfo) -> i32 {
+        let t_ = self.c.theme;
+        let p = |d: f64| self.c.px(d);
+        let (w, _) = self.c.client();
+        let (x0, x1) = (p(24.0), w - p(24.0));
+        let langs = if m.languages.len() > 6 {
+            tf(Msg::LanguagesMany, &[("n", &m.languages.len().to_string())])
+        } else {
+            m.languages.iter().map(|l| l.to_uppercase()).collect::<Vec<_>>().join(" · ")
+        };
+        let speed = t([Msg::SpeedFastest, Msg::SpeedFast, Msg::SpeedSlower][usize::from(m.speed.min(2))]);
+        let detail = format!("{langs}  ·  {} MB  ·  {speed}", m.mb);
+        let h = p(62.0);
+        let panel = rect(x0, y, x1, y + h);
+        items.push(Item::Panel { r: panel });
+        if m.chosen && m.downloaded {
+            items.push(Item::Row { r: panel, on: true, last: false, hot: Hot::ModelUse(i) });
+        }
+        // The action on the right: what it is wide decides how much room the words get.
+        let (ax, ay) = (panel.right - p(12.0), panel.top + p(14.0));
+        let action_w = match (m.progress, m.downloaded, m.chosen) {
+            (Some(pct), _, _) => {
+                let bar = rect(ax - p(120.0), ay + p(14.0), ax - p(34.0), ay + p(20.0));
+                items.push(Item::Progress { r: bar, pct });
+                items.push(Item::Text { r: rect(bar.left, ay - p(4.0), bar.right, ay + p(12.0)), s: format!("{pct}%"), font: F::Small, color: t_.secondary, align: DT_CENTER });
+                items.push(Item::Icon { r: rect(ax - p(30.0), ay + p(2.0), ax, ay + p(32.0)), glyph: Glyph::Close, hot: Hot::ModelCancel });
+                p(124.0)
+            }
+            (None, true, true) => {
+                let s = t(Msg::InUse);
+                let tw = self.c.text_w(F::Semi, s);
+                items.push(Item::Text { r: rect(ax - tw, ay, ax, ay + p(34.0)), s: s.into(), font: F::Semi, color: ACCENT_TEXT, align: DT_RIGHT });
+                tw
+            }
+            (None, true, false) => {
+                let s = t(Msg::UseModel);
+                let bw = self.c.text_w(F::Semi, s) + p(24.0);
+                let del = !m.bundled;
+                let right = if del { ax - p(36.0) } else { ax };
+                items.push(Item::Button { r: rect(right - bw, ay, right, ay + p(34.0)), s: s.into(), style: Btn::Secondary, enabled: true, hot: Hot::ModelUse(i) });
+                if del {
+                    items.push(Item::Icon { r: rect(ax - p(32.0), ay + p(2.0), ax, ay + p(32.0)), glyph: Glyph::Icon("\u{E74D}"), hot: Hot::ModelDelete(i) });
+                }
+                bw + if del { p(36.0) } else { 0 }
+            }
+            (None, false, _) => {
+                let s = t(Msg::Download);
+                let bw = self.c.text_w(F::Semi, s) + p(24.0);
+                items.push(Item::Button { r: rect(ax - bw, ay, ax, ay + p(34.0)), s: s.into(), style: Btn::Secondary, enabled: true, hot: Hot::ModelGet(i) });
+                bw
+            }
+        };
+        let tx1 = ax - action_w - p(10.0);
+        items.push(Item::Text { r: rect(panel.left + p(14.0), panel.top + p(10.0), tx1, panel.top + p(30.0)), s: m.name.clone(), font: F::Semi, color: t_.text, align: DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS });
+        let (line, color) = match &m.error {
+            Some(e) => (e.clone(), DANGER),
+            None => (detail, t_.muted),
+        };
+        items.push(Item::Text { r: rect(panel.left + p(14.0), panel.top + p(32.0), tx1, panel.top + p(52.0)), s: line, font: F::Small, color, align: DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS });
+        panel.bottom
+    }
+
+    fn layout_general(&self, items: &mut Vec<Item<Hot>>, y: i32) -> i32 {
         let t_ = self.c.theme;
         let p = |d: f64| self.c.px(d);
         let (w, _) = self.c.client();
@@ -1693,7 +2122,14 @@ impl Window {
         items.push(Item::Text { r: rect(x0, y, x1, y + p(18.0)), s: t(Msg::HotkeyGestures).into(), font: F::Small, color: t_.muted, align: DT_LEFT });
         let y = y + p(28.0);
         let y = self.toggle_row(items, y, self.s.full_access, Hot::FullAccess, t(Msg::FullAccess), t(Msg::FullAccessWhy));
-        self.toggle_row(items, y, self.s.shared_cursor, Hot::SharedCursor, t(Msg::SharedCursor), t(Msg::SharedCursorWhy));
+        let y = self.toggle_row(items, y, self.s.shared_cursor, Hot::SharedCursor, t(Msg::SharedCursor), t(Msg::SharedCursorWhy));
+        let mut y = self.toggle_row(items, y, self.s.sounds, Hot::Sounds, t(Msg::Sounds), t(Msg::SoundsWhy));
+        if self.s.sounds {
+            self.label_row(items, y, t(Msg::Volume), Some((format!("{}%", self.s.sound_volume), t_.muted)));
+            items.push(Item::Slider { r: rect(x0 - p(8.0), y + p(22.0), x1 + p(8.0), y + p(46.0)), value: self.s.sound_volume, hot: Hot::Volume });
+            y += p(56.0);
+        }
+        y
     }
 
     /// The open language list under the language box, down to `bottom` (scrolls with the wheel).
@@ -1746,8 +2182,37 @@ impl Window {
     fn click(&mut self, hot: Hot) -> Option<HWND> {
         let mut focus = None;
         match hot {
-            Hot::Close | Hot::Cancel | Hot::Save => {}
+            Hot::Close | Hot::Back | Hot::Cancel | Hot::Save | Hot::Volume | Hot::Sensitivity => {}
+            Hot::Sounds => self.s.sounds = !self.s.sounds,
+            Hot::SpeakReplies => self.s.speak_replies = !self.s.speak_replies,
+            Hot::WakePhrase(i) => {
+                if let Some(preset) = WAKE_PRESETS.get(i) {
+                    self.wake_custom = false;
+                    self.s.wake_phrase = preset.to_string();
+                } else {
+                    self.wake_custom = true;
+                    focus = Some(self.c.edits[E_WAKE]);
+                }
+            }
+            Hot::ModelUse(i) => {
+                if let Some(m) = self.models.get(i) {
+                    self.s.voice_model = m.id.clone();
+                    for (k, other) in self.models.iter_mut().enumerate() {
+                        other.chosen = k == i;
+                    }
+                }
+            }
+            Hot::ModelGet(i) | Hot::ModelDelete(i) => {
+                if let Some(m) = self.models.get(i) {
+                    ui::emit(FaceEvent::VoiceModel { id: m.id.clone(), download: matches!(hot, Hot::ModelGet(_)) });
+                }
+            }
+            Hot::ModelCancel => ui::emit(FaceEvent::CancelVoiceModel),
+            Hot::OllamaPull => ui::emit(FaceEvent::OllamaPull(OLLAMA_RECOMMENDED.into())),
             Hot::Tab(tab) => {
+                if self.tab != tab {
+                    self.scroll = 0;
+                }
                 self.tab = tab;
                 self.connect.close_drop();
                 self.recording = None;
@@ -1809,6 +2274,24 @@ impl Window {
             self.relayout();
         }
         focus
+    }
+
+    /// A slider follows the mouse at client x.
+    fn slide(&mut self, hot: Hot, x: i32) {
+        let Some(r) = self.items.iter().find_map(|it| match it {
+            Item::Slider { r, hot: h, .. } if *h == hot => Some(*r),
+            _ => None,
+        }) else {
+            return;
+        };
+        let (x0, x1) = (r.left + self.c.px(8.0), r.right - self.c.px(8.0));
+        let v = ((x - x0) as f32 / (x1 - x0).max(1) as f32 * 100.0).round().clamp(0.0, 100.0) as u8;
+        match hot {
+            Hot::Volume => self.s.sound_volume = v,
+            Hot::Sensitivity => self.s.wake_sensitivity = v,
+            _ => return,
+        }
+        self.relayout();
     }
 
     /// A key while the hotkey recorder is active. Returns true when it was used.
@@ -1948,9 +2431,23 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             LRESULT(0)
         }
         WM_NCHITTEST => {
-            let caption = with(|w| caption_hit(hwnd, lp, w.c.px(TITLE_H), |x, y| w.c.hit(&w.items, x, y).is_some())).flatten();
+            // The title (where nothing is clickable) and the edges belong to the chat window: it moves and resizes.
+            let through = with(|w| {
+                let mut pt = POINT { x: (lp.0 & 0xFFFF) as u16 as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32 };
+                // SAFETY: valid in/out pointer, our own window.
+                let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+                let (x, y) = (pt.x, pt.y);
+                let (cw, ch) = w.c.client();
+                let b = w.c.px(6.0);
+                let edge = x < b || y < b || x >= cw - b || y >= ch - b;
+                edge || caption_hit(hwnd, lp, w.c.px(TITLE_H), |x, y| w.c.hit(&w.items, x, y).is_some()).is_some()
+            })
+            .unwrap_or(false);
+            if through {
+                return LRESULT(windows::Win32::UI::WindowsAndMessaging::HTTRANSPARENT as isize);
+            }
             // SAFETY: default hit testing elsewhere.
-            caption.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_NCLBUTTONDBLCLK => LRESULT(0),
         WM_TIMER if wp.0 == CONNECT_TIMER => {
@@ -1980,6 +2477,9 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             let code = (wp.0 >> 16) as u32;
             let id = (wp.0 & 0xFFFF).wrapping_sub(EDIT_ID);
             match code {
+                EN_CHANGE if !programmatic() && id == E_WAKE => {
+                    with(|w| w.relayout());
+                }
                 EN_CHANGE if !programmatic() => {
                     with(|w| w.changed(id));
                 }
@@ -2037,6 +2537,10 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_MOUSEMOVE => {
             let (x, y) = client_cursor(hwnd);
             with(|w| {
+                if let Some(hot) = w.sliding {
+                    w.slide(hot, x);
+                    return;
+                }
                 w.c.track_leave();
                 let h = w.c.hit(&w.items, x, y);
                 if h != w.hover {
@@ -2072,6 +2576,14 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                     w.relayout();
                 }
                 w.pressed = w.c.hit(&w.items, x, y);
+                if let Some(hot @ (Hot::Volume | Hot::Sensitivity)) = w.pressed {
+                    w.sliding = Some(hot);
+                    // SAFETY: our own window takes the mouse until the button is released.
+                    unsafe {
+                        windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+                    }
+                    w.slide(hot, x);
+                }
                 w.c.invalidate();
                 if w.pressed.is_none() { w.c.field_at(&w.items, x, y).map(|i| w.c.edits[i]) } else { None }
             })
@@ -2083,6 +2595,23 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         }
         WM_LBUTTONUP => {
             let (x, y) = client_cursor(hwnd);
+            let slid = with(|w| {
+                let hot = w.sliding.take()?;
+                w.pressed = None;
+                // SAFETY: we took the mouse when the drag started.
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                }
+                Some((hot, w.s.sound_volume))
+            })
+            .flatten();
+            if let Some((hot, vol)) = slid {
+                if hot == Hot::Volume {
+                    // Hear it at the new loudness.
+                    crate::sound::play_at(crate::sound::Cue::Done, vol);
+                }
+                return LRESULT(0);
+            }
             let clicked = with(|w| {
                 let h = w.c.hit(&w.items, x, y);
                 let pr = w.pressed.take();
@@ -2091,7 +2620,11 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
             })
             .flatten();
             match clicked {
-                Some(Hot::Close | Hot::Cancel) => hide(),
+                Some(Hot::Close) => {
+                    hide();
+                    crate::popup::hide(true);
+                }
+                Some(Hot::Back | Hot::Cancel) => hide(),
                 Some(Hot::Save) => save(),
                 Some(h) => {
                     if let Some(e) = with(|w| w.click(h)).flatten() {
@@ -2108,8 +2641,10 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                 if let Some(first) = w.lang_list {
                     let max = lang_choices().len().saturating_sub(w.lang_visible());
                     w.lang_list = Some((first as i32 - delta.signum() * 2).clamp(0, max as i32) as usize);
-                } else {
+                } else if w.connect.dropping() || (w.tab == Tab::Model && w.connect.picking) {
                     w.connect.wheel(&w.c, &w.items, -delta.signum() * 3);
+                } else {
+                    w.scroll = (w.scroll - delta * w.c.px(48.0) / 120).max(0);
                 }
                 w.relayout();
             });

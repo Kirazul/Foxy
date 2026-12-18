@@ -106,6 +106,75 @@ pub fn find_local() -> Vec<String> {
     found.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
 }
 
+/// Ollama's own API root for an OpenAI-compatible base ("http://localhost:11434/v1" → "http://localhost:11434").
+pub fn ollama_root(base: &str) -> String {
+    let b = base.trim().trim_end_matches('/');
+    b.strip_suffix("/v1").unwrap_or(b).to_string()
+}
+
+/// Model names from Ollama's `GET /api/tags` (`{"models":[{"name":…}]}`).
+pub fn parse_ollama_tags(body: &str) -> Option<Vec<String>> {
+    let v = json::parse(body)?;
+    let arr = v.get("models")?.as_array()?;
+    Some(arr.iter().filter_map(|m| m.get("name").and_then(json::Json::as_str)).map(str::to_string).collect())
+}
+
+/// One line of Ollama's streamed `POST /api/pull`: Some(percent) while bytes come in, Err with its message, or
+/// Ok(None) for a status line without a size.
+pub fn parse_pull_line(line: &str) -> Result<Option<u8>, String> {
+    let v = json::parse(line).ok_or_else(|| "?".to_string())?;
+    if let Some(e) = v.get("error").and_then(json::Json::as_str) {
+        return Err(e.to_string());
+    }
+    let num = |k: &str| match v.get(k) {
+        Some(json::Json::Num(n)) => Some(*n),
+        _ => None,
+    };
+    Ok(match (num("completed"), num("total")) {
+        (Some(done), Some(total)) if total > 0.0 => Some((done / total * 100.0).clamp(0.0, 100.0) as u8),
+        _ => None,
+    })
+}
+
+/// The models Ollama has, or None when it isn't running.
+pub fn ollama_models(root: &str) -> Option<Vec<String>> {
+    let mut resp = agent(Duration::from_millis(2500)).get(&format!("{root}/api/tags")).call().ok()?;
+    if resp.status().as_u16() != 200 {
+        return None;
+    }
+    parse_ollama_tags(&resp.body_mut().read_to_string().ok()?)
+}
+
+/// Pull `model` into Ollama, reporting percent done. Long downloads are fine (no overall timeout).
+pub fn ollama_pull(root: &str, model: &str, progress: &mut dyn FnMut(u8)) -> Result<(), String> {
+    use std::io::BufRead;
+    let body = format!("{{\"model\":\"{}\",\"stream\":true}}", model.replace(['"', '\\'], ""));
+    let resp = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .user_agent(foxy_core::USER_AGENT)
+        .build()
+        .new_agent()
+        .post(&format!("{root}/api/pull"))
+        .header("Content-Type", "application/json")
+        .send(body.as_bytes())
+        .map_err(|e| transport_error(&e.to_string(), root))?;
+    let status = resp.status().as_u16();
+    let reader = std::io::BufReader::new(resp.into_body().into_reader());
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    for line in reader.lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(pct) = parse_pull_line(&line)? {
+            progress(pct);
+        }
+    }
+    Ok(())
+}
+
 /// A one-line explanation of a failed /models call, with the fix when there is an obvious one.
 pub fn http_error(status: u16, body: &str) -> String {
     let hint = match status {
@@ -422,5 +491,17 @@ mod tests {
         assert_eq!(e, "Nothing is answering at localhost:11434. Start the server, then press Retry.");
         assert!(transport_error("timeout: global", "https://api.x.ai/v1").starts_with("No answer from api.x.ai"));
         assert!(transport_error("dns failed: No such host is known. (os error 11001)", "https://api.typo.ai/v1").starts_with("Couldn't find api.typo.ai"));
+    }
+
+    #[test]
+    fn ollama_lists_and_pull_progress() {
+        assert_eq!(ollama_root("http://localhost:11434/v1/"), "http://localhost:11434");
+        let tags = r#"{"models":[{"name":"qwen3:8b","size":5},{"name":"llama3.2:3b"}]}"#;
+        assert_eq!(parse_ollama_tags(tags).unwrap(), vec!["qwen3:8b", "llama3.2:3b"]);
+        assert_eq!(parse_ollama_tags(r#"{"models":[]}"#).unwrap(), Vec::<String>::new());
+        assert!(parse_ollama_tags("nope").is_none());
+        assert_eq!(parse_pull_line(r#"{"status":"pulling manifest"}"#), Ok(None));
+        assert_eq!(parse_pull_line(r#"{"status":"pulling x","digest":"sha256:1","total":200,"completed":50}"#), Ok(Some(25)));
+        assert_eq!(parse_pull_line(r#"{"error":"pull model manifest: file does not exist"}"#), Err("pull model manifest: file does not exist".into()));
     }
 }

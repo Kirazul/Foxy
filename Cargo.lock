@@ -515,6 +515,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "foxy-core",
+ "foxy-voice",
  "image-webp",
  "windows",
 ]

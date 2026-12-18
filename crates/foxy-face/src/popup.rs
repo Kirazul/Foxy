@@ -47,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TrackPopupMenu, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
-    WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_TIMER, WNDPROC, WS_CHILD,
+    WM_GETMINMAXINFO, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDPROC, WS_CHILD,
     WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
@@ -56,6 +56,7 @@ use foxy_core::i18n::{self, Lang, Msg, t};
 
 use crate::assets::{self, Image};
 use crate::chatlog::{self, Kind, Layout, Line, Log, Pos, Sel};
+use crate::md::Style;
 use crate::gfx::{self, RectF};
 use crate::guard;
 use crate::text;
@@ -65,6 +66,15 @@ use crate::{FaceEvent, Mic, ui};
 
 const BAR: (f64, f64) = (560.0, 56.0);
 const CARD: (f64, f64) = (420.0, 560.0);
+/// The smallest the full chat can be resized to.
+const CARD_MIN: (f64, f64) = (360.0, 420.0);
+/// The full chat's edges that resize it, inside its frame.
+const RESIZE_BORDER: f64 = 6.0;
+/// After Foxy's pointer stops over the chat, it stays out of the way this long (his click lands underneath).
+/// How long the header's fox shows "done" or "stopped" after a task.
+const OUTCOME_FOR: Duration = Duration::from_secs(6);
+/// Messages kept across restarts.
+const HISTORY_LINES: usize = 200;
 /// The card's composer with one line of input.
 const CARD_COMPOSER: f64 = 52.0;
 /// A second hotkey tap within this long after the first opens the full chat.
@@ -95,6 +105,8 @@ const RETRY_HIDE_RESTORE: usize = 2;
 /// past the log's edge.
 const TIMER_GHOST: usize = 1;
 const TIMER_DRAG: usize = 2;
+/// Saves the chat history a moment after it changed.
+const TIMER_SAVE: usize = 3;
 const GHOST_MS: u32 = 30;
 const DRAG_MS: u32 = 30;
 
@@ -110,6 +122,147 @@ enum Hot {
     Copy(u64),
     /// "↓ New messages".
     NewPill,
+    /// Header: start a new conversation.
+    NewChat,
+    /// Header: how Foxy works (opens the mode menu).
+    Mode,
+    /// Under your last message: send it again, or put it back in the input to change it.
+    Retry(u64),
+    Edit(u64),
+}
+
+/// What Foxy is doing, as the header's fox shows it at a glance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Idle,
+    Listening,
+    Transcribing,
+    Thinking,
+    Acting,
+    Waiting,
+    Paused,
+    Done,
+    Error,
+}
+
+impl Activity {
+    /// The pose his head takes.
+    fn pose(self) -> foxy_core::Pose {
+        use foxy_core::Pose;
+        match self {
+            Activity::Idle => Pose::Peek,
+            Activity::Listening => Pose::Curious,
+            Activity::Transcribing | Activity::Thinking => Pose::Think,
+            Activity::Acting => Pose::Type,
+            Activity::Waiting => Pose::Ask,
+            Activity::Paused => Pose::Shh,
+            Activity::Done => Pose::Happy,
+            Activity::Error => Pose::Puzzled,
+        }
+    }
+
+    /// What the tooltip on his head says.
+    fn tip(self) -> Msg {
+        match self {
+            Activity::Idle => Msg::StateIdle,
+            Activity::Listening => Msg::Listening,
+            Activity::Transcribing => Msg::Transcribing,
+            Activity::Thinking => Msg::StateThinking,
+            Activity::Acting => Msg::StateActing,
+            Activity::Waiting => Msg::StateWaiting,
+            Activity::Paused => Msg::StatePaused,
+            Activity::Done => Msg::StateDone,
+            Activity::Error => Msg::StateError,
+        }
+    }
+
+    /// It moves (the header needs frames).
+    fn animated(self) -> bool {
+        !matches!(self, Activity::Idle | Activity::Paused)
+    }
+}
+
+/// Pure: what Foxy is doing. `thinking`: his last pose was "think" (he waits on the model); `outcome`: how the
+/// last task ended, while that is recent.
+fn activity(mic: Mic, busy: bool, waiting: bool, paused: bool, thinking: bool, outcome: Option<bool>) -> Activity {
+    match () {
+        _ if mic == Mic::Listening => Activity::Listening,
+        _ if mic == Mic::Transcribing => Activity::Transcribing,
+        _ if waiting => Activity::Waiting,
+        _ if busy && paused => Activity::Paused,
+        _ if outcome == Some(true) => Activity::Done,
+        _ if outcome == Some(false) => Activity::Error,
+        _ if busy && thinking => Activity::Thinking,
+        _ if busy => Activity::Acting,
+        _ => Activity::Idle,
+    }
+}
+
+/// Pure: the header's status line, only when it says something ("Listening…", "Step 3 · Opening Paint").
+/// `live`: the task's own phase line when it says more than "Thinking" ("Looking at the screen…", "Clicking
+/// \"Save\"", "Trying again in 3 s…").
+fn header_status(a: Activity, until: &str, steps: u32, step: &str, live: Option<&str>) -> Option<String> {
+    match a {
+        Activity::Listening => Some(until.to_string()),
+        Activity::Transcribing => Some(t(Msg::Transcribing).to_string()),
+        Activity::Waiting => Some(t(Msg::StateWaiting).to_string()),
+        Activity::Paused => Some(t(Msg::StatePaused).to_string()),
+        Activity::Thinking | Activity::Acting if live.is_some_and(|l| !l.trim().is_empty()) => live.map(str::to_string),
+        Activity::Thinking | Activity::Acting if steps > 0 && !step.is_empty() => {
+            Some(i18n::tf(Msg::StepStatus, &[("n", &steps), ("text", &step)]))
+        }
+        Activity::Thinking | Activity::Acting => Some(t(Msg::StateThinking).to_string()),
+        Activity::Idle | Activity::Done | Activity::Error => None,
+    }
+}
+
+/// Pure: what the task's phase says about the state fox: (thinking, waiting for you, the line to show). None
+/// when there is no phase yet (the pose decides then).
+fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<String>)> {
+    use foxy_core::{TaskStatus as S, UserWait};
+    Some(match status? {
+        S::Thinking { .. } => (true, false, None),
+        S::Looking | S::Retrying { .. } | S::Stalled { .. } => (true, false, Some(status?.line())),
+        S::Acting { .. } | S::WaitingForApp { .. } => (false, false, Some(status?.line())),
+        S::WaitingForYou { why: UserWait::Talking } => (false, false, None),
+        S::WaitingForYou { .. } => (false, true, None),
+        S::Finished { .. } => return None,
+    })
+}
+
+/// Pure: should the chat step aside for Foxy's pointer? Only while he works and his pointer is actually over it
+/// (where it is drawn now, never where it is headed: the destination alone is no reason to hide).
+fn steps_aside(busy: bool, visible: bool, over: bool) -> bool {
+    busy && visible && over
+}
+
+/// Pure: the full chat's size in pixels for a saved size in DIP (or the default), at `dpi`, never smaller than
+/// [`CARD_MIN`] nor larger than the work area.
+fn card_size(saved: Option<(i32, i32)>, dpi: u32, work: (i32, i32)) -> (i32, i32) {
+    let (w, h) = saved.map_or((CARD.0, CARD.1), |(w, h)| (f64::from(w), f64::from(h)));
+    let fit = |dip: f64, min: f64, max: i32| win::scale(dip.max(min), dpi).min(max).max(win::scale(min, dpi).min(max));
+    (fit(w, CARD_MIN.0, work.0), fit(h, CARD_MIN.1, work.1))
+}
+
+/// Pure: which resize edge a client point is on (a `HT*` code), or None. `b`: the border's width in pixels.
+fn resize_edge(x: i32, y: i32, w: i32, h: i32, b: i32) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    };
+    let corner = b * 2;
+    let (l, r, t, btm) = (x < b, x >= w - b, y < b, y >= h - b);
+    let (lc, rc, tc, bc) = (x < corner, x >= w - corner, y < corner, y >= h - corner);
+    Some(match () {
+        _ if (t && lc) || (l && tc) => HTTOPLEFT,
+        _ if (t && rc) || (r && tc) => HTTOPRIGHT,
+        _ if (btm && lc) || (l && bc) => HTBOTTOMLEFT,
+        _ if (btm && rc) || (r && bc) => HTBOTTOMRIGHT,
+        _ if l => HTLEFT,
+        _ if r => HTRIGHT,
+        _ if t => HTTOP,
+        _ if btm => HTBOTTOM,
+        _ => return None,
+    })
 }
 
 /// What a drag in the log selects by.
@@ -148,6 +301,12 @@ struct Rects {
     header: Option<RECT>,
     settings: Option<RECT>,
     close: Option<RECT>,
+    new_chat: Option<RECT>,
+    mode: Option<RECT>,
+    /// The header's state fox: centre and radius.
+    icon: (i32, i32, i32),
+    /// The header's status line.
+    head_status: Option<RECT>,
 }
 
 /// The log laid out for one width, DPI and set of messages.
@@ -223,6 +382,28 @@ struct Popup {
     was_active: bool,
     fg_at_open: HWND,
     tracking_leave: bool,
+    /// Foxy's last pose (the header tells thinking from acting by it).
+    pose: foxy_core::Pose,
+    /// The running task waits for the user.
+    paused: bool,
+    /// The running task's newest phase (Thinking, Looking, Acting, …), cleared when it ends.
+    task_status: Option<foxy_core::TaskStatus>,
+    /// How the last task ended, and when.
+    outcome: Option<(bool, Instant)>,
+    /// Steps of the running task, and the latest one's words.
+    steps: u32,
+    step_text: String,
+    /// The activity shown and since when (its animations start there).
+    shown: (Activity, Instant),
+    mode: crate::Mode,
+    /// The mouse is over the header's fox (its tooltip shows).
+    hover_icon: bool,
+    /// Heads in each pose, at the size last asked for.
+    heads: Vec<(foxy_core::Pose, i32, Image)>,
+    /// Monospace for code.
+    mono: Option<Font>,
+    /// The Settings page covers the chat.
+    page_settings: bool,
 }
 
 thread_local! {
@@ -248,7 +429,7 @@ fn with<R>(f: impl FnOnce(&mut Popup) -> R) -> Option<R> {
     STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
 }
 
-fn hwnds() -> (HWND, HWND) {
+pub(crate) fn hwnds() -> (HWND, HWND) {
     let (a, b) = HWNDS.with(Cell::get);
     (HWND(a as *mut _), HWND(b as *mut _))
 }
@@ -339,8 +520,21 @@ pub fn init() -> anyhow::Result<()> {
             was_active: false,
             fg_at_open: HWND::default(),
             tracking_leave: false,
+            pose: foxy_core::Pose::Peek,
+            paused: false,
+            task_status: None,
+            outcome: None,
+            steps: 0,
+            step_text: String::new(),
+            shown: (Activity::Idle, Instant::now()),
+            mode: crate::Mode::default(),
+            hover_icon: false,
+            heads: Vec::new(),
+            mono: None,
+            page_settings: false,
         })
     });
+    load_history();
     // Warm up fonts and layout for the primary monitor so the first open is instant.
     with(|p| {
         p.apply_theme(theme::current());
@@ -437,6 +631,54 @@ pub fn show_card() {
     open(false, true);
 }
 
+/// Settings over the conversation (`on`), or back to the conversation. Opening it opens the full chat.
+pub fn show_page(on: bool) {
+    if on {
+        show_card();
+    }
+    let focus = with(|p| {
+        if p.page_settings == on {
+            return None;
+        }
+        p.page_settings = on;
+        p.hover = None;
+        p.pressed = None;
+        p.hover_item = None;
+        p.end_drag();
+        // SAFETY: the input hides under the page and comes back with the conversation.
+        unsafe {
+            let _ = ShowWindow(p.edit, if on { SW_HIDE } else { windows::Win32::UI::WindowsAndMessaging::SW_SHOWNA });
+        }
+        p.layout();
+        p.invalidate();
+        (!on && p.visible).then_some(p.edit)
+    })
+    .flatten();
+    if let Some(edit) = focus {
+        // SAFETY: focus our own child.
+        let _ = unsafe { SetFocus(Some(edit)) };
+    }
+}
+
+/// The chat window's client size, in pixels.
+pub fn client_size() -> (i32, i32) {
+    let (popup, _) = hwnds();
+    let mut rc = RECT::default();
+    // SAFETY: valid out-pointer, our own window.
+    let _ = unsafe { GetClientRect(popup, &mut rc) };
+    (rc.right - rc.left, rc.bottom - rc.top)
+}
+
+/// The chat window's DPI (0 before it first opens).
+pub fn dpi() -> u32 {
+    with(|p| p.dpi).unwrap_or(0)
+}
+
+/// The Settings page is on screen: the chat is open, not stepped aside, and shows the page.
+pub fn page_on_screen() -> Option<bool> {
+    with(|p| p.visible && !p.click_through && p.page_settings)
+}
+
 /// The hotkey was tapped: closed → quick bar; a second tap soon after → full chat; open but somewhere the user
 /// isn't typing (another window has the keyboard) → back to the front; otherwise close.
 pub fn on_tap() {
@@ -531,6 +773,10 @@ pub fn hide(restore: bool) {
         }
         Some(p.prev_fg)
     });
+    if prev.is_some() {
+        // Closing the chat on the Settings page drops its changes, as Cancel does.
+        crate::settings::cancel_page();
+    }
     match prev {
         // The state is busy: hide as soon as it is free (never leave the chat up because of a re-entrant call).
         None => {
@@ -705,6 +951,7 @@ fn escape() {
         Some(EscAction::Close) => hide(true),
         None => {}
     }
+    ui::emit(FaceEvent::StopSpeaking);
 }
 
 /// The composer's voice status: what listening waits for, the transcription (or download) progress, or a recent
@@ -746,7 +993,17 @@ pub fn log(line: &str) {
         if !p.log.push(line, MAX_ENTRIES) {
             return;
         }
+        let (kind, text) = chatlog::classify(line);
+        match kind {
+            Kind::Step if p.busy && p.outcome.is_none() => {
+                p.steps += 1;
+                p.step_text = text.lines().next().unwrap_or_default().chars().take(80).collect();
+            }
+            Kind::Ok | Kind::Fail if p.busy => p.outcome = Some((kind == Kind::Ok, Instant::now())),
+            _ => {}
+        }
         p.log_ver += 1;
+        p.schedule_save();
         if p.scroll > 0 {
             p.unseen = true;
         }
@@ -759,6 +1016,15 @@ pub fn log(line: &str) {
 
 pub fn set_busy(on: bool) {
     with(|p| {
+        if on && !p.busy {
+            p.steps = 0;
+            p.step_text.clear();
+            p.outcome = None;
+            p.paused = false;
+        }
+        if !on {
+            p.task_status = None;
+        }
         p.busy = on;
         p.update_click_through();
         p.sync_timers();
@@ -766,6 +1032,44 @@ pub fn set_busy(on: bool) {
             p.layout();
             p.invalidate();
         }
+    });
+}
+
+/// Foxy's pose changed (the header's fox tells thinking from acting).
+pub fn set_pose(pose: foxy_core::Pose) {
+    with(|p| {
+        if p.pose != pose {
+            p.pose = pose;
+            p.relayout();
+        }
+    });
+}
+
+/// The running task waits for the user, or goes on.
+/// The running task's phase changed: the state fox and its line follow it.
+pub fn set_task_status(status: foxy_core::TaskStatus) {
+    with(|p| {
+        p.task_status = (!matches!(status, foxy_core::TaskStatus::Finished { .. })).then_some(status);
+        if p.visible {
+            p.invalidate_icon();
+        }
+    });
+    ui::wake();
+}
+
+pub fn set_paused(on: bool) {
+    with(|p| {
+        p.paused = on;
+        p.relayout();
+    });
+    ui::wake();
+}
+
+/// How Foxy works (the header's switch).
+pub fn set_mode(m: crate::Mode) {
+    with(|p| {
+        p.mode = m;
+        p.relayout();
     });
 }
 
@@ -798,7 +1102,22 @@ pub fn tick() -> bool {
             p.copied = None;
             p.invalidate();
         }
-        more || p.note.is_some() || p.copied.is_some()
+        // The header's fox: a new state restarts its animation; animated states need frames.
+        let a = p.activity();
+        if a != p.shown.0 {
+            p.shown = (a, Instant::now());
+            p.layout();
+            p.invalidate();
+        }
+        if p.outcome.is_some_and(|(_, at)| at.elapsed() >= OUTCOME_FOR) && !p.busy {
+            p.outcome = None;
+            p.relayout();
+        }
+        let animating = a.animated() && !p.page_settings;
+        if animating {
+            p.invalidate_icon();
+        }
+        more || animating || p.note.is_some() || p.copied.is_some() || p.outcome.is_some()
     })
     .unwrap_or(false)
 }
@@ -920,6 +1239,50 @@ fn copy_to_clipboard(text: &str) -> bool {
 }
 
 impl Popup {
+    fn activity(&self) -> Activity {
+        let outcome = self.outcome.filter(|(_, at)| self.busy || at.elapsed() < OUTCOME_FOR).map(|(ok, _)| ok);
+        let (thinking, waiting) = match phase(self.task_status.as_ref().filter(|_| self.busy)) {
+            Some((thinking, waiting, _)) => (thinking, waiting),
+            None => (self.pose == foxy_core::Pose::Think, false),
+        };
+        activity(self.mic, self.busy, waiting || crate::card::waiting(), self.paused, thinking, outcome)
+    }
+
+    /// Repaint the state fox (header or bar) only.
+    fn invalidate_icon(&self) {
+        let (cx, cy, r) = if self.card { self.rects.icon } else { (self.rects.avatar.0 + self.rects.avatar.2 / 2, self.rects.avatar.1 + self.rects.avatar.2 / 2, self.rects.avatar.2 / 2) };
+        let pad = r + self.px(10.0);
+        let rc = RECT { left: cx - pad, top: cy - pad, right: cx + pad + 1, bottom: cy + pad + 1 };
+        // SAFETY: our own window.
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), Some(&rc), false);
+        }
+        if let Some(st) = self.rects.head_status {
+            // SAFETY: our own window.
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd), Some(&st), false);
+            }
+        }
+    }
+
+    /// Save the history a moment from now (many lines often arrive together).
+    fn schedule_save(&self) {
+        // SAFETY: a timer on our own window.
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_SAVE, 800, None);
+        }
+    }
+
+    /// Foxy's head in `pose` at `size` px (made once per pose and size).
+    fn head(&mut self, pose: foxy_core::Pose, size: i32) -> Option<&Image> {
+        if !self.heads.iter().any(|(p, s, _)| *p == pose && *s == size) {
+            let img = assets::pose_head(pose, size)?;
+            self.heads.retain(|(_, s, _)| *s == size);
+            self.heads.push((pose, size, img));
+        }
+        self.heads.iter().find(|(p, s, _)| *p == pose && *s == size).map(|(_, _, i)| i)
+    }
+
     fn start_listening(&mut self) {
         self.mic = Mic::Listening;
         self.pulse_since = Instant::now();
@@ -991,6 +1354,8 @@ impl Popup {
         let hero = win::scale(56.0, dpi);
         self.hero = assets::avatar(hero).map(|a| (hero, a));
         self.chat_avatar = assets::avatar(win::scale(22.0, dpi));
+        self.mono = Some(Font::mono(13.0, dpi));
+        self.heads.clear();
     }
 
     fn px(&self, dip: f64) -> i32 {
@@ -1014,7 +1379,8 @@ impl Popup {
 
     fn size(&self) -> (i32, i32) {
         if self.card {
-            (self.px(CARD.0), self.px(CARD.1))
+            let work = self.mon.map_or((i32::MAX, i32::MAX), |m| (m.work.w, m.work.h));
+            card_size(saved_size(), self.dpi, work)
         } else {
             (self.px(BAR.0), self.px(BAR.1) + self.input_extra())
         }
@@ -1104,7 +1470,9 @@ impl Popup {
         let base = if self.card { p(CARD_COMPOSER) } else { p(BAR.1) };
         let cy = composer.bottom - base / 2;
         let inset = if self.card { p(12.0) } else { p(16.0) };
-        let av = p(18.0);
+        // The bar keeps Foxy's head at its left as the live state indicator; the full chat shows it in its
+        // header instead, so its input starts at the composer's edge.
+        let av = if self.card { 0 } else { p(20.0) };
         r.avatar = (composer.left + inset, cy - av / 2, av);
         let send_r = p(14.0) as f32;
         let send_cx = composer.right as f32 - inset as f32 + p(2.0) as f32 - send_r;
@@ -1131,11 +1499,21 @@ impl Popup {
             let b = p(30.0);
             let close = RECT { left: w - p(10.0) - b, top: hy - b / 2, right: w - p(10.0), bottom: hy + b / 2 };
             let gear = RECT { left: close.left - p(2.0) - b, top: close.top, right: close.left - p(2.0), bottom: close.bottom };
+            let newc = RECT { left: gear.left - p(2.0) - b, top: close.top, right: gear.left - p(2.0), bottom: close.bottom };
             r.close = Some(close);
             r.settings = Some(gear);
+            r.new_chat = Some(newc);
+            let label = t(mode_msg(self.mode));
+            let mw = self.text_width(|f| &f.label, label) + p(40.0);
+            let mode = RECT { left: newc.left - p(6.0) - mw, top: hy - p(13.0), right: newc.left - p(6.0), bottom: hy + p(13.0) };
+            r.mode = Some(mode);
+            r.icon = (p(16.0) + p(14.0), hy, p(14.0));
+            let name_x = p(16.0) + p(28.0) + p(10.0);
+            let st_left = name_x + self.text_width(|f| &f.semi, "Foxy") + p(10.0);
+            r.head_status = (mode.left - p(8.0) > st_left + p(24.0)).then_some(RECT { left: st_left, top: header.top, right: mode.left - p(8.0), bottom: header.bottom });
             r.log = Some(RECT { left: p(16.0), top: header.bottom, right: w - p(16.0), bottom: composer.top - p(8.0) });
         }
-        let left = r.avatar.0 + av + p(10.0);
+        let left = if self.card { composer.left + inset + p(2.0) } else { r.avatar.0 + av + p(10.0) };
         let lines = self.input_lines.clamp(1, MAX_INPUT_LINES);
         let bottom = cy - line_h / 2 + line_h;
         r.edit = RECT { left, top: bottom - lines * line_h, right: right.max(left + p(40.0)), bottom };
@@ -1178,8 +1556,8 @@ impl Popup {
         self.sync_timers();
     }
 
-    /// Foxy's own pointer is over the chat, or about to be (the end of its glide): his next click is meant for
-    /// what is underneath.
+    /// Foxy's own pointer is over the chat (where it is drawn now; its destination alone never counts): his next
+    /// click is meant for what is underneath.
     fn ghost_over(&self) -> bool {
         let mut rc = RECT::default();
         // SAFETY: valid out-pointer, our own window.
@@ -1188,12 +1566,11 @@ impl Popup {
         }
         let m = self.px(12.0);
         let inside = |(x, y): (i32, i32)| x >= rc.left - m && x < rc.right + m && y >= rc.top - m && y < rc.bottom + m;
-        let now = foxy_core::ghost::frame().map(|f| (f.x, f.y));
-        now.is_some_and(inside) || foxy_core::ghost::target().is_some_and(inside)
+        foxy_core::ghost::frame().is_some_and(|f| inside((f.x, f.y)))
     }
 
-    /// While Foxy works, the chat steps aside when his pointer is over it (or about to be: the end of its
-    /// glide), so his click lands on what is underneath; it comes back as soon as the pointer leaves. With the
+    /// While Foxy works, the chat steps aside when his pointer is over it, so his click lands on what is
+    /// underneath; it comes back as soon as the pointer leaves. With the
     /// legacy cursor (he drives the user's own pointer), the full chat steps aside for the whole task. The quick
     /// bar loses the keyboard when it steps aside, so it closes as it always does on losing focus (the draft is
     /// kept); the full chat comes back without taking the focus from the app Foxy works in.
@@ -1203,7 +1580,12 @@ impl Popup {
     /// or a flat grey bar (the quick bar) in the middle of the screen while Foxy acted. Hiding it instead
     /// never changes the kind of window, so there is nothing to lose.
     fn update_click_through(&mut self) {
-        let want = self.busy && self.visible && if foxy_core::ghost::enabled() { self.ghost_over() } else { self.card };
+        let want = if foxy_core::ghost::enabled() {
+            steps_aside(self.busy, self.visible, self.ghost_over())
+        } else {
+            // With the legacy cursor he drives the user's own pointer: any touch of the mouse takes over anyway.
+            self.busy && self.visible && self.card
+        };
         if want == self.click_through {
             return;
         }
@@ -1250,6 +1632,9 @@ impl Popup {
     }
 
     fn hit(&self, x: i32, y: i32) -> Option<Hot> {
+        if self.page_settings {
+            return None;
+        }
         let round = |(cx, cy, r): (f32, f32, f32)| ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() <= r + 2.0;
         if round(self.rects.send) {
             return Some(Hot::Send);
@@ -1267,6 +1652,12 @@ impl Popup {
         if inside(self.rects.close) {
             return Some(Hot::Close);
         }
+        if inside(self.rects.new_chat) {
+            return Some(Hot::NewChat);
+        }
+        if inside(self.rects.mode) {
+            return Some(Hot::Mode);
+        }
         if !self.card {
             return None;
         }
@@ -1279,8 +1670,38 @@ impl Popup {
         let (cx, cy) = self.to_content(x, y)?;
         let l = self.cached()?;
         let it = l.item_at(cy)?;
+        let within = |r: RECT| cx >= r.left && cx < r.right && cy >= r.top && cy < r.bottom;
+        if let Some((retry, edit)) = self.user_actions(it) {
+            if within(retry) {
+                return Some(Hot::Retry(it.id));
+            }
+            if within(edit) {
+                return Some(Hot::Edit(it.id));
+            }
+        }
         let r = self.copy_rect(it)?;
-        (cx >= r.left && cx < r.right && cy >= r.top && cy < r.bottom).then_some(Hot::Copy(it.id))
+        within(r).then_some(Hot::Copy(it.id))
+    }
+
+    /// The id of your last message, when Retry and Edit apply to it (not while Foxy works).
+    fn last_user(&self) -> Option<u64> {
+        if self.busy {
+            return None;
+        }
+        self.log.entries.iter().rev().find(|e| e.kind == Kind::User).map(|e| e.id)
+    }
+
+    /// Retry and Edit under your last message, in content coordinates (right-aligned under its bubble).
+    fn user_actions(&self, it: &chatlog::Item) -> Option<(RECT, RECT)> {
+        if it.kind != Kind::User || self.last_user() != Some(it.id) {
+            return None;
+        }
+        let s = self.px(26.0);
+        let top = it.top + it.h - self.px(26.0);
+        let right = self.rects.log.map_or(0, |l| l.right - l.left);
+        let edit = RECT { left: right - s, top, right, bottom: top + s };
+        let retry = RECT { left: edit.left - self.px(2.0) - s, top, right: edit.left - self.px(2.0), bottom: top + s };
+        Some((retry, edit))
     }
 
     // --- The conversation: layout, scrolling, selection ------------------------------------------------------
@@ -1338,29 +1759,56 @@ impl Popup {
         let mut items = Vec::with_capacity(self.log.entries.len());
         let mut y = 0;
         let mut prev: Option<Kind> = None;
+        let last_user = self.last_user();
+        let mono = self.mono.as_ref().map_or(fonts.ui.0, |m| m.0);
         for e in &self.log.entries {
             let (font, width) = match e.kind {
                 Kind::User => (fonts.ui.0, lw * 80 / 100 - 2 * pad.0),
                 Kind::Ask => (fonts.ui.0, lw - gutter - 2 * pad.0),
+                Kind::Code => (mono, lw - gutter - 2 * pad.0),
                 Kind::Step => (fonts.label.0, lw - gutter),
                 _ => (fonts.ui.0, lw - gutter),
             };
             let _s = text::Select::font(d.dc, font);
             let lh = text::line_height(d.dc);
-            let spans = chatlog::wrap(&e.chars, width.max(p(40.0)), |c| text::width_chars(d.dc, c));
-            let stops: Vec<Vec<i32>> = spans.iter().map(|&(a, n)| text::stops(d.dc, &e.chars[a..a + n])).collect();
+            // Styled text (bold, inline code) is measured run by run, each in its own font.
+            let adv = (!e.spans.is_empty()).then(|| self.advances(d.dc, e, font));
+            let base = e.chars.as_ptr() as usize;
+            let measure = |c: &[char]| match &adv {
+                // `wrap` only ever passes slices of `e.chars`, so the slice's offset finds its characters.
+                Some(a) => {
+                    let i = (c.as_ptr() as usize - base) / size_of::<char>();
+                    a[i..i + c.len()].iter().sum()
+                }
+                None => text::width_chars(d.dc, c),
+            };
+            let spans = chatlog::wrap(&e.chars, width.max(p(40.0)), measure);
+            let stops: Vec<Vec<i32>> = spans
+                .iter()
+                .map(|&(a, n)| match &adv {
+                    Some(adv) => std::iter::once(0).chain(adv[a..a + n].iter().scan(0, |acc, w| {
+                        *acc += w;
+                        Some(*acc)
+                    })).collect(),
+                    None => text::stops(d.dc, &e.chars[a..a + n]),
+                })
+                .collect();
             let text_w = stops.iter().map(|s| s.last().copied().unwrap_or(0)).max().unwrap_or(0);
             let text_h = lh * spans.len().max(1) as i32;
             y += match (prev, e.kind) {
                 (None, _) => 0,
                 (Some(Kind::Step), Kind::Step) => p(7.0),
+                (Some(Kind::Foxy | Kind::Code), Kind::Code | Kind::Foxy) => p(8.0),
                 (Some(Kind::Foxy), _) => p(6.0),
                 (Some(a), b) if a == b && b != Kind::User => p(10.0),
                 _ => p(18.0),
             };
             let top = y;
+            // Your last message keeps a row under it for Retry and Edit.
+            let actions_row = if last_user == Some(e.id) { p(28.0) } else { 0 };
             let (x0, y0, h) = match e.kind {
-                Kind::User => (lw - (text_w + 2 * pad.0) + pad.0, top + pad.1, text_h + 2 * pad.1),
+                Kind::User => (lw - (text_w + 2 * pad.0) + pad.0, top + pad.1, text_h + 2 * pad.1 + actions_row),
+                Kind::Code => (gutter + pad.0, top + pad.1 + p(4.0), text_h + 2 * pad.1 + p(8.0)),
                 Kind::Ask => (gutter + pad.0, top + pad.1, text_h + 2 * pad.1),
                 // Foxy's reply keeps a row under it for its copy button.
                 Kind::Foxy => (gutter, top + (av - lh).max(0) / 2, text_h.max(av) + actions),
@@ -1379,8 +1827,46 @@ impl Popup {
         Layout { items, total: y + p(6.0) }
     }
 
+    /// Per-character advances of a styled message: bold runs in the semibold face, code in monospace.
+    fn advances(&self, dc: windows::Win32::Graphics::Gdi::HDC, e: &chatlog::Entry, base: windows::Win32::Graphics::Gdi::HFONT) -> Vec<i32> {
+        let mut out = Vec::with_capacity(e.chars.len());
+        let mut i = 0;
+        while i < e.chars.len() {
+            let f = self.font_at(e, i, base);
+            let mut j = i + 1;
+            while j < e.chars.len() && self.font_at(e, j, base) == f && e.chars[j] != '\n' && e.chars[i] != '\n' {
+                j += 1;
+            }
+            let _s = text::Select::font(dc, f);
+            let st = text::stops(dc, &e.chars[i..j]);
+            out.extend(st.windows(2).map(|w| w[1] - w[0]));
+            i = j;
+        }
+        out
+    }
+
+    /// The font of character `i` of a message (by its spans).
+    fn font_at(&self, e: &chatlog::Entry, i: usize, base: windows::Win32::Graphics::Gdi::HFONT) -> windows::Win32::Graphics::Gdi::HFONT {
+        let Some(fonts) = self.fonts.as_ref() else { return base };
+        let mut f = base;
+        for sp in e.spans.iter().filter(|s| i >= s.start && i < s.end) {
+            match sp.style {
+                Style::Code => return self.mono.as_ref().map_or(base, |m| m.0),
+                Style::Bold => f = fonts.semi.0,
+                Style::Link(_) => {}
+            }
+        }
+        f
+    }
+
     /// The copy button under one of Foxy's replies, in content coordinates.
     fn copy_rect(&self, it: &chatlog::Item) -> Option<RECT> {
+        if it.kind == Kind::Code {
+            let s = self.px(26.0);
+            let right = self.rects.log.map_or(0, |l| l.right - l.left) - self.px(4.0);
+            let top = it.top + self.px(4.0);
+            return Some(RECT { left: right - s, top, right, bottom: top + s });
+        }
         if it.kind != Kind::Foxy {
             return None;
         }
@@ -1530,7 +2016,7 @@ impl Popup {
         let e = self.log.get(it.id)?;
         // A click lands between two characters: the link holds the character under the pointer.
         let under = if line.x_of(ch) > cx { ch.saturating_sub(1) } else { ch };
-        chatlog::links(&e.chars).into_iter().find(|&(a, b)| under >= a && under < b).map(|(a, b)| e.chars[a..b].iter().collect())
+        Log::links_of(e).into_iter().find(|&(a, b, _)| under >= a && under < b).map(|(_, _, url)| url)
     }
 
     /// The selected text (empty if nothing is selected).
@@ -1551,6 +2037,9 @@ impl Popup {
         if self.card {
             self.ensure_layout();
         }
+        let a = self.activity();
+        let icon_r = if self.card { self.rects.icon.2 } else { self.rects.avatar.2 / 2 };
+        let head = self.head(a.pose(), (icon_r * 2).max(1)).cloned();
         let r = self.rects;
         let Some(mut dib) = Dib::new(r.w, r.h) else { return false };
         let Some(fonts) = self.fonts.as_ref() else { return false };
@@ -1570,30 +2059,50 @@ impl Popup {
                     gfx::fill_rect(px, w, h, 0, hd.bottom - 1, w, 1, t.border);
                 }
             }
-            if let Some((size, av)) = &self.avatar {
-                let (x, y, _) = r.avatar;
-                gfx::blit(px, w, h, av, x, y, 256);
-                if let (true, Some(hd)) = (self.card, r.header) {
-                    gfx::blit(px, w, h, av, p(16.0) as i32, (hd.top + hd.bottom) / 2 - size / 2, 256);
-                }
+            // Foxy's head shows what he is doing: in the header of the full chat, at the left of the bar.
+            let since = self.shown.1.elapsed();
+            if self.card {
+                let (cx, cy, rad) = r.icon;
+                paint_state(px, w, h, head.as_ref(), a, since, self.level, (cx as f32, cy as f32, rad as f32), &t, self.dpi);
+            } else if r.avatar.2 > 0 {
+                let (x, y, s) = r.avatar;
+                let c = (x as f32 + s as f32 / 2.0, y as f32 + s as f32 / 2.0, s as f32 / 2.0);
+                paint_state(px, w, h, head.as_ref(), a, since, self.level, c, &t, self.dpi);
             }
             // The mic first: its pulse may brush the send button, never cover it.
             self.paint_mic(px, w, h);
             // Send button.
+            // Send, or Stop while Foxy works and there is nothing to add (typing turns it back into Send).
             let (cx, cy, rad) = r.send;
-            let color = match (self.has_text, self.hover, self.pressed) {
+            let stop = self.busy && self.card && !self.has_text;
+            let live = self.has_text || stop;
+            let color = match (live, self.hover, self.pressed) {
                 (false, _, _) => t.muted,
                 (true, _, Some(Hot::Send)) => ACCENT_PRESSED,
                 (true, Some(Hot::Send), _) => ACCENT_HOVER,
                 _ => ACCENT,
             };
-            let alpha = if self.has_text { 1.0 } else { 0.55 };
-            gfx::fill_circle(px, w, h, cx, cy, rad, color, alpha);
-            let (a, s) = (p(5.0), p(1.8));
-            gfx::stroke_line(px, w, h, (cx, cy + a), (cx, cy - a), s, ON_ACCENT, 1.0);
-            gfx::stroke_line(px, w, h, (cx - a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
-            gfx::stroke_line(px, w, h, (cx + a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
-            for (rc, hot) in [(r.settings, Hot::Settings), (r.close, Hot::Close)] {
+            gfx::fill_circle(px, w, h, cx, cy, rad, color, if live { 1.0 } else { 0.55 });
+            if stop {
+                let q = p(4.5);
+                gfx::fill_round_rect(px, w, h, RectF::new(cx - q, cy - q, 2.0 * q, 2.0 * q), p(1.5), ON_ACCENT, 1.0);
+            } else {
+                let (a, s) = (p(5.0), p(1.8));
+                gfx::stroke_line(px, w, h, (cx, cy + a), (cx, cy - a), s, ON_ACCENT, 1.0);
+                gfx::stroke_line(px, w, h, (cx - a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
+                gfx::stroke_line(px, w, h, (cx + a * 0.85, cy - a * 0.15), (cx, cy - a), s, ON_ACCENT, 1.0);
+            }
+            if let Some(m) = r.mode {
+                let rf = RectF::new(m.left as f32, m.top as f32, (m.right - m.left) as f32, (m.bottom - m.top) as f32);
+                let hot = self.hover == Some(Hot::Mode);
+                if hot {
+                    gfx::fill_round_rect(px, w, h, rf, rf.h / 2.0, if pressed(Hot::Mode) { t.border } else { t.raised }, 1.0);
+                }
+                // Guide (never acts) and Drive (uses your mouse) are worth seeing at a glance.
+                let ring = if self.mode == crate::Mode::AskFirst { t.border } else { ACCENT };
+                gfx::stroke_round_rect(px, w, h, rf, rf.h / 2.0, 1.0, ring, 1.0);
+            }
+            for (rc, hot) in [(r.settings, Hot::Settings), (r.close, Hot::Close), (r.new_chat, Hot::NewChat)] {
                 if let (Some(b), true) = (rc, self.hover == Some(hot)) {
                     let rf = RectF::new(b.left as f32, b.top as f32, (b.right - b.left) as f32, (b.bottom - b.top) as f32);
                     gfx::fill_round_rect(px, w, h, rf, p(6.0), if pressed(hot) { t.border } else { t.raised }, 1.0);
@@ -1634,24 +2143,32 @@ impl Popup {
             Mic::Transcribing => {}
         }
         if let Some(hd) = r.header {
-            let x = (p(16.0) + p(18.0) + p(10.0)) as i32;
+            let x = (p(16.0) + p(28.0) + p(10.0)) as i32;
             let name_w = {
                 let _s = text::Select::font(dcm, fonts.semi.0);
                 text::width(dcm, "Foxy")
             };
             let name = RECT { left: x, top: hd.top, right: x + name_w + 2, bottom: hd.bottom };
             text::draw_line(dcm, fonts.semi.0, "Foxy", name, t.text, DT_LEFT);
-            let status = match (self.mic, self.busy) {
-                (Mic::Listening, _) => i18n::t(LISTENING),
-                (Mic::Transcribing, _) => i18n::t(Msg::Transcribing),
-                (Mic::Off, true) => i18n::t(Msg::ChatWorking),
-                (Mic::Off, false) => i18n::t(Msg::ChatReady),
-            };
-            let right = r.settings.map_or(w - p(90.0) as i32, |g| g.left - p(6.0) as i32);
-            let st = RECT { left: x + name_w + p(8.0) as i32, top: hd.top, right, bottom: hd.bottom };
-            text::draw_line(dcm, fonts.label.0, status, st, t.secondary, DT_LEFT | DT_END_ELLIPSIS);
-            // Settings (gear) and close (×) glyphs from the system icon font.
-            for (rc, glyph, hot) in [(r.settings, "\u{E713}", Hot::Settings), (r.close, "\u{E8BB}", Hot::Close)] {
+            // A status line only when it says something; the fox itself shows the rest.
+            let live = phase(self.task_status.as_ref().filter(|_| self.busy)).and_then(|(_, _, line)| line);
+            if let (Some(st), Some(status)) = (r.head_status, header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref())) {
+                let color = match a {
+                    Activity::Listening | Activity::Waiting if t.dark => ACCENT,
+                    Activity::Listening | Activity::Waiting => ACCENT_PRESSED,
+                    _ => t.secondary,
+                };
+                text::draw_line(dcm, fonts.label.0, &status, st, color, DT_LEFT | DT_END_ELLIPSIS);
+            }
+            if let Some(m) = r.mode {
+                let label = RECT { left: m.left + p(12.0) as i32, top: m.top, right: m.right - p(26.0) as i32, bottom: m.bottom };
+                let c = if self.hover == Some(Hot::Mode) { t.text } else { t.secondary };
+                text::draw_line(dcm, fonts.label.0, i18n::t(mode_msg(self.mode)), label, c, DT_LEFT | DT_END_ELLIPSIS);
+                let chev = RECT { left: m.right - p(24.0) as i32, top: m.top + 1, right: m.right - p(8.0) as i32, bottom: m.bottom + 1 };
+                text::draw_line(dcm, fonts.icons.0, "\u{E70D}", chev, c, DT_CENTER);
+            }
+            // New chat (+), Settings (gear) and close (×) glyphs from the system icon font.
+            for (rc, glyph, hot) in [(r.new_chat, "\u{E710}", Hot::NewChat), (r.settings, "\u{E713}", Hot::Settings), (r.close, "\u{E8BB}", Hot::Close)] {
                 if let Some(rc) = rc {
                     let color = if self.hover == Some(hot) { t.text } else { t.secondary };
                     text::draw_line(dcm, fonts.icons.0, glyph, rc, color, DT_CENTER);
@@ -1660,6 +2177,23 @@ impl Popup {
         }
         if let Some(lr) = r.log {
             self.paint_log(&mut dib, lr);
+        }
+        // The fox's tooltip: what he is doing, in words.
+        if self.hover_icon && self.card {
+            let tip = i18n::t(a.tip());
+            let (cx, _, rad) = r.icon;
+            let tw = {
+                let _s = text::Select::font(dib.dc, fonts.label.0);
+                text::width(dib.dc, tip)
+            } + p(20.0) as i32;
+            let top = r.header.map_or(0, |hd| hd.bottom) + p(2.0) as i32;
+            let rc = RECT { left: (cx - rad).max(p(6.0) as i32), top, right: (cx - rad).max(p(6.0) as i32) + tw, bottom: top + p(26.0) as i32 };
+            let rf = RectF::new(rc.left as f32, rc.top as f32, tw as f32, (rc.bottom - rc.top) as f32);
+            let (bw, bh) = (dib.w, dib.h);
+            gfx::shadow(dib.px(), bw, bh, rf, p(6.0), p(2.0), p(8.0), 0x000000, if t.dark { 0.35 } else { 0.12 });
+            gfx::fill_round_rect(dib.px(), bw, bh, rf, p(6.0), t.raised, 1.0);
+            gfx::stroke_round_rect(dib.px(), bw, bh, rf, p(6.0), 1.0, t.border, 1.0);
+            text::draw_line(dib.dc, fonts.label.0, tip, rc, t.text, DT_CENTER);
         }
         // SAFETY: copy the finished frame to the window.
         unsafe { BitBlt(dc, 0, 0, w, h, Some(dib.dc), 0, 0, SRCCOPY) }.is_ok()
@@ -1767,13 +2301,29 @@ impl Popup {
                     Kind::User => {
                         let wtxt = it.lines.iter().map(Line::w).max().unwrap_or(0);
                         let w = (wtxt + 2 * pad.0) as f32;
-                        gfx::fill_round_rect(px, bw, bh, RectF::new(lw as f32 - w, top, w, hf), p(16.0) as f32, t.raised, 1.0);
+                        let bubble_h = it.lines.len().max(1) as f32 * it.lines.first().map_or(0, |l| l.h) as f32 + 2.0 * pad.1 as f32;
+                        gfx::fill_round_rect(px, bw, bh, RectF::new(lw as f32 - w, top, w, bubble_h), p(16.0) as f32, t.raised, 1.0);
+                        if let Some((retry, edit)) = self.user_actions(it).filter(|_| self.hover_item == Some(it.id)) {
+                            for (rc, hot) in [(retry, Hot::Retry(it.id)), (edit, Hot::Edit(it.id))] {
+                                if self.hover == Some(hot) {
+                                    let d = if self.pressed == Some(hot) { t.border } else { theme::mix(t.surface, t.border, 0.6) };
+                                    let rf = RectF::new(rc.left as f32, (rc.top - off) as f32, (rc.right - rc.left) as f32, (rc.bottom - rc.top) as f32);
+                                    gfx::fill_round_rect(px, bw, bh, rf, p(6.0) as f32, d, 1.0);
+                                }
+                            }
+                        }
                     }
-                    Kind::Foxy => {
+                    Kind::Code => {
+                        let r = RectF::new(gutter as f32, top, (lw - gutter) as f32, hf);
+                        gfx::fill_round_rect(px, bw, bh, r, p(10.0) as f32, theme::mix(t.surface, t.border, if t.dark { 0.45 } else { 0.3 }), 1.0);
+                        gfx::stroke_round_rect(px, bw, bh, r, p(10.0) as f32, 1.0, t.border, 1.0);
+                    }
+                    Kind::Foxy if !self.log.get(it.id).is_some_and(|e| e.cont) => {
                         if let Some(img) = self.chat_avatar.as_ref() {
                             gfx::blit(px, bw, bh, img, 0, top as i32, 256);
                         }
                     }
+                    Kind::Foxy => {}
                     Kind::Step => {
                         // Join consecutive steps with a hairline so they read as one run of work.
                         if let Some(next) = layout.items.get(i + 1).filter(|n| n.kind == Kind::Step) {
@@ -1791,6 +2341,19 @@ impl Popup {
                         gfx::fill_round_rect(px, bw, bh, r, p(12.0) as f32, ACCENT, 0.10);
                         gfx::stroke_round_rect(px, bw, bh, r, p(12.0) as f32, 1.0, ACCENT, 0.55);
                         gfx::fill_circle(px, bw, bh, dot_x, mid, p(8.0) as f32, ACCENT, 1.0);
+                    }
+                }
+                // Inline code sits on a soft chip.
+                if let Some(e) = self.log.get(it.id) {
+                    for sp in e.spans.iter().filter(|s| s.style == Style::Code) {
+                        for l in &it.lines {
+                            let (a, b) = (sp.start.max(l.start), sp.end.min(l.start + l.len));
+                            if a < b {
+                                let (x1, x2) = (l.x_of(a), l.x_of(b));
+                                let rf = RectF::new(x1 as f32 - p(3.0) as f32, (l.y - off) as f32 + 1.0, (x2 - x1 + p(6.0)) as f32, l.h as f32 - 2.0);
+                                gfx::fill_round_rect(px, bw, bh, rf, p(4.0) as f32, theme::mix(t.surface, t.border, 0.55), 1.0);
+                            }
+                        }
                     }
                 }
                 // The selection, line by line (a little past a line's end when it runs on into the next).
@@ -1837,15 +2400,17 @@ impl Popup {
                 Kind::Ask => text::draw_line(log.dc, fonts.icons.0, "\u{E9CE}", badge(first), ON_ACCENT, center),
                 _ => {}
             }
+            let mono = self.mono.as_ref().map_or(fonts.ui.0, |m| m.0);
             let (font, color) = match it.kind {
                 Kind::Step => (fonts.label.0, t.secondary),
+                Kind::Code => (mono, t.text),
                 _ => (fonts.ui.0, t.text),
             };
-            let links = chatlog::links(&e.chars);
+            let links: Vec<(usize, usize)> = Log::links_of(e).into_iter().map(|(a, b, _)| (a, b)).collect();
             for l in &it.lines {
-                // Plain and link runs of this line.
+                // Plain, styled and link runs of this line.
                 let mut cuts = vec![l.start, l.start + l.len];
-                for &(a, b) in &links {
+                for (a, b) in links.iter().copied().chain(e.spans.iter().map(|s| (s.start, s.end))) {
                     for c in [a, b] {
                         if c > l.start && c < l.start + l.len {
                             cuts.push(c);
@@ -1862,11 +2427,44 @@ impl Popup {
                     let is_link = links.iter().any(|&(s, e)| a >= s && b <= e);
                     let run: String = e.chars[a..b].iter().collect();
                     let x = l.x_of(a);
-                    text::draw_run(log.dc, font, &run, x, l.y - off, l.h, if is_link { link_color } else { color });
+                    let run_font = if e.spans.is_empty() { font } else { self.font_at(e, a, font) };
+                    text::draw_run(log.dc, run_font, &run, x, l.y - off, l.h, if is_link { link_color } else { color });
                     if is_link {
                         let x2 = l.x_of(b);
                         gfx::fill_rect(log.px(), bw, bh, x, l.y - off + l.h - p(3.0), x2 - x, 1, link_color);
                     }
+                }
+            }
+            // Retry and Edit under your last message, on hover.
+            if let Some((retry, edit)) = self.user_actions(it).filter(|_| self.hover_item == Some(it.id)) {
+                for (rc, glyph, hot) in [(retry, "\u{E72C}", Hot::Retry(it.id)), (edit, "\u{E70F}", Hot::Edit(it.id))] {
+                    let rc = RECT { top: rc.top - off, bottom: rc.bottom - off, ..rc };
+                    let c = if self.hover == Some(hot) { t.text } else { t.muted };
+                    text::draw_line(log.dc, fonts.icons.0, glyph, rc, c, center);
+                }
+            }
+            // When it was said, on hover.
+            if self.hover_item == Some(it.id) && e.at > 0 && matches!(it.kind, Kind::User | Kind::Foxy | Kind::Ok | Kind::Fail) {
+                let when = win::clock(e.at);
+                let lh = it.lines.first().map_or(p(20.0), |l| l.h);
+                let rc = match it.kind {
+                    Kind::User => {
+                        let wtxt = it.lines.iter().map(Line::w).max().unwrap_or(0);
+                        let right = lw - wtxt - 2 * pad.0 - p(8.0);
+                        RECT { left: right - p(140.0), top: it.top - off + pad.1, right, bottom: it.top - off + pad.1 + lh }
+                    }
+                    Kind::Foxy => {
+                        let last = it.lines.last();
+                        let top = last.map_or(it.top, |l| l.y + l.h) - off + p(2.0);
+                        let left = last.map_or(gutter, |l| l.x) + p(26.0);
+                        RECT { left, top, right: left + p(160.0), bottom: top + p(26.0) }
+                    }
+                    _ => RECT { left: lw - p(140.0), top: it.top - off, right: lw, bottom: it.top - off + lh },
+                };
+                let copied = self.copied.is_some_and(|(id, _)| id == it.id);
+                if !copied {
+                    let align = if it.kind == Kind::Foxy { DT_LEFT } else { DT_RIGHT };
+                    text::draw_line(log.dc, fonts.label.0, &when, rc, t.muted, align);
                 }
             }
             // The copy button's glyph, or "✓ Copied".
@@ -1909,6 +2507,178 @@ impl Popup {
         let img = Image { w: log.w, h: log.h, px: log.px().to_vec() };
         let (w, h) = (dib.w, dib.h);
         gfx::copy(dib.px(), w, h, &img, lr.left, lr.top);
+    }
+}
+
+/// The mode's name, for the header's switch.
+fn mode_msg(m: crate::Mode) -> Msg {
+    match m {
+        crate::Mode::AskFirst => Msg::ModeAsk,
+        crate::Mode::Background => Msg::ModeBackground,
+        crate::Mode::Drive => Msg::ModeDrive,
+        crate::Mode::Guide => Msg::ModeGuide,
+    }
+}
+
+/// Amber, for "paused".
+const AMBER: u32 = 0xF2A93B;
+
+/// Foxy's head at `(cx, cy)` with radius `r`, and the ring that says what he is doing: listening rings that
+/// follow the voice, a shimmer while he thinks, a dot circling while he works, a soft pulse while he waits for
+/// your OK, still amber when paused, a little landing hop when done, one shake when something failed.
+#[allow(clippy::too_many_arguments)]
+fn paint_state(px: &mut [u32], w: i32, h: i32, head: Option<&Image>, a: Activity, since: Duration, level: f32, (cx, cy, r): (f32, f32, f32), t: &Theme, dpi: u32) {
+    use std::f32::consts::{PI, TAU};
+    let p = |d: f64| win::scale(d, dpi) as f32;
+    let ms = since.as_millis() as f32;
+    let (mut dx, mut dy) = (0.0f32, 0.0f32);
+    match a {
+        Activity::Idle => gfx::stroke_circle(px, w, h, cx, cy, r + p(1.5), 1.0, t.border, 1.0),
+        Activity::Listening => {
+            gfx::fill_circle(px, w, h, cx, cy, r + p(2.0) + p(5.0) * level, ACCENT, 0.22);
+            let k = (ms % 1400.0) / 1400.0;
+            gfx::stroke_circle(px, w, h, cx, cy, r + p(2.0) + p(6.0) * k, p(1.5), ACCENT, 0.7 * (1.0 - k));
+            gfx::stroke_circle(px, w, h, cx, cy, r + p(1.5), p(1.5), ACCENT, 1.0);
+        }
+        Activity::Thinking | Activity::Transcribing => {
+            // A comet of dots going round: brightest at its head.
+            let turn = (ms % 1200.0) / 1200.0;
+            for i in 0..12 {
+                let f = i as f32 / 12.0;
+                let ang = (f + turn) * TAU;
+                let tail = (1.0 - f).powi(2);
+                gfx::fill_circle(px, w, h, cx + (r + p(3.0)) * ang.cos(), cy + (r + p(3.0)) * ang.sin(), p(1.3), ACCENT, 0.15 + 0.85 * tail);
+            }
+        }
+        Activity::Acting => {
+            gfx::stroke_circle(px, w, h, cx, cy, r + p(2.5), 1.0, ACCENT, 0.35);
+            let ang = (ms % 1100.0) / 1100.0 * TAU - PI / 2.0;
+            gfx::fill_circle(px, w, h, cx + (r + p(2.5)) * ang.cos(), cy + (r + p(2.5)) * ang.sin(), p(2.3), ACCENT, 1.0);
+        }
+        Activity::Waiting => {
+            let k = 0.5 + 0.5 * (ms / 700.0 * PI).sin();
+            gfx::fill_circle(px, w, h, cx, cy, r + p(2.0) + p(3.0) * k, ACCENT, 0.18);
+            gfx::stroke_circle(px, w, h, cx, cy, r + p(2.0), p(2.0), ACCENT, 0.45 + 0.45 * k);
+        }
+        Activity::Paused => gfx::stroke_circle(px, w, h, cx, cy, r + p(2.0), p(2.0), AMBER, 0.95),
+        Activity::Done => {
+            let k = (ms / 700.0).min(1.0);
+            if k < 1.0 {
+                gfx::stroke_circle(px, w, h, cx, cy, r + p(2.0) + p(9.0) * k, p(1.5), ACCENT, 1.0 - k);
+            }
+            gfx::stroke_circle(px, w, h, cx, cy, r + p(2.0), p(2.0), ACCENT, 1.0);
+            if ms < 500.0 {
+                dy = -((ms / 500.0 * PI * 2.0).sin()).abs() * r * 0.18 * (1.0 - ms / 500.0);
+            }
+        }
+        Activity::Error => {
+            gfx::stroke_circle(px, w, h, cx, cy, r + p(2.0), p(2.0), DANGER, 1.0);
+            if ms < 450.0 {
+                dx = (ms / 450.0 * PI * 6.0).sin() * r * 0.2 * (1.0 - ms / 450.0);
+            }
+        }
+    }
+    if let Some(img) = head {
+        gfx::blit(px, w, h, img, (cx - img.w as f32 / 2.0 + dx).round() as i32, (cy - img.h as f32 / 2.0 + dy).round() as i32, 256);
+    }
+}
+
+/// The full chat's size as the user left it, in DIP ("w,h").
+fn saved_size() -> Option<(i32, i32)> {
+    parse_offset(&win::state_get("ChatSize")?).filter(|&(w, h)| w > 0 && h > 0)
+}
+
+fn save_size((w, h): (i32, i32)) {
+    win::state_set("ChatSize", &format!("{w},{h}"));
+}
+
+/// Where the chat history is kept: `FOXY_CHAT_HISTORY` (a file, or "off"), else
+/// `%LOCALAPPDATA%\\Foxy\\chat-history.txt`.
+fn history_path() -> Option<std::path::PathBuf> {
+    match std::env::var("FOXY_CHAT_HISTORY") {
+        Ok(v) if v.trim().eq_ignore_ascii_case("off") => None,
+        Ok(v) if !v.trim().is_empty() => Some(v.trim().into()),
+        _ => std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join(r"Foxy\chat-history.txt")),
+    }
+}
+
+/// Bring back the last conversation (once, at start).
+fn load_history() {
+    let Some(text) = history_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+    let lines = chatlog::load_history(&text);
+    with(|p| {
+        for (at, l) in lines.iter().rev().take(HISTORY_LINES).rev() {
+            p.log.push_at(l, MAX_ENTRIES, *at);
+        }
+        p.log_ver += 1;
+    });
+}
+
+/// Write the history now, on a background thread (the UI never waits on the disk). Keys are never written
+/// ([`chatlog::save_history`]).
+fn save_history() {
+    let Some(path) = history_path() else { return };
+    let Some(text) = with(|p| {
+        let keep: std::collections::VecDeque<(u64, String)> = p.log.lines.iter().rev().take(HISTORY_LINES).rev().cloned().collect();
+        chatlog::save_history(&keep)
+    }) else {
+        return;
+    };
+    let _ = std::thread::Builder::new().name("foxy-chat-save".into()).spawn(move || {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // Written beside, then moved over the old file, so a crash never leaves half a history.
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    });
+}
+
+/// "New chat": clear the conversation here and tell the app to forget it.
+fn new_chat() {
+    with(|p| {
+        p.log.clear();
+        p.log_ver += 1;
+        p.sel = None;
+        p.scroll = 0;
+        p.unseen = false;
+        p.outcome = None;
+        p.invalidate();
+    });
+    save_history();
+    ui::emit(FaceEvent::NewChat);
+}
+
+/// The mode menu under the header's switch.
+fn mode_menu() {
+    use windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
+    let Some((hwnd, rc, current)) = with(|p| (p.hwnd, p.rects.mode, p.mode)) else { return };
+    let Some(rc) = rc else { return };
+    let items = [
+        (crate::Mode::AskFirst, Msg::ModeAsk, Msg::ModeAskWhy),
+        (crate::Mode::Background, Msg::ModeBackground, Msg::ModeBackgroundWhy),
+        (crate::Mode::Drive, Msg::ModeDrive, Msg::ModeDriveWhy),
+        (crate::Mode::Guide, Msg::ModeGuide, Msg::ModeGuideWhy),
+    ];
+    // SAFETY: a menu we create, show and destroy here; strings outlive the calls.
+    let chosen = unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        for (i, (m, name, why)) in items.iter().enumerate() {
+            let label = win::wide(&format!("{}\t{}", t(*name), t(*why)));
+            let flags = if *m == current { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(label.as_ptr()));
+        }
+        let mut pt = POINT { x: rc.left, y: rc.bottom };
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), hwnd, None).0 as usize;
+        let _ = DestroyMenu(menu);
+        cmd
+    };
+    if let Some((m, _, _)) = chosen.checked_sub(1).and_then(|i| items.get(i)) {
+        set_mode(*m);
+        ui::emit(FaceEvent::SetMode(*m));
     }
 }
 
@@ -2222,18 +2992,31 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 }
             } else {
                 // However the chat was activated (a click on its frame or the conversation, Alt+Tab, the
-                // hotkey), the keyboard goes to the input.
-                let (_, edit) = hwnds();
-                // SAFETY: focus our own child.
-                let _ = unsafe { SetFocus(Some(edit)) };
-                with(|p| p.was_active = true);
+                // hotkey), the keyboard goes to the input, or to Settings while that shows. (Clicks inside the
+                // page focus what they hit there.)
+                let page = with(|p| {
+                    p.was_active = true;
+                    p.page_settings
+                });
+                match page {
+                    Some(true) => crate::settings::focus_page(),
+                    _ => {
+                        let (_, edit) = hwnds();
+                        // SAFETY: focus our own child.
+                        let _ = unsafe { SetFocus(Some(edit)) };
+                    }
+                }
             }
             LRESULT(0)
         }
         WM_SETFOCUS => {
-            let (_, edit) = hwnds();
-            // SAFETY: focus our own child.
-            let _ = unsafe { SetFocus(Some(edit)) };
+            if with(|p| p.page_settings).unwrap_or(false) {
+                crate::settings::focus_page();
+            } else {
+                let (_, edit) = hwnds();
+                // SAFETY: focus our own child.
+                let _ = unsafe { SetFocus(Some(edit)) };
+            }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -2307,7 +3090,30 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 win::open_url(&url);
             }
             match clicked {
+                Some(Hot::Send) if with(|p| p.busy && p.card && !p.has_text).unwrap_or(false) => ui::emit(FaceEvent::StopRequested),
                 Some(Hot::Send) => submit(),
+                Some(Hot::NewChat) => new_chat(),
+                Some(Hot::Mode) => mode_menu(),
+                Some(Hot::Retry(id)) => {
+                    let text = with(|p| p.log.get(id).map(|e| e.text.clone())).flatten();
+                    if let Some(text) = text {
+                        ui::emit(FaceEvent::Submit(text));
+                    }
+                }
+                Some(Hot::Edit(id)) => {
+                    let text = with(|p| p.log.get(id).map(|e| e.text.clone())).flatten();
+                    if let Some(text) = text {
+                        let (_, edit) = hwnds();
+                        let w = win::wide(&text.replace('\n', "\r\n"));
+                        // SAFETY: our own EDIT; caret to the end.
+                        unsafe {
+                            let _ = SetWindowTextW(edit, PCWSTR(w.as_ptr()));
+                            let n = w.len().saturating_sub(1);
+                            SendMessageW(edit, EM_SETSEL, Some(WPARAM(n)), Some(LPARAM(n as isize)));
+                            let _ = SetFocus(Some(edit));
+                        }
+                    }
+                }
                 Some(Hot::Mic) => mic_click(),
                 Some(Hot::Stop) => ui::emit(FaceEvent::StopRequested),
                 Some(Hot::Settings) => ui::emit(FaceEvent::OpenSettings),
@@ -2359,6 +3165,14 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_TIMER if wp.0 == TIMER_GHOST => {
             with(|p| p.update_click_through());
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_SAVE => {
+            // SAFETY: our own timer (one shot).
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_SAVE);
+            }
+            save_history();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_DRAG => {
@@ -2455,8 +3269,52 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if def.0 as u32 != HTCLIENT {
                 return def;
             }
-            let (x, y) = client_cursor(hwnd);
-            if with(|p| p.draggable(x, y)).unwrap_or(false) { LRESULT(HTCAPTION as isize) } else { def }
+            // Where the hit test asks about (not where the mouse happens to be).
+            let (x, y) = {
+                let (sx, sy) = lparam_point(lp);
+                let mut pt = POINT { x: sx, y: sy };
+                // SAFETY: valid in/out pointer, our own window.
+                let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+                (pt.x, pt.y)
+            };
+            let edge = with(|p| {
+                if !p.card {
+                    return None;
+                }
+                let (w, h) = (p.rects.w, p.rects.h);
+                resize_edge(x, y, w, h, p.px(RESIZE_BORDER))
+            })
+            .flatten();
+            if let Some(ht) = edge {
+                return LRESULT(ht as isize);
+            }
+            if with(|p| p.page_settings || p.draggable(x, y)).unwrap_or(false) { LRESULT(HTCAPTION as isize) } else { def }
+        }
+        WM_GETMINMAXINFO => {
+            let min = with(|p| p.card.then(|| (p.px(CARD_MIN.0), p.px(CARD_MIN.1)))).flatten();
+            if let Some((w, h)) = min {
+                // SAFETY: for WM_GETMINMAXINFO, lParam points to a MINMAXINFO we may change.
+                let mm = unsafe { &mut *(lp.0 as *mut windows::Win32::UI::WindowsAndMessaging::MINMAXINFO) };
+                mm.ptMinTrackSize = POINT { x: w, y: h };
+            }
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            let (w, h) = ((lp.0 & 0xFFFF) as i32, ((lp.0 >> 16) & 0xFFFF) as i32);
+            // While the user drags an edge the conversation and the input reflow live. (Sizes set by `place` come
+            // here while the state is borrowed: it lays itself out.)
+            let page = with(|p| {
+                if p.visible && (p.rects.w != w || p.rects.h != h) {
+                    p.layout_for(w, h);
+                    p.invalidate();
+                }
+                p.page_settings
+            })
+            .unwrap_or(false);
+            if page {
+                crate::settings::fit_page(w, h);
+            }
+            LRESULT(0)
         }
         // A popup has nothing to maximize or a system menu to show.
         WM_NCLBUTTONDBLCLK | WM_NCRBUTTONDOWN | WM_NCRBUTTONUP => LRESULT(0),
@@ -2468,6 +3326,11 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 let mon = Monitor::of_point(rc.left + (rc.right - rc.left) / 2, rc.top + (rc.bottom - rc.top) / 2);
                 p.mon = Some(mon);
                 save_offset(p.card, (rc.left - mon.work.x, rc.top - mon.work.y));
+                if p.card {
+                    // In DIP, so it comes back the same size on a monitor with another scale.
+                    let dip = |v: i32| (f64::from(v) * 96.0 / f64::from(p.dpi.max(1))).round() as i32;
+                    save_size((dip(rc.right - rc.left), dip(rc.bottom - rc.top)));
+                }
             });
             LRESULT(0)
         }
@@ -2551,5 +3414,77 @@ mod tests {
         assert!(browses_history(false, false, true, 2, 3), "Down from the last line: newer");
         assert!(!browses_history(false, true, false, 0, 1), "Down never starts browsing");
         assert!(!browses_history(false, false, true, 0, 3), "Down on an upper line moves the caret");
+    }
+
+    #[test]
+    fn the_chat_size_is_clamped_to_its_minimum_and_the_work_area() {
+        // Nothing saved: the default size, scaled for the monitor.
+        assert_eq!(card_size(None, 96, (1920, 1040)), (win::scale(CARD.0, 96), win::scale(CARD.1, 96)));
+        // A saved size in DIP doubles at 200%.
+        assert_eq!(card_size(Some((500, 700)), 192, (3840, 2080)), (1000, 1400));
+        // Never smaller than the minimum…
+        assert_eq!(card_size(Some((10, 10)), 96, (1920, 1040)), (CARD_MIN.0 as i32, CARD_MIN.1 as i32));
+        // …nor larger than the work area (even when that is smaller than the minimum).
+        assert_eq!(card_size(Some((5000, 5000)), 96, (1280, 720)), (1280, 720));
+        assert_eq!(card_size(Some((500, 700)), 96, (300, 400)), (300, 400));
+    }
+
+    #[test]
+    fn resize_edges_and_corners() {
+        use windows::Win32::UI::WindowsAndMessaging::{HTBOTTOM, HTBOTTOMRIGHT, HTLEFT, HTTOPLEFT, HTTOPRIGHT};
+        let (w, h, b) = (400, 600, 6);
+        assert_eq!(resize_edge(200, 300, w, h, b), None, "the middle is not an edge");
+        assert_eq!(resize_edge(0, 300, w, h, b), Some(HTLEFT));
+        assert_eq!(resize_edge(200, 599, w, h, b), Some(HTBOTTOM));
+        assert_eq!(resize_edge(2, 2, w, h, b), Some(HTTOPLEFT));
+        // Corners are a little bigger than the border, so they are easy to grab.
+        assert_eq!(resize_edge(390, 3, w, h, b), Some(HTTOPRIGHT));
+        assert_eq!(resize_edge(398, 590, w, h, b), Some(HTBOTTOMRIGHT));
+    }
+
+    #[test]
+    fn the_task_phase_drives_the_state_fox() {
+        use foxy_core::{TaskStatus as S, UserWait};
+        assert_eq!(phase(None), None);
+        assert_eq!(phase(Some(&S::Thinking { step: 2 })), Some((true, false, None)));
+        let looking = phase(Some(&S::Looking)).unwrap();
+        assert!(looking.0 && looking.2.is_some_and(|l| !l.is_empty()), "looking reads as thinking, with its line");
+        assert_eq!(phase(Some(&S::Acting { what: "Clicking \"OK\"".into() })), Some((false, false, Some("Clicking \"OK\"".into()))));
+        assert_eq!(phase(Some(&S::WaitingForYou { why: UserWait::Approval })).map(|p| p.1), Some(true));
+        assert_eq!(phase(Some(&S::Finished { success: true })), None);
+        let retry = phase(Some(&S::Retrying { seconds: 3 })).and_then(|p| p.2).unwrap();
+        let a = activity(Mic::Off, true, false, false, true, None);
+        assert_eq!(header_status(a, "", 2, "Opening Paint", Some(&retry)).as_deref(), Some(retry.as_str()), "the live line wins");
+    }
+
+    #[test]
+    fn the_state_icon_reads_the_most_urgent_state() {
+        let a = |mic, busy, waiting, paused, thinking, outcome| activity(mic, busy, waiting, paused, thinking, outcome);
+        assert_eq!(a(Mic::Off, false, false, false, false, None), Activity::Idle);
+        assert_eq!(a(Mic::Listening, true, true, false, false, None), Activity::Listening, "your voice comes first");
+        assert_eq!(a(Mic::Off, true, true, false, true, None), Activity::Waiting, "an OK to give beats working");
+        assert_eq!(a(Mic::Off, true, false, true, false, None), Activity::Paused);
+        assert_eq!(a(Mic::Off, true, false, false, true, None), Activity::Thinking);
+        assert_eq!(a(Mic::Off, true, false, false, false, None), Activity::Acting);
+        assert_eq!(a(Mic::Off, false, false, false, false, Some(true)), Activity::Done);
+        assert_eq!(a(Mic::Off, false, false, false, false, Some(false)), Activity::Error);
+    }
+
+    #[test]
+    fn the_header_says_something_only_when_it_tells_you_something() {
+        assert_eq!(header_status(Activity::Idle, "", 0, "", None), None, "no more \"Ready\"");
+        assert_eq!(header_status(Activity::Done, "", 3, "x", None), None);
+        assert_eq!(header_status(Activity::Listening, "Listening…", 0, "", None).as_deref(), Some("Listening…"));
+        let step = header_status(Activity::Acting, "", 3, "Opening Paint", None).unwrap();
+        assert!(step.contains('3') && step.contains("Opening Paint"), "{step}");
+        assert!(header_status(Activity::Thinking, "", 0, "", None).is_some());
+    }
+
+    #[test]
+    fn the_chat_steps_aside_only_while_the_pointer_is_over_it() {
+        assert!(steps_aside(true, true, true));
+        assert!(!steps_aside(true, true, false), "only when it is over the chat");
+        assert!(!steps_aside(false, true, true), "only while Foxy works");
+        assert!(!steps_aside(true, false, true));
     }
 }

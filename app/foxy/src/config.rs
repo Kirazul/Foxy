@@ -3,9 +3,10 @@
 //! this process, then the process environment, then the saved environment (so a key saved with `setx` works
 //! even in shells started before it was set).
 //!
-//! The API key is a secret: it is only ever written to `HKCU\Environment` and never logged. Besides the active
-//! key (FOXY_API_KEY), each provider's key is kept as `FOXY_KEY_<PROVIDER>` there too, so switching providers in
-//! Settings and back needs no new key.
+//! The API key is a secret: it lives in Windows Credential Manager (see [`crate::secrets`]), is read into this
+//! process only, and is never logged. Besides the active key (FOXY_API_KEY), each provider's key is kept as
+//! `FOXY_KEY_<PROVIDER>`, so switching providers in Settings and back needs no new key. A key in the process
+//! environment still wins (an override for scripts and tests).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -13,7 +14,9 @@ use std::sync::Mutex;
 use anyhow::{Result, bail};
 use foxy_core::providers::{self, PROVIDERS};
 use foxy_core::{DEFAULT_BASE_URL, DEFAULT_MODEL, ModelConfig};
-use foxy_face::{Face, FoxSize, Settings};
+use foxy_face::{Face, FoxSize, Mode, Settings};
+
+use crate::secrets;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, LPARAM, WPARAM};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
@@ -30,8 +33,23 @@ static OVERRIDES: Mutex<BTreeMap<&'static str, Option<String>>> = Mutex::new(BTr
 
 /// Settings read with `std::env::var` by other crates (guard, brain, face). They are also set in this process's
 /// environment on save so they apply at once.
-const PROCESS_ENV: &[&str] =
-    &["FOXY_REASONING", "FOXY_FULL_ACCESS", "FOXY_SHARED_CURSOR", "FOXY_THEME", "FOXY_FOX_SIZE", "FOXY_HOTKEY", "FOXY_VOICE_HOTKEY", "FOXY_LANGUAGE"];
+const PROCESS_ENV: &[&str] = &[
+    "FOXY_REASONING",
+    "FOXY_FULL_ACCESS",
+    "FOXY_SHARED_CURSOR",
+    "FOXY_THEME",
+    "FOXY_FOX_SIZE",
+    "FOXY_HOTKEY",
+    "FOXY_VOICE_HOTKEY",
+    "FOXY_LANGUAGE",
+    "FOXY_SOUNDS",
+    "FOXY_SOUND_VOLUME",
+    "FOXY_WAKE_PHRASE",
+    "FOXY_WAKE_SENSITIVITY",
+    "FOXY_SPEAK_REPLIES",
+    "FOXY_VOICE_MODEL",
+    "FOXY_MODE",
+];
 
 /// Cloud speech-to-text settings from older versions (voice is offline only now). Saving Settings removes them;
 /// shared keys such as GROQ_API_KEY stay, since other apps may use them.
@@ -96,10 +114,52 @@ fn resolve(over: Option<Option<String>>, env: impl FnOnce() -> Option<String>, s
     }
 }
 
-/// The current value of a setting.
+/// The current value of a setting. Keys come from Credential Manager (or, until they move there, the saved
+/// environment).
 pub fn get(name: &str) -> Option<String> {
     let over = OVERRIDES.lock().ok().and_then(|o| o.get(name).cloned());
-    resolve(over, || std::env::var(name).ok(), || saved_env(name))
+    let saved = || if secrets::is_secret(name) { secrets::read(&secrets::target(name)).or_else(|| saved_env(name)) } else { saved_env(name) };
+    resolve(over, || std::env::var(name).ok(), saved)
+}
+
+/// Every name that may hold one of Foxy's own keys.
+fn key_names() -> Vec<&'static str> {
+    std::iter::once(secrets::ACTIVE).chain(PROVIDERS.iter().map(|p| p.var)).filter(|n| secrets::is_secret(n)).collect()
+}
+
+/// The real stores, for [`secrets::migrate`].
+struct Real;
+
+impl secrets::Stores for Real {
+    fn env(&self, name: &str) -> Option<String> {
+        saved_env(name)
+    }
+    fn remove_env(&mut self, name: &str) -> Result<()> {
+        write_saved_env(name, None)
+    }
+    fn cred(&self, target: &str) -> Option<String> {
+        secrets::read(target)
+    }
+    fn put_cred(&mut self, target: &str, secret: &str) -> Result<()> {
+        secrets::write(target, secret)
+    }
+}
+
+/// Move keys saved in plain text by older versions into Credential Manager (once; quick when there is nothing to
+/// move). Returns how many moved.
+pub fn migrate_keys() -> usize {
+    let moved = secrets::migrate(&key_names(), &mut Real);
+    if !moved.is_empty() {
+        std::thread::spawn(broadcast_environment_change);
+    }
+    moved.len()
+}
+
+/// A setting as saved (this run's saves, else the saved environment), ignoring the process environment (which
+/// the chat's mode switch changes for this process).
+pub fn saved_value(name: &str) -> Option<String> {
+    let over = OVERRIDES.lock().ok().and_then(|o| o.get(name).cloned());
+    resolve(over, || None, || saved_env(name))
 }
 
 /// The model configuration, or None when no key is set anywhere.
@@ -176,7 +236,25 @@ pub fn settings_from(lookup: impl Fn(&str) -> Option<String>, fox_size: FoxSize,
         voice_hotkey,
         wake_word: wake_word_from(get("FOXY_WAKE_WORD")),
         language: language_from(get("FOXY_LANGUAGE").as_deref()).code().to_string(),
+        sounds: foxy_face::sound::enabled_from(get("FOXY_SOUNDS").as_deref()),
+        sound_volume: foxy_face::sound::volume_from(get("FOXY_SOUND_VOLUME").as_deref()),
+        wake_phrase: foxy_voice::keyword::phrase_from(get("FOXY_WAKE_PHRASE").as_deref()),
+        wake_sensitivity: foxy_voice::keyword::sensitivity_from(get("FOXY_WAKE_SENSITIVITY").as_deref()),
+        speak_replies: truthy(get("FOXY_SPEAK_REPLIES")),
+        voice_model: foxy_voice::models::chosen_from(get("FOXY_VOICE_MODEL").as_deref()).id.to_string(),
+        mode: mode_from(get("FOXY_MODE").as_deref()),
+        disclosed: get("FOXY_DISCLOSED").unwrap_or_default(),
     }
+}
+
+/// How Foxy works (the chat header's switch): "ask" (the default), "background", "drive" or "guide".
+pub fn mode_from(v: Option<&str>) -> Mode {
+    Mode::from_code(v)
+}
+
+/// The way Foxy works now.
+pub fn mode() -> Mode {
+    mode_from(get("FOXY_MODE").as_deref())
 }
 
 /// The interface language a FOXY_LANGUAGE value asks for: an installer code ("fr", "zhtw"), a BCP-47 tag
@@ -225,6 +303,14 @@ pub fn changes_from(s: &Settings, lookup: impl Fn(&str) -> Option<String>) -> Ve
         // Stored only when it differs from the default, so a later default still reaches untouched installs.
         ("FOXY_WAKE_WORD", (s.wake_word != WAKE_WORD_DEFAULT).then(|| if s.wake_word { "1" } else { "0" }.to_string())),
         ("FOXY_API_STYLE", opt(&s.api_style.to_ascii_lowercase())),
+        // Defaults are not written down (a later default still reaches untouched installs).
+        ("FOXY_SOUNDS", (!s.sounds).then(|| "0".to_string())),
+        ("FOXY_SOUND_VOLUME", (s.sound_volume != foxy_face::sound::DEFAULT_VOLUME).then(|| s.sound_volume.min(100).to_string())),
+        ("FOXY_WAKE_PHRASE", opt(&s.wake_phrase).filter(|p| !p.eq_ignore_ascii_case(foxy_voice::keyword::DEFAULT_PHRASE))),
+        ("FOXY_WAKE_SENSITIVITY", (s.wake_sensitivity != foxy_voice::keyword::DEFAULT_SENSITIVITY).then(|| s.wake_sensitivity.min(100).to_string())),
+        ("FOXY_SPEAK_REPLIES", s.speak_replies.then(|| "1".to_string())),
+        ("FOXY_VOICE_MODEL", opt(&s.voice_model).filter(|m| m != foxy_voice::models::DEFAULT)),
+        ("FOXY_DISCLOSED", opt(&s.disclosed)),
     ];
     // "auto" is stored too (not removed): the installer only writes its language when the value is missing.
     if !s.language.trim().is_empty() {
@@ -253,11 +339,13 @@ pub fn changes_from(s: &Settings, lookup: impl Fn(&str) -> Option<String>) -> Ve
     out
 }
 
-/// Store `changes` in HKCU\Environment, apply them to this process, and tell other apps (new shells) about it.
+/// Store `changes` (keys in Credential Manager, the rest in HKCU\Environment), apply them to this process, and
+/// tell other apps (new shells) about it.
 pub fn save(changes: &[Change]) -> Result<()> {
     let mut first_err = None;
     for (name, value) in changes {
-        if let Err(e) = write_saved_env(name, value.as_deref()) {
+        let stored = if secrets::is_secret(name) { save_key(name, value.as_deref()) } else { write_saved_env(name, value.as_deref()) };
+        if let Err(e) = stored {
             first_err.get_or_insert(e);
             continue;
         }
@@ -281,6 +369,21 @@ pub fn save(changes: &[Change]) -> Result<()> {
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// A key goes to Credential Manager; a plain-text copy left by an older version is removed once it reads back.
+fn save_key(name: &str, value: Option<&str>) -> Result<()> {
+    let target = secrets::target(name);
+    match value {
+        Some(v) => {
+            secrets::write(&target, v)?;
+            if secrets::read(&target).as_deref() != Some(v) {
+                bail!("couldn't read the key back from Windows Credential Manager");
+            }
+        }
+        None => secrets::delete(&target)?,
+    }
+    write_saved_env(name, None)
 }
 
 /// WM_SETTINGCHANGE "Environment", so Explorer gives new shells the saved values.
@@ -319,6 +422,13 @@ const SETTINGS: &[&str] = &[
     "FOXY_FOX_SIZE",
     "FOXY_REASONING",
     "FOXY_LANGUAGE",
+    "FOXY_SOUNDS",
+    "FOXY_SOUND_VOLUME",
+    "FOXY_WAKE_PHRASE",
+    "FOXY_WAKE_SENSITIVITY",
+    "FOXY_SPEAK_REPLIES",
+    "FOXY_VOICE_MODEL",
+    "FOXY_MODE",
 ];
 
 /// Call once at startup, before any thread is spawned.
@@ -514,6 +624,50 @@ mod tests {
         assert!(changes_from(&s, &saved).contains(&("FOXY_API_STYLE", Some("responses".into()))));
         let auto = Settings { api_style: String::new(), ..s };
         assert!(changes_from(&auto, &saved).contains(&("FOXY_API_STYLE", None)));
+    }
+
+    #[test]
+    fn new_settings_round_trip_and_defaults_stay_unwritten() {
+        let s = settings_from(env(&[]), FoxSize::Medium, String::new(), String::new());
+        assert!(s.sounds && s.sound_volume == foxy_face::sound::DEFAULT_VOLUME);
+        assert_eq!((s.wake_phrase.as_str(), s.wake_sensitivity), (foxy_voice::keyword::DEFAULT_PHRASE, foxy_voice::keyword::DEFAULT_SENSITIVITY));
+        assert!(!s.speak_replies);
+        assert_eq!(s.voice_model, foxy_voice::models::DEFAULT);
+        assert_eq!(s.mode, Mode::AskFirst);
+        let ch = changes_from(&s, env(&[]));
+        for name in ["FOXY_SOUNDS", "FOXY_SOUND_VOLUME", "FOXY_WAKE_PHRASE", "FOXY_WAKE_SENSITIVITY", "FOXY_SPEAK_REPLIES", "FOXY_VOICE_MODEL"] {
+            assert!(ch.contains(&(name, None)), "{name}: the default is not written down");
+        }
+        let saved = env(&[
+            ("FOXY_SOUNDS", "off"),
+            ("FOXY_SOUND_VOLUME", "35"),
+            ("FOXY_WAKE_PHRASE", "Hey Foxy"),
+            ("FOXY_WAKE_SENSITIVITY", "80"),
+            ("FOXY_SPEAK_REPLIES", "1"),
+            ("FOXY_VOICE_MODEL", "moonshine-tiny"),
+            ("FOXY_MODE", "guide"),
+            ("FOXY_DISCLOSED", "api.anthropic.com"),
+        ]);
+        let s = settings_from(&saved, FoxSize::Medium, String::new(), String::new());
+        assert!(!s.sounds && s.speak_replies);
+        assert_eq!((s.sound_volume, s.wake_sensitivity), (35, 80));
+        assert_eq!((s.wake_phrase.as_str(), s.voice_model.as_str()), ("Hey Foxy", "moonshine-tiny"));
+        assert_eq!((s.mode, s.disclosed.as_str()), (Mode::Guide, "api.anthropic.com"));
+        let ch = changes_from(&s, &saved);
+        let after = settings_from(|k| lookup_with(&ch, k, &saved), FoxSize::Medium, String::new(), String::new());
+        assert_eq!(after, s);
+        assert_eq!(mode_from(Some("nonsense")), Mode::AskFirst);
+        assert!(!ch.iter().any(|(n, _)| *n == "FOXY_MODE"), "the mode is saved by the chat's switch, never by Settings");
+    }
+
+    #[test]
+    fn every_provider_key_is_a_secret_and_shared_keys_are_not() {
+        let names = key_names();
+        assert!(names.contains(&"FOXY_API_KEY") && names.contains(&"FOXY_KEY_ANTHROPIC"));
+        assert!(!names.contains(&"GROQ_API_KEY") && !names.contains(&"OPENAI_API_KEY"));
+        for n in &names {
+            assert!(!SETTINGS.contains(n) && !PROCESS_ENV.contains(n), "{n} never goes into an environment");
+        }
     }
 
     #[test]

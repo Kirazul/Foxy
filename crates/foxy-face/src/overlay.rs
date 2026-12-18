@@ -91,7 +91,18 @@ struct Overlay {
     last_target: Option<Rect>,
     published: Option<Anchor>,
     visible: bool,
+    /// The user holds him (dragging): the lane is gone until he is dropped.
+    held: bool,
+    /// The user put him somewhere this time: he stays there instead of following the work, until he leaves.
+    pinned: bool,
+    /// The pointer rests on him: he looks at it (Curious), whatever the app's pose.
+    hovered: bool,
+    /// "Hide for 1 hour": he doesn't come out until then.
+    snoozed_until: Option<Instant>,
 }
+
+/// Where the user put the fox last time (HKCU state "FoxPlace"): edge, share along it, a point on that monitor.
+const PLACE_KEY: &str = "FoxPlace";
 
 thread_local! {
     static STATE: RefCell<Option<Overlay>> = const { RefCell::new(None) };
@@ -132,6 +143,10 @@ pub fn init() -> anyhow::Result<()> {
             last_target: None,
             published: None,
             visible: false,
+            held: false,
+            pinned: false,
+            hovered: false,
+            snoozed_until: None,
         })
     });
     Ok(())
@@ -153,10 +168,16 @@ pub fn enter(target: Option<Rect>) {
         if target.is_some() {
             o.last_target = target;
         }
-        if win::user_is_busy() {
+        if win::user_is_busy() || o.snoozed() || o.held {
             return;
         }
         match target.or(o.last_target) {
+            _ if o.pinned && o.planned.is_some() => {}
+            None if o.planned.is_none() && saved_place().is_some() => {
+                if let Some((edge, along, mon)) = saved_place() {
+                    o.queue_enter(edge, along, mon);
+                }
+            }
             Some(t) => o.plan_target(t),
             None if o.planned.is_none() => {
                 let mon = Monitor::of_rect(&foreground_rect());
@@ -173,7 +194,7 @@ pub fn enter(target: Option<Rect>) {
 pub fn target(r: Rect) {
     with(|o| {
         o.last_target = Some(r);
-        if o.wanted && !(o.planned.is_none() && win::user_is_busy()) {
+        if o.wanted && !o.pinned && !o.held && !o.snoozed() && !(o.planned.is_none() && win::user_is_busy()) {
             o.plan_target(r);
         }
     });
@@ -184,6 +205,7 @@ pub fn target(r: Rect) {
 pub fn leave() {
     with(|o| {
         o.wanted = false;
+        o.pinned = false;
         o.queue.clear();
         if o.lane.is_some() || o.running.is_some() {
             o.queue_leave();
@@ -197,11 +219,165 @@ pub fn leave() {
 pub fn pose(p: Pose) {
     with(|o| {
         o.pose = p;
-        if !o.leaving {
+        if !o.leaving && !o.hovered {
             o.set_shown(p);
         }
     });
     ui::wake();
+}
+
+/// The fox as he sits on screen, for his hit window: the pose's screen rect, the part of it on screen (inside the
+/// work area), and the sprite that is drawn there. None while he enters, glides, leaves, is held or away.
+pub struct Sitting {
+    pub pose: Rect,
+    pub clip: Rect,
+    pub file: assets::PoseFile,
+    pub orient: Orient,
+    pub dpi: u32,
+}
+
+pub fn sitting() -> Option<Sitting> {
+    with(|o| {
+        let l = o.lane.as_ref()?;
+        let gliding = matches!(o.running, Some((Running::Glide { .. }, _)))
+            || o.queue.iter().any(|s| matches!(s, Step::Glide { .. } | Step::Bye | Step::Remove | Step::Build { .. }));
+        if o.leaving || o.held || gliding || l.hidden > 0.2 {
+            return None;
+        }
+        let a = o.anchor_for(l.edge, l.mon, l.scale, l.size, l.rect);
+        let clip = intersect(&a.pose, &l.mon.work)?;
+        Some(Sitting { pose: a.pose, clip, file: l.edge.file(o.shown), orient: orient(l.edge), dpi: l.mon.dpi })
+    })
+    .flatten()
+}
+
+fn intersect(a: &Rect, b: &Rect) -> Option<Rect> {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+/// The pointer came to rest on him, or left: he looks at it (Curious), then back to what he was doing.
+pub fn hover(on: bool) {
+    with(|o| {
+        if o.hovered == on || o.leaving {
+            return;
+        }
+        o.hovered = on;
+        o.set_shown(if on { Pose::Curious } else { o.pose });
+    });
+    ui::wake();
+}
+
+/// Clicked: a happy little duck-and-pop.
+pub fn hop() {
+    with(|o| {
+        if o.lane.is_none() || o.leaving {
+            return;
+        }
+        o.set_shown(Pose::Happy);
+        o.queue.push_back(Step::Slide(anim::hop()));
+    });
+    ui::wake();
+}
+
+/// Picked up: the lane goes (the hit window draws him under the pointer until he is dropped).
+pub fn lift() {
+    with(|o| {
+        o.held = true;
+        o.hovered = false;
+        o.queue.clear();
+        o.running = None;
+        o.lane = None;
+        o.fade = None;
+        o.planned = None;
+        o.hide_window();
+    });
+    ui::wake();
+}
+
+/// Dropped: he slides into `edge` of `mon` at `along` and snaps there, stays for this time, and it is saved as
+/// his place. If the app no longer wants him on screen, he goes again after a moment.
+pub fn drop_at(edge: Edge, along: i32, mon: Monitor) {
+    with(|o| {
+        o.held = false;
+        o.pinned = true;
+        o.queue.clear();
+        o.queue.push_back(Step::Build { edge, along, mon });
+        o.queue.push_back(Step::Slide(anim::snap_in()));
+        o.planned = Some((edge, along, mon));
+        if !o.wanted {
+            o.queue.push_back(Step::Wait(1200.0));
+            o.queue_leave();
+            o.planned = None;
+        }
+    });
+    save_place(edge, along, &mon);
+    ui::wake();
+}
+
+/// "Hide for 1 hour": he leaves now and doesn't come out until `until`.
+pub fn snooze(until: Instant) {
+    with(|o| {
+        o.snoozed_until = Some(until);
+        o.hovered = false;
+        o.queue.clear();
+        if o.lane.is_some() || o.running.is_some() {
+            o.queue_leave();
+        }
+        o.planned = None;
+    });
+    ui::wake();
+}
+
+fn save_place(edge: Edge, along: i32, mon: &Monitor) {
+    win::state_set(PLACE_KEY, &place_text(edge, along, &mon.work));
+}
+
+fn saved_place() -> Option<(Edge, i32, Monitor)> {
+    let text = win::state_get(PLACE_KEY)?;
+    let (edge, share, (x, y)) = parse_place(&text)?;
+    let mon = Monitor::of_point(x, y);
+    Some((edge, along_at(edge, share, &mon.work), mon))
+}
+
+/// Pure: "right,0.4500,2560,700": the edge, the share along it, and the work area's centre (finds the monitor).
+fn place_text(edge: Edge, along: i32, wa: &Rect) -> String {
+    let share = if edge.is_side() { (along - wa.y) as f64 / wa.h.max(1) as f64 } else { (along - wa.x) as f64 / wa.w.max(1) as f64 };
+    let name = match edge {
+        Edge::Right => "right",
+        Edge::Left => "left",
+        Edge::Bottom => "bottom",
+        Edge::Top => "top",
+    };
+    let (cx, cy) = wa.center();
+    format!("{name},{:.4},{cx},{cy}", share.clamp(0.0, 1.0))
+}
+
+fn parse_place(text: &str) -> Option<(Edge, f64, (i32, i32))> {
+    let mut it = text.split(',').map(str::trim);
+    let edge = match it.next()? {
+        "right" => Edge::Right,
+        "left" => Edge::Left,
+        "bottom" => Edge::Bottom,
+        "top" => Edge::Top,
+        _ => return None,
+    };
+    let share: f64 = it.next()?.parse().ok().filter(|v: &f64| v.is_finite())?;
+    let (x, y) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+    Some((edge, share.clamp(0.0, 1.0), (x, y)))
+}
+
+fn along_at(edge: Edge, share: f64, wa: &Rect) -> i32 {
+    if edge.is_side() { wa.y + (wa.h as f64 * share).round() as i32 } else { wa.x + (wa.w as f64 * share).round() as i32 }
+}
+
+/// Pure: the edge of `wa` nearest to the point, and where along it (a drop snaps there).
+pub fn nearest_edge(p: (i32, i32), wa: &Rect) -> (Edge, i32) {
+    let (x, y) = (p.0.clamp(wa.x, wa.x + wa.w), p.1.clamp(wa.y, wa.y + wa.h));
+    let d = [(Edge::Left, x - wa.x), (Edge::Right, wa.x + wa.w - x), (Edge::Top, y - wa.y), (Edge::Bottom, wa.y + wa.h - y)];
+    let (edge, _) = d.into_iter().min_by_key(|&(_, d)| d).unwrap_or((Edge::Right, 0));
+    (edge, if edge.is_side() { y } else { x })
 }
 
 /// Advance animations. Returns true while anything still moves.
@@ -267,6 +443,17 @@ fn foreground_rect() -> Rect {
 }
 
 impl Overlay {
+    fn snoozed(&mut self) -> bool {
+        match self.snoozed_until {
+            Some(t) if Instant::now() < t => true,
+            Some(_) => {
+                self.snoozed_until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
     fn queue_enter(&mut self, edge: Edge, along: i32, mon: Monitor) {
         self.queue.push_back(Step::Build { edge, along, mon });
         self.queue.push_back(Step::Slide(anim::enter_peek()));
@@ -631,5 +818,41 @@ unsafe extern "system" fn lane_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         // SAFETY: default handling.
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_fox_snaps_to_the_nearest_edge() {
+        let wa = Rect::new(0, 0, 1920, 1040);
+        assert_eq!(nearest_edge((1900, 500), &wa), (Edge::Right, 500));
+        assert_eq!(nearest_edge((10, 300), &wa), (Edge::Left, 300));
+        assert_eq!(nearest_edge((900, 1030), &wa), (Edge::Bottom, 900));
+        assert_eq!(nearest_edge((900, 5), &wa), (Edge::Top, 900));
+        assert_eq!(nearest_edge((5000, -50), &wa).0, Edge::Right, "outside: clamped first");
+        let second = Rect::new(1920, 0, 2560, 1400);
+        assert_eq!(nearest_edge((1930, 700), &second), (Edge::Left, 700), "any monitor");
+    }
+
+    #[test]
+    fn the_place_survives_a_restart() {
+        let wa = Rect::new(1920, 0, 2560, 1400);
+        let text = place_text(Edge::Left, 350, &wa);
+        let (edge, share, at) = parse_place(&text).unwrap();
+        assert_eq!((edge, at), (Edge::Left, wa.center()));
+        assert_eq!(along_at(edge, share, &wa), 350);
+        assert_eq!(parse_place("middle,0.5,1,1"), None);
+        assert_eq!(parse_place("top,NaN,1,1"), None);
+        assert_eq!(parse_place("top,7,1,1").map(|p| p.1), Some(1.0), "clamped");
+    }
+
+    #[test]
+    fn rects_intersect_or_not() {
+        let a = Rect::new(0, 0, 100, 100);
+        assert_eq!(intersect(&a, &Rect::new(50, 60, 100, 100)), Some(Rect::new(50, 60, 50, 40)));
+        assert_eq!(intersect(&a, &Rect::new(100, 0, 10, 10)), None);
     }
 }

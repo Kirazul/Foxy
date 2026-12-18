@@ -357,16 +357,46 @@ fn c_path(p: &Path) -> Result<CString> {
     CString::new(s).map_err(|_| anyhow!("path has a NUL byte: {}", p.display()))
 }
 
+/// The files of a Moonshine v2 model (encoder, merged decoder and tokens).
+pub(crate) struct MoonshineFiles<'a> {
+    pub encoder: &'a Path,
+    pub merged_decoder: &'a Path,
+    pub tokens: &'a Path,
+}
+
+/// An offline model's files, by architecture.
+pub(crate) enum ModelFiles<'a> {
+    Transducer(TransducerFiles<'a>),
+    Moonshine(MoonshineFiles<'a>),
+}
+
 impl Recognizer {
-    pub(crate) fn new(api: &'static Api, files: &TransducerFiles, threads: i32) -> Result<Recognizer> {
-        let [encoder, decoder, joiner, tokens] = [files.encoder, files.decoder, files.joiner, files.tokens].map(c_path);
-        let (encoder, decoder, joiner, tokens) = (encoder?, decoder?, joiner?, tokens?);
+    pub(crate) fn new(api: &'static Api, files: &ModelFiles, threads: i32) -> Result<Recognizer> {
+        // Every path the config points to, kept alive until the call returns.
+        let paths: Vec<&Path> = match files {
+            ModelFiles::Transducer(f) => vec![f.encoder, f.decoder, f.joiner, f.tokens],
+            ModelFiles::Moonshine(f) => vec![f.encoder, f.merged_decoder, f.tokens],
+        };
+        let c_paths = paths.into_iter().map(c_path).collect::<Result<Vec<CString>>>()?;
         // SAFETY: an all-zero config is the documented starting point (null pointers and zeros mean "default").
         let mut padded: PaddedConfig = unsafe { std::mem::zeroed() };
         let c = &mut padded.config;
         c.feat_config = FeatureConfig { sample_rate: crate::SAMPLE_RATE as i32, feature_dim: 80 };
-        c.model_config.transducer = TransducerConfig { encoder: encoder.as_ptr(), decoder: decoder.as_ptr(), joiner: joiner.as_ptr() };
-        c.model_config.tokens = tokens.as_ptr();
+        match files {
+            ModelFiles::Transducer(_) => {
+                let [encoder, decoder, joiner, tokens] = [&c_paths[0], &c_paths[1], &c_paths[2], &c_paths[3]];
+                c.model_config.transducer =
+                    TransducerConfig { encoder: encoder.as_ptr(), decoder: decoder.as_ptr(), joiner: joiner.as_ptr() };
+                c.model_config.tokens = tokens.as_ptr();
+            }
+            ModelFiles::Moonshine(_) => {
+                // preprocessor, encoder, uncached_decoder, cached_decoder, merged_decoder (v2 models need only
+                // the encoder and the merged decoder).
+                c.model_config.moonshine[1] = c_paths[0].as_ptr();
+                c.model_config.moonshine[4] = c_paths[1].as_ptr();
+                c.model_config.tokens = c_paths[2].as_ptr();
+            }
+        }
         c.model_config.num_threads = threads;
         c.model_config.provider = c"cpu".as_ptr();
         c.decoding_method = c"greedy_search".as_ptr();

@@ -317,7 +317,12 @@ pub fn icon(size: i32) -> Option<Image> {
 
 /// Foxy's round avatar at `size` px: the head from the bottom-edge peek pose, cropped to a circle.
 pub fn avatar(size: i32) -> Option<Image> {
-    let src = source(pose_file(Art::Bottom, Pose::Peek))?;
+    pose_head(Pose::Peek, size)
+}
+
+/// [`avatar`] in another pose: the header's live state icon (thinking, typing, asking…).
+pub fn pose_head(pose: Pose, size: i32) -> Option<Image> {
+    let src = source(pose_file(Art::Bottom, pose))?;
     let side = src.w.min(src.h);
     let x0 = (src.w - side) / 2;
     let mut crop = Image::new(side, side);

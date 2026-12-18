@@ -153,6 +153,16 @@ pub fn glide() -> Track {
 /// Pose crossfade length in ms (linear).
 pub const CROSSFADE_MS: f64 = 140.0;
 
+/// Clicked: he ducks a little behind the edge and pops back with a bounce.
+pub fn hop() -> Track {
+    Track::new(&[(0.0, 0.0), (0.3, 0.16), (0.75, -0.02), (1.0, 0.0)], 420.0, EASE_OUT)
+}
+
+/// Dropped on an edge: he slides in from half-hidden and snaps in place with a small overshoot.
+pub fn snap_in() -> Track {
+    Track::new(&[(0.0, 0.45), (0.72, hidden::LEAN), (1.0, 0.0)], 340.0, EASE_OVERSHOOT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
