@@ -1333,9 +1333,12 @@ impl Run<'_> {
     }
 
     /// Waits while the user holds or pauses Foxy (cancellable; checks every 10 ms). No time limit: the host ends a
-    /// soft hold by itself, a pause only when the user says so. True when it waited.
+    /// soft hold by itself, a pause only when the user says so. True when it waited and the window may have changed
+    /// meanwhile (the caller reads it again).
     pub(super) fn wait_while_paused(&self) -> Result<bool> {
         let mut told: Option<UserWait> = None;
+        // Where the change bus stood when the wait began: afterwards it says whether the window changed meanwhile.
+        let since = foxy_eyes::bus::mark();
         while self.host.paused() {
             if self.cancelled() {
                 return Err(Cancelled.into());
@@ -1352,11 +1355,21 @@ impl Run<'_> {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        if told.is_some() {
-            self.host.pose(Pose::Think);
-            self.pulse.set(TaskStatus::Looking);
+        if told.is_none() {
+            return Ok(false);
         }
-        Ok(told.is_some())
+        self.host.pose(Pose::Think);
+        self.pulse.set(TaskStatus::Looking);
+        // With the change bus running: nothing changed while waiting, nothing to read again; something did (the
+        // user clicked, typed, switched windows), so let it settle first.
+        if foxy_eyes::bus::running() {
+            let now = Instant::now();
+            if foxy_eyes::bus::wait_change(since, now, false).is_none() {
+                return Ok(false);
+            }
+            foxy_eyes::bus::wait_quiet(Duration::from_millis(200), now + Duration::from_millis(800), false);
+        }
+        Ok(true)
     }
 
     /// Reads the window Foxy works in (with the shared cursor), else the window in front.
