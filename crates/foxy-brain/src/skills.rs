@@ -24,7 +24,10 @@ pub const MAX_RECORDS: usize = 200;
 const MAX_STEPS: usize = 25;
 /// The hint given to the model stays under this many characters.
 const MESSAGE_MAX: usize = 600;
-const HEADER: &str = "Example plan that worked before (adapt it, don't follow blindly):";
+const HEADER: &str = "Example plan that worked before (adapt it, don't follow blindly; run_workflow replays one step by \
+step and stops where the screen differs; {1} is the value to pass in values):";
+/// A request's value inside a workflow step.
+pub const PARAM: &str = "{1}";
 /// Past plans shown at most.
 const SHOWN: usize = 2;
 /// Lowest score for a plan to be shown (keyword overlap, plus a bonus for the same app).
@@ -63,11 +66,25 @@ impl Skill {
     /// A record of a finished task.
     pub fn new(goal: &str, process: &str, window_class: &str, steps: Vec<Step>, seconds: f32, success: bool) -> Skill {
         let now = now_ms();
+        // A workflow's parameter: a value the request named ("firefox" in "make firefox my default browser")
+        // becomes {1}, so the plan replays for another value.
+        let folded_goal = fold(goal);
+        let steps = steps
+            .into_iter()
+            .take(MAX_STEPS)
+            .map(|mut s| {
+                let v = s.value.trim_end_matches('\n');
+                if v.chars().count() >= 3 && !v.starts_with('<') && !is_url(v) && folded_goal.contains(&fold(v)) {
+                    s.value = s.value.replacen(v, PARAM, 1);
+                }
+                s
+            })
+            .collect();
         Skill {
             process: process_stem(process),
             window_class: window_class.to_string(),
             keywords: keywords(goal),
-            steps: steps.into_iter().take(MAX_STEPS).collect(),
+            steps,
             success,
             seconds,
             created: now,
@@ -76,8 +93,8 @@ impl Skill {
         }
     }
 
-    /// Stable file id: the same app and goal keywords replace the older record.
-    fn id(&self) -> String {
+    /// Stable id (also the workflow id): the same app and goal keywords replace the older record.
+    pub fn id(&self) -> String {
         // FNV-1a, 64-bit: tiny and stable across Rust versions (unlike DefaultHasher).
         let key = format!("{}|{}", self.process, self.keywords.join(" "));
         let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
@@ -86,7 +103,8 @@ impl Skill {
 
     fn render(&self) -> String {
         let mut out = format!(
-            "Task \"{}\" in {} ({} steps, {:.0} s):",
+            "Workflow {} — task \"{}\" in {} ({} steps, {:.0} s):",
+            &self.id()[..8],
             self.keywords.join(" "),
             if self.process.is_empty() { "?" } else { &self.process },
             self.steps.len(),
@@ -435,6 +453,114 @@ impl Skills {
     }
 }
 
+impl Skills {
+    /// The workflow whose id starts with `id` (8 characters are shown to the model).
+    pub fn find(&self, id: &str) -> Option<Skill> {
+        let id = id.trim().to_lowercase();
+        if id.len() < 6 {
+            return None;
+        }
+        self.load().into_iter().map(|(_, s)| s).find(|s| s.id().starts_with(&id))
+    }
+}
+
+/// Why a workflow replay stops at a step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stop {
+    /// The step's control is not on the screen now.
+    Missing(String),
+    /// The step typed text that was not stored, or needs a value that wasn't given.
+    NeedsText,
+    /// A tool replay can't redo from the record (an app tool, a drawing).
+    NotReplayable,
+}
+
+/// The parts of a stored target: role, name, automation id (`role "name" [aid]`).
+fn parse_target(target: &str) -> Option<(String, String, String)> {
+    let (role, rest) = target.split_once(" \"")?;
+    let (name, rest) = rest.split_once('"')?;
+    let aid = rest.trim().strip_prefix('[').and_then(|r| r.strip_suffix(']')).unwrap_or_default();
+    Some((role.to_string(), name.to_string(), aid.to_string()))
+}
+
+/// The element of the screen a step's target names: the same role and name (and automation id when stored).
+pub fn find_target<'a>(target: &str, scene: &'a foxy_core::Scene) -> Option<&'a Element> {
+    let (role, name, aid) = parse_target(target)?;
+    let same = |e: &&Element| e.role == role && (aid.is_empty() || e.automation_id == aid);
+    let name = name.trim_end_matches('…');
+    scene
+        .elements
+        .iter()
+        .filter(same)
+        .find(|e| e.name == name)
+        .or_else(|| scene.elements.iter().filter(same).find(|e| !name.is_empty() && e.name.starts_with(name)))
+}
+
+/// The arguments to replay one step on the screen as it is now, or why it can't be replayed.
+pub fn replay_args(step: &Step, scene: &foxy_core::Scene, value: Option<&str>) -> Result<Value, Stop> {
+    let v = if step.value.contains(PARAM) {
+        match value {
+            Some(x) => step.value.replace(PARAM, x),
+            None => return Err(Stop::NeedsText),
+        }
+    } else {
+        step.value.clone()
+    };
+    let element = |args: &mut serde_json::Map<String, Value>| -> Result<(), Stop> {
+        if parse_target(&step.target).is_some() {
+            let e = find_target(&step.target, scene).ok_or_else(|| Stop::Missing(step.target.clone()))?;
+            args.insert("id".into(), Value::from(e.id));
+        }
+        Ok(())
+    };
+    let mut args = serde_json::Map::new();
+    match step.tool.as_str() {
+        "launch_app" => {
+            args.insert("name".into(), Value::from(step.target.clone()));
+        }
+        "focus_window" => {
+            args.insert("title".into(), Value::from(step.target.clone()));
+        }
+        "press_keys" => {
+            args.insert("keys".into(), Value::from(v));
+        }
+        "click" => {
+            element(&mut args)?;
+            if !args.contains_key("id") {
+                return Err(Stop::NotReplayable);
+            }
+            if v.contains("double") {
+                args.insert("count".into(), Value::from(2));
+            }
+            for b in ["right", "middle"] {
+                if v.contains(b) {
+                    args.insert("button".into(), Value::from(b));
+                }
+            }
+        }
+        "type_text" | "paste_text" | "set_value" => {
+            if v.contains("<text>") {
+                return Err(Stop::NeedsText);
+            }
+            element(&mut args)?;
+            let submit = v.ends_with('\n');
+            let key = if step.tool == "set_value" { "value" } else { "text" };
+            args.insert(key.into(), Value::from(v.trim_end_matches('\n')));
+            if submit && step.tool == "type_text" {
+                args.insert("submit".into(), Value::from(true));
+            }
+        }
+        "scroll" => {
+            args.insert("amount".into(), serde_json::from_str::<Value>(&v).unwrap_or(Value::from(3)));
+        }
+        "wait" => {
+            args.insert("until_text".into(), Value::from(v));
+        }
+        _ => return Err(Stop::NotReplayable),
+    }
+    Ok(Value::Object(args))
+}
+
 /// How well a past plan fits: keyword overlap (Jaccard), plus 0.25 for the same app and 0.05 for the same window
 /// class. None below [`MIN_SCORE`] or with fewer than two shared keywords (one, when the goal has only one).
 fn score(words: &[String], process: &str, window_class: &str, s: &Skill) -> Option<f32> {
@@ -580,8 +706,8 @@ mod tests {
         skills.record(Skill::new("fill the expense form quickly", "msedge.exe", "Chrome_WidgetWin_1", long, 30.0, true)).unwrap();
         let hint = skills.lookup("fill the expense form", "msedge.exe", "Chrome_WidgetWin_1").unwrap();
         assert!(hint.contains("in msedge"), "{hint}");
-        let first_task = hint.find("Task").unwrap();
-        assert!(hint[first_task..].starts_with("Task \"expense fill form quickly\" in msedge"), "{hint}");
+        let first_task = hint.find("— task").unwrap();
+        assert!(hint[first_task..].starts_with("— task \"expense fill form quickly\" in msedge"), "{hint}");
         assert!(hint.chars().count() <= MESSAGE_MAX, "{}", hint.chars().count());
         let _ = std::fs::remove_dir_all(&skills.dir);
     }
@@ -618,5 +744,28 @@ mod tests {
         let other_app = score(&keywords("write haiku"), "winword", "", &s).unwrap_or(0.0);
         assert!(same_app > other_app);
         assert_eq!(process_stem(r"C:\Program Files\Microsoft Office\EXCEL.EXE"), "excel");
+    }
+
+    #[test]
+    fn workflows_take_the_requests_value_and_replay_stops_where_the_screen_differs() {
+        let search = Element { id: 7, role: "Edit".into(), name: "Search apps".into(), runtime_id: "1".into(), ..Default::default() };
+        let plan = vec![
+            Step { tool: "launch_app".into(), target: "ms-settings:defaultapps".into(), value: String::new(), intent: String::new() },
+            step("type_text", &serde_json::json!({ "text": "firefox\n" }), Some(&search), ""),
+            Step { tool: "click".into(), target: "Button \"Set default\"".into(), value: String::new(), intent: String::new() },
+        ];
+        let skill = Skill::new("make firefox my default browser", "SystemSettings.exe", "", plan, 9.0, true);
+        assert_eq!(skill.steps[1].value, "{1}\n", "the request's value is the parameter");
+        let mut scene = foxy_core::Scene { elements: vec![search.clone()], ..Default::default() };
+        assert_eq!(replay_args(&skill.steps[0], &scene, None).unwrap()["name"], "ms-settings:defaultapps");
+        let typed = replay_args(&skill.steps[1], &scene, Some("chrome")).unwrap();
+        assert_eq!((typed["id"].as_u64(), typed["text"].as_str(), typed["submit"].as_bool()), (Some(7), Some("chrome"), Some(true)));
+        assert_eq!(replay_args(&skill.steps[1], &scene, None), Err(Stop::NeedsText), "no value given: hand back");
+        // The button isn't on this screen: stop and hand back rather than click something else.
+        assert_eq!(replay_args(&skill.steps[2], &scene, None), Err(Stop::Missing("Button \"Set default\"".into())));
+        scene.elements.push(Element { id: 9, role: "Button".into(), name: "Set default".into(), ..Default::default() });
+        assert_eq!(replay_args(&skill.steps[2], &scene, None).unwrap()["id"], 9);
+        let redacted = Step { tool: "type_text".into(), target: String::new(), value: "<text>".into(), intent: String::new() };
+        assert_eq!(replay_args(&redacted, &scene, Some("x")), Err(Stop::NeedsText), "typed text is never stored, so never replayed");
     }
 }
