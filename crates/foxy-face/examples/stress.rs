@@ -204,6 +204,8 @@ fn with_shield_storm(f: impl FnOnce()) {
         s.spawn(|| {
             while !stop.load(Ordering::Relaxed) {
                 let shield = foxy_core::capture_shield::raise();
+                // A real screen copy while shielded, as Foxy's screenshots do.
+                let _ = grab(RECT { left: 0, top: 0, right: 1920, bottom: 1080 });
                 pause(35);
                 drop(shield);
                 pause(45);
@@ -670,6 +672,31 @@ fn main() -> anyhow::Result<()> {
         send(FaceCmd::Log(line.into()));
     }
 
+    // 1a. Foxy's pointer over the chat and over the quick bar while he works (the user's "empty frame in the
+    //     middle of the screen" and "grey bar" reports): the window must step aside (hidden), never stay on
+    //     screen empty, and come back painted once the pointer leaves.
+    ghost_over(&mut run, &face);
+    closed_windows_stay_gone(&mut run, &face);
+    if std::env::args().any(|a| a == "--ghost-only") {
+        send(FaceCmd::Quit);
+        face.join();
+        // SAFETY: windows of this process.
+        unsafe {
+            for &h in handles.iter().rev() {
+                let _ = PostMessageW(Some(HWND(h as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        let _ = helper_thread.join();
+        if run.failures.is_empty() {
+            println!("PASS: the chat and the quick bar step aside for Foxy's pointer and come back painted");
+            return Ok(());
+        }
+        for f in &run.failures {
+            println!("FAIL {f}");
+        }
+        std::process::exit(1)
+    }
+
     // 1. Rapid toggles of the quick bar and the full chat (0–40 ms apart), without and with the shield storm.
     for storm in [false, true] {
         let body = || {
@@ -899,4 +926,129 @@ fn main() -> anyhow::Result<()> {
         }
         std::process::exit(1)
     }
+}
+
+/// Settings and the welcome window, opened and closed, then Foxy takes screenshots: nothing of them may stay on
+/// screen (the user's "empty frame in the middle of the screen" was the size and place of the closed Settings).
+fn closed_windows_stay_gone(run: &mut Run, face: &Face) {
+    for (open, class, tag) in [
+        (FaceCmd::ShowSettings(settings()), "FoxyFaceSettings", "01b-settings"),
+        (FaceCmd::ShowWelcome(settings()), "FoxyFaceWelcome", "01b-welcome"),
+    ] {
+        face.send(open);
+        pause(1200);
+        let Some(h) = find(class) else {
+            run.failures.push(format!("{tag}: did not open"));
+            continue;
+        };
+        let mut r = RECT::default();
+        // SAFETY: valid out-pointer.
+        let _ = unsafe { GetWindowRect(h, &mut r) };
+        close(class);
+        pause(800);
+        let (_, _, before) = grab(r);
+        for round in 0..3 {
+            with_shield_storm(|| pause(800));
+            pause(300);
+            let (w, hh, after) = grab(r);
+            save_bmp(&format!("{}/{tag}-closed-after-screenshots-{round}.bmp", run.out), w, hh, &after);
+            let (b0, b1) = (outline(w, hh, &before), outline(w, hh, &after));
+            println!("{tag:<26} closed, round {round}: outline score {b1:.2} (just after closing {b0:.2})");
+            if b1 > 0.6 && b1 > b0 + 0.3 {
+                run.failures.push(format!("{tag}: an empty frame is drawn where the closed window was (outline {b1:.2})"));
+            }
+        }
+    }
+}
+
+/// Foxy's pointer passes over the open chat, then the quick bar, while he works.
+fn ghost_over(run: &mut Run, face: &Face) {
+    let visible = |class: &str| find(class).is_some_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
+    for (open, tag) in [(FaceCmd::ShowChat, "01a-chat"), (FaceCmd::ShowPopup, "01a-bar")] {
+        face.send(open);
+        pause(800);
+        let Some(h) = find("FoxyFacePopup") else {
+            run.failures.push(format!("{tag}: the window did not open"));
+            continue;
+        };
+        let mut r = RECT::default();
+        // SAFETY: valid out-pointer.
+        let _ = unsafe { GetWindowRect(h, &mut r) };
+        // The spot without the window, for the hidden check at the end.
+        face.send(FaceCmd::HidePopup);
+        pause(600);
+        let mut baseline = Some(grab(r));
+        face.send(if tag.ends_with("chat") { FaceCmd::ShowChat } else { FaceCmd::ShowPopup });
+        pause(800);
+        face.send(FaceCmd::Busy(true));
+        pause(300);
+        foxy_core::ghost::show(((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+        for i in 0..6 {
+            pause(250);
+            run.check(&format!("{tag}-pointer-over-{i}"));
+        }
+        // Foxy takes screenshots while he acts: each one hides his windows from the capture and shows them again.
+        with_shield_storm(|| pause(1500));
+        pause(300);
+        run.check(&format!("{tag}-pointer-over-after-screenshots"));
+        if visible("FoxyFacePopup") {
+            run.failures.push(format!("{tag}: still on screen under Foxy's pointer (his click would land on it)"));
+        }
+        foxy_core::ghost::show((4, 4));
+        with_shield_storm(|| pause(1000));
+        pause(600);
+        run.check(&format!("{tag}-pointer-left"));
+        // The full chat comes back; the quick bar lost the keyboard when it stepped aside, so it stays closed (the
+        // draft is kept) instead of reappearing without focus.
+        if tag.ends_with("chat") && !visible("FoxyFacePopup") {
+            run.failures.push(format!("{tag}: did not come back after Foxy's pointer left"));
+        }
+        foxy_core::ghost::hide();
+        face.send(FaceCmd::Busy(false));
+        pause(400);
+        run.check(&format!("{tag}-idle"));
+        face.send(FaceCmd::HidePopup);
+        pause(500);
+        // Screenshots taken while the window is hidden (Foxy acting with the chat closed): nothing of it may come
+        // back on screen. Saved for a look, and compared with the same spot before it opened.
+        with_shield_storm(|| pause(1500));
+        pause(400);
+        let (w, h, after) = grab(r);
+        save_bmp(&format!("{}/{tag}-hidden-after-screenshots.bmp", run.out), w, h, &after);
+        if let Some((_, _, before)) = baseline.take() {
+            let (b0, b1) = (outline(w, h, &before), outline(w, h, &after));
+            println!("{tag:<26} hidden: outline score {b1:.2} (before it opened {b0:.2})");
+            if b1 > 0.6 && b1 > b0 + 0.3 {
+                run.failures.push(format!("{tag}: an empty frame is drawn where the hidden window was (outline {b1:.2})"));
+            }
+        }
+    }
+}
+
+/// How much the 1-px outline of a `w`×`h` capture looks like a drawn window frame: the share of outline pixels
+/// that are a neutral grey (R≈G≈B) and differ from the pixel just inside them. A leftover DWM frame scores near
+/// 1; ordinary content behind scores low.
+fn outline(w: i32, h: i32, px: &[u32]) -> f64 {
+    let at = |x: i32, y: i32| px[(y * w + x) as usize];
+    let grey = |c: u32| {
+        let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
+        r.abs_diff(g) < 12 && g.abs_diff(b) < 12 && (0x30..=0xA0).contains(&g)
+    };
+    let mut hit = 0;
+    let mut all = 0;
+    let mut probe = |x: i32, y: i32, ix: i32, iy: i32| {
+        all += 1;
+        if grey(at(x, y)) && at(x, y) != at(ix, iy) {
+            hit += 1;
+        }
+    };
+    for x in 12..w - 12 {
+        probe(x, 0, x, 3);
+        probe(x, h - 1, x, h - 4);
+    }
+    for y in 12..h - 12 {
+        probe(0, y, 3, y);
+        probe(w - 1, y, w - 4, y);
+    }
+    hit as f64 / all.max(1) as f64
 }

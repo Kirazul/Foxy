@@ -289,7 +289,8 @@ pub fn init() -> anyhow::Result<()> {
     win::exclude_from_capture(hwnd);
     win::dwm_round(hwnd, false);
     win::dwm_backdrop(hwnd, 3);
-    guard::register(hwnd, "chat", guard::Kind::Painted, || with(|p| p.visible), || hide(false));
+    // While it steps aside for Foxy's pointer it is open but meant to be off screen.
+    guard::register(hwnd, "chat", guard::Kind::Painted, || with(|p| p.visible && !p.click_through), || hide(false));
     STATE.with(|s| {
         *s.borrow_mut() = Some(Popup {
             hwnd,
@@ -1191,31 +1192,34 @@ impl Popup {
         now.is_some_and(inside) || foxy_core::ghost::target().is_some_and(inside)
     }
 
-    /// While Foxy works, the chat lets clicks through when they are his: with the shared cursor, while his
-    /// pointer is over it (the user can still read, select and type the rest of the time); with the legacy
-    /// cursor (he drives the user's own pointer), the full chat always does. Any key or real click still
-    /// follows the take-over rules.
+    /// While Foxy works, the chat steps aside when his pointer is over it (or about to be: the end of its
+    /// glide), so his click lands on what is underneath; it comes back as soon as the pointer leaves. With the
+    /// legacy cursor (he drives the user's own pointer), the full chat steps aside for the whole task. The quick
+    /// bar loses the keyboard when it steps aside, so it closes as it always does on losing focus (the draft is
+    /// kept); the full chat comes back without taking the focus from the app Foxy works in.
+    ///
+    /// It used to become click-through by switching WS_EX_LAYERED on. This window draws on a DWM system
+    /// backdrop, and a layered window loses it: Windows then showed only the empty rounded frame (the chat)
+    /// or a flat grey bar (the quick bar) in the middle of the screen while Foxy acted. Hiding it instead
+    /// never changes the kind of window, so there is nothing to lose.
     fn update_click_through(&mut self) {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, WS_EX_LAYERED, WS_EX_TRANSPARENT,
-        };
         let want = self.busy && self.visible && if foxy_core::ghost::enabled() { self.ghost_over() } else { self.card };
         if want == self.click_through {
             return;
         }
         self.click_through = want;
-        // SAFETY: style changes on our own window.
+        // SAFETY: show state of our own window.
         unsafe {
-            let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            let bits = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, if want { ex | bits } else { ex & !bits });
             if want {
-                let _ = SetLayeredWindowAttributes(self.hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            } else if self.visible {
+                let _ = ShowWindow(self.hwnd, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
             }
         }
-        // Switching layering drops what was drawn: paint again (and the guard checks it landed).
-        guard::showing(self.hwnd);
-        self.invalidate();
+        if !want && self.visible {
+            guard::showing(self.hwnd);
+            self.invalidate();
+        }
     }
 
     /// Run the pointer-follow timer only while Foxy works with the shared cursor and the chat is up.

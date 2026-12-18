@@ -25,7 +25,7 @@ use windows::Win32::UI::Shell::{
     QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, SW_RESTORE,
+    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SW_RESTORE,
     SetForegroundWindow, SetWindowDisplayAffinity, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 use windows::core::{BOOL, PCWSTR};
@@ -83,21 +83,43 @@ fn shielded() -> &'static std::sync::Mutex<Vec<isize>> {
     &LIST
 }
 
-/// The capture hook: hide (or show again) every live Foxy window. Hiding waits for the next composed frame so the
-/// capture that follows can't catch Foxy mid-switch.
+/// Windows the shield switched to "excluded from capture" and has not switched back yet.
+fn excluded() -> &'static std::sync::Mutex<Vec<isize>> {
+    static LIST: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+    &LIST
+}
+
+/// The capture hook: hide (or show again) the Foxy windows that are on screen. Hiding waits for the next composed
+/// frame so the capture that follows can't catch Foxy mid-switch.
+///
+/// Only windows that are visible are switched. Switching the display affinity of a hidden window that has a DWM
+/// border (Settings, the welcome window, the chat) made the compositor draw its empty rounded frame and a grey
+/// backdrop on screen with no window behind them, left there until Foxy exited: the "empty frame and grey bar in
+/// the middle of the screen while Foxy works" users saw. A hidden window is not in any capture anyway.
 fn shield_windows(hide: bool) {
-    let affinity = if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-    if let Ok(mut list) = shielded().lock() {
-        // SAFETY: IsWindow accepts any handle; SetWindowDisplayAffinity only touches our own process's windows.
-        list.retain(|&h| unsafe { IsWindow(Some(HWND(h as *mut c_void))) }.as_bool());
-        for &h in list.iter() {
-            // SAFETY: as above; failure only means that window stays as it was.
-            let _ = unsafe { SetWindowDisplayAffinity(HWND(h as *mut c_void), affinity) };
-        }
-    }
+    let (Ok(mut list), Ok(mut done)) = (shielded().lock(), excluded().lock()) else { return };
+    // SAFETY: IsWindow accepts any handle.
+    list.retain(|&h| unsafe { IsWindow(Some(HWND(h as *mut c_void))) }.as_bool());
     if hide {
+        for &h in list.iter() {
+            let hwnd = HWND(h as *mut c_void);
+            // SAFETY: plain query, then our own window's affinity; failure only means it stays as it was.
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() && unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_ok() {
+                done.push(h);
+            }
+        }
+        drop((list, done));
         // SAFETY: plain wait for the compositor's next frame.
         let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+    } else {
+        // Every window switched off is switched back, visible or hidden by now, so none stays out of the user's
+        // own screenshots.
+        for h in done.drain(..) {
+            // SAFETY: as above.
+            if unsafe { IsWindow(Some(HWND(h as *mut c_void))) }.as_bool() {
+                let _ = unsafe { SetWindowDisplayAffinity(HWND(h as *mut c_void), WDA_NONE) };
+            }
+        }
     }
 }
 
