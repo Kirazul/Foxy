@@ -213,6 +213,8 @@ pub fn parse(text: &str) -> Result<Reply> {
         // input_tokens already includes cached tokens; output_tokens includes reasoning tokens.
         prompt_tokens: u["input_tokens"].as_u64().unwrap_or(0),
         completion_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+        cached_tokens: u["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0),
+        ..Default::default()
     })
 }
 

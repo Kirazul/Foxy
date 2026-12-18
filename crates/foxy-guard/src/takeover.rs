@@ -83,8 +83,12 @@ impl Takeover {
     }
 
     /// Watch for the user (true) while Foxy acts, or stop watching (false), e.g. while waiting for approval.
+    /// Arming again while armed changes nothing (the grace period and the pointer's origin stay as they were).
     pub fn arm(&self, on: bool) {
         let s = self.shared;
+        if on && s.armed.load(Ordering::SeqCst) {
+            return;
+        }
         if on {
             s.armed_at.store(now_ms(), Ordering::SeqCst);
             s.have_origin.store(false, Ordering::SeqCst);

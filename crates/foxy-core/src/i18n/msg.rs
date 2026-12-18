@@ -52,4 +52,5 @@ messages! {
     VoiceReady, VoiceFailed, WakeDownload, WakeFailed, Stopped, StoppedTakeover, NoResult, TooManySteps,
     ScreenUnreadable, CheckingResult, WaitWhileTalking, MouseBusy, FullAccessStep, SwitchingTo, ReadingWindow,
     WaitingFor, Waiting, ErrKey, ErrNotFound, ErrCredit, ErrRateLimit, ErrRefused, ErrProvider, ErrOffline, ErrCall,
+    StatusThinking, StatusLooking, StatusYourOk, StatusYourAnswer, StatusRetrying, StatusStalled, Stuck, ResumedAfterPause,
 }

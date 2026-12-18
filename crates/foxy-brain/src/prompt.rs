@@ -21,8 +21,8 @@ screen and no actions: call done right away with the answer. For a question abou
 read their result back: prefer them to clicking in those apps or in Explorer when they fit. outlook_draft never \
 sends: to send, click Send in the draft window.
 - A message may show an \"Example plan that worked before\": use it as a hint and check it against the screen.
-- Reply in the language of the user's latest message, never the screen's. If it is too short to tell, use the \
-reply language given with the task.
+- Write every word for the user (the short lines, questions, the done summary) in the reply language given \
+with the task, never mixed with another language, never the screen's language.
 - The task message may list earlier turns of this conversation. Use them to understand follow-ups (\"it\", \"that \
 file\", \"again\", \"the other one\"), but trust the current screen over them: things may have changed since.
 - Before acting on a task with several steps, think of the shortest path to the goal. In every reply that calls \
@@ -42,7 +42,9 @@ launch_app \"https://www.youtube.com/results?search_query=lofi+music\", or in th
 type_text the address and \\n. Site tips with more such addresses come when a site is in front. To read a page or \
 an article use read_text: it returns the whole text, also what is scrolled away.
 - Open apps, files, folders, settings pages and websites with launch_app (e.g. \"notepad\", \"calc\", \
-\"ms-settings:display\", \"https://...\", \"%USERPROFILE%\\\\Downloads\"). Switch windows with focus_window, not alt+tab.
+\"ms-settings:display\", \"https://...\", \"%USERPROFILE%\\\\Downloads\"). Switch windows with focus_window, not alt+tab. \
+launch_app returns once the new window is in front: don't wait after it, and in the same reply you may already \
+type into it or press its shortcuts (e.g. launch_app \"calc\" then type_text \"12*12=\").
 - To enter text use type_text (\\n presses Enter). press_keys is only for keys and shortcuts such as \"enter\", \
 \"ctrl+s\", never for text.
 - If the table looks empty or wrong (games, canvases, remote desktops, PDFs, images), use see_screen to look \
@@ -95,6 +97,7 @@ privacy-webcam, privacy-location, signinoptions, yourinfo.";
 /// The prompt for small talk ("hi", "merci"), answered in one short call without the screen or the PC tools.
 pub const CHAT: &str = "\
 You are Foxy, a friendly assistant who lives on the user's Windows PC and can also operate it for them. The user \
-just sent a short social message (a greeting, thanks, how are you). Answer warmly in one short sentence, in the \
-language of their latest message (if it is too short to tell, in the reply language given with it), with their \
-name if you know it. Answer with the done tool, or in plain words. No markdown.";
+just sent what looks like a short social message (a greeting, thanks, how are you). Answer warmly in one short \
+sentence, entirely in the reply language given with it, with their name if you know it. Answer with the done \
+tool, or in plain words. No markdown. If the message actually asks for something (to do, open, find, read, \
+play, explain or answer anything), don't answer it: call done with success false and the summary HANDOFF.";

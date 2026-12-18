@@ -272,4 +272,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "模型提供商目前遇到问题。请稍后重试。"),
     (ErrOffline, "我无法连接到模型。请检查你的网络连接。"),
     (ErrCall, "模型调用失败：{error}"),
+    (StatusThinking, "正在思考…"),
+    (StatusLooking, "正在查看屏幕…"),
+    (StatusYourOk, "等待你的确认…"),
+    (StatusYourAnswer, "等待你的回答…"),
+    (StatusRetrying, "模型没有响应，{s} 秒后重试…"),
+    (StatusStalled, "已经 {s} 秒，仍在进行：{what}。说“停止”可取消。"),
+    (Stuck, "在这一步卡住了，已停止：{what}。说“继续”可再试一次。"),
+    (ResumedAfterPause, "我等了一会儿没有再听到什么，所以继续。"),
 ];

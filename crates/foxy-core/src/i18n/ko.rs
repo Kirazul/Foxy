@@ -271,4 +271,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "지금 모델 공급자 쪽에 문제가 있어요. 잠시 후 다시 시도하세요."),
     (ErrOffline, "모델에 연결할 수 없어요. 인터넷 연결을 확인하세요."),
     (ErrCall, "모델 호출에 실패했어요: {error}"),
+    (StatusThinking, "생각하는 중…"),
+    (StatusLooking, "화면을 보는 중…"),
+    (StatusYourOk, "승인을 기다리는 중…"),
+    (StatusYourAnswer, "답변을 기다리는 중…"),
+    (StatusRetrying, "모델이 응답하지 않아 {s}초 후 다시 시도합니다…"),
+    (StatusStalled, "{s}초째 작업 중: {what}. 취소하려면 “중지”라고 말하세요."),
+    (Stuck, "다음 단계에서 막혀서 멈췄습니다: {what}. 다시 시도하려면 “계속”이라고 말하세요."),
+    (ResumedAfterPause, "잠시 기다렸지만 더 들리지 않아 계속합니다."),
 ];

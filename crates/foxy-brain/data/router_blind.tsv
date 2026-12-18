@@ -1,0 +1,136 @@
+chat	en	heyo
+chat	en	thanks buddy, that's all
+chat	en	good afternoon!
+chat	en	you're amazing foxy
+chat	en	alright, bye for now
+chat	en	how have you been?
+answer	en	what's 250 divided by 5
+answer	en	how many legs does a spider have
+answer	en	what's a good stretch for back pain
+answer	en	explain what a VPN does
+answer	en	what language do they speak in Brazil
+answer	en	write a limerick about a cat
+screen	en	what does this popup want from me
+screen	en	click the download button
+screen	en	read the first paragraph out loud
+screen	en	which of these laptops is cheaper
+screen	en	scroll back to the top
+screen	en	close the cookie banner
+task	en	open paint
+task	en	set a reminder for 6pm
+task	en	find a recipe for lasagna online
+task	en	create a text file called todo on the desktop
+task	en	turn wifi off
+task	en	open chrome and go to github.com
+visual	en	draw a red heart in paint
+visual	en	play the next move for white
+visual	en	play solitaire for me
+visual	en	move the pawn from e2 to e4
+chat	fr	salut ça va ?
+chat	fr	merci mon pote
+chat	fr	bonne fin de journée
+chat	fr	t'es vraiment top
+chat	fr	allez, à plus
+chat	fr	coucou foxy !
+answer	fr	combien font 250 divisé par 5
+answer	fr	combien de pattes a une araignée
+answer	fr	c'est quoi un VPN
+answer	fr	quelle langue on parle au Brésil
+answer	fr	écris une petite comptine sur un chat
+answer	fr	donne-moi une idée de sortie pour samedi
+screen	fr	qu'est-ce que veut cette fenêtre
+screen	fr	clique sur télécharger
+screen	fr	lis le premier paragraphe
+screen	fr	lequel de ces ordis est le moins cher
+screen	fr	remonte tout en haut
+screen	fr	ferme le bandeau des cookies
+task	fr	ouvre paint
+task	fr	mets un rappel à 18h
+task	fr	trouve une recette de lasagnes sur internet
+task	fr	crée un fichier texte todo sur le bureau
+task	fr	coupe le wifi
+task	fr	ouvre chrome et va sur github.com
+visual	fr	dessine un cœur rouge dans paint
+visual	fr	joue le prochain coup des blancs
+visual	fr	joue au solitaire pour moi
+visual	fr	avance le pion de e2 à e4
+chat	de	na du
+chat	de	danke Kumpel, das wars
+chat	de	schönen Nachmittag!
+chat	de	du bist echt der Hammer
+chat	de	ok, tschüss erstmal
+chat	de	wie war dein Tag?
+answer	de	was ist 250 geteilt durch 5
+answer	de	wie viele Beine hat eine Spinne
+answer	de	was macht ein VPN
+answer	de	welche Sprache spricht man in Brasilien
+answer	de	schreib einen Limerick über eine Katze
+answer	de	hast du eine Idee fürs Wochenende
+screen	de	was will dieses Fenster von mir
+screen	de	klick auf herunterladen
+screen	de	lies den ersten Absatz vor
+screen	de	welcher dieser Laptops ist billiger
+screen	de	scroll wieder ganz nach oben
+screen	de	schließ den Cookie-Banner
+task	de	öffne Paint
+task	de	erinnere mich um 18 Uhr
+task	de	finde online ein Rezept für Lasagne
+task	de	erstelle eine Textdatei todo auf dem Desktop
+task	de	schalte das WLAN aus
+task	de	öffne Chrome und geh auf github.com
+visual	de	mal ein rotes Herz in Paint
+visual	de	spiel den nächsten Zug für Weiß
+visual	de	spiel Solitär für mich
+visual	de	zieh den Bauern von e2 nach e4
+chat	es	buenas!
+chat	es	gracias tío, eso es todo
+chat	es	buenas tardes foxy
+chat	es	eres lo más
+chat	es	bueno, hasta luego
+chat	es	cómo te ha ido el día?
+answer	es	cuánto es 250 entre 5
+answer	es	cuántas patas tiene una araña
+answer	es	qué hace una VPN
+answer	es	qué idioma se habla en Brasil
+answer	es	escribe una rima sobre un gato
+answer	es	dame un plan para el sábado
+screen	es	qué quiere esta ventana
+screen	es	haz clic en descargar
+screen	es	lee el primer párrafo
+screen	es	cuál de estos portátiles es más barato
+screen	es	vuelve arriba del todo
+screen	es	cierra el aviso de cookies
+task	es	abre paint
+task	es	ponme un recordatorio a las 6
+task	es	busca una receta de lasaña en internet
+task	es	crea un archivo de texto todo en el escritorio
+task	es	apaga el wifi
+task	es	abre chrome y ve a github.com
+visual	es	dibuja un corazón rojo en paint
+visual	es	juega la siguiente jugada de las blancas
+visual	es	juega al solitario por mí
+visual	es	mueve el peón de e2 a e4
+chat	ar	هلا والله
+chat	ar	شكرا يا صاحبي، هذا كل شيء
+chat	ar	طاب يومك
+chat	ar	أنت رهيب
+chat	ar	يلا باي
+chat	ar	كيف كان يومك؟
+answer	ar	كم يساوي 250 تقسيم 5
+answer	ar	كم رجلا للعنكبوت
+answer	ar	ماذا تفعل الشبكة الافتراضية الخاصة
+answer	ar	ما اللغة التي يتحدثون بها في البرازيل
+answer	ar	اكتب قصيدة قصيرة عن قطة
+screen	ar	ماذا تريد هذه النافذة
+screen	ar	اضغط على زر التنزيل
+screen	ar	اقرأ الفقرة الأولى
+screen	ar	أي من هذه الحواسيب أرخص
+screen	ar	اصعد إلى الأعلى
+task	ar	افتح الرسام
+task	ar	ذكرني الساعة السادسة
+task	ar	ابحث عن وصفة لازانيا في الإنترنت
+task	ar	أطفئ الواي فاي
+task	ar	افتح كروم واذهب إلى github.com
+visual	ar	ارسم قلبا أحمر في الرسام
+visual	ar	العب النقلة التالية للأبيض
+visual	ar	حرك البيدق من e2 إلى e4

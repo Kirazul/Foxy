@@ -371,6 +371,7 @@ dependencies = [
  "foxy-hands",
  "foxy-mcp",
  "foxy-voice",
+ "serde_json",
  "sha2",
  "ureq",
  "windows",

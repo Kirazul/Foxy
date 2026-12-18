@@ -51,6 +51,17 @@ impl Host for ConsoleHost {
             println!("    [debug] {text}");
         }
     }
+    fn status(&self, status: &foxy_core::TaskStatus) {
+        use foxy_core::TaskStatus;
+        match status {
+            TaskStatus::Stalled { .. } | TaskStatus::Retrying { .. } | TaskStatus::WaitingForYou { .. } => {
+                println!("  [{}] {}", status.kind(), status.line())
+            }
+            TaskStatus::Finished { .. } => {}
+            _ if std::env::var_os("FOXY_DEBUG").is_some() => println!("    [status] {} {}", status.kind(), status.line()),
+            _ => {}
+        }
+    }
     fn result(&self, tool: &str, text: &str) {
         println!("    {tool} → {}", foxy_core::clip(&text.replace('\n', " | "), 160));
     }

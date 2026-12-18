@@ -271,4 +271,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "モデルのプロバイダーで現在問題が発生しています。しばらくしてからもう一度お試しください。"),
     (ErrOffline, "モデルに接続できません。インターネット接続を確認してください。"),
     (ErrCall, "モデルの呼び出しに失敗しました：{error}"),
+    (StatusThinking, "考えています…"),
+    (StatusLooking, "画面を見ています…"),
+    (StatusYourOk, "OK をお待ちしています…"),
+    (StatusYourAnswer, "お返事をお待ちしています…"),
+    (StatusRetrying, "モデルが応答しません。{s} 秒後に再試行します…"),
+    (StatusStalled, "{s} 秒経ってもまだ作業中です：{what}。キャンセルするには「ストップ」と言ってください。"),
+    (Stuck, "次の作業中に止まってしまったので中断しました：{what}。もう一度試すには「続けて」と言ってください。"),
+    (ResumedAfterPause, "しばらく待っても何も聞こえなかったので、続けます。"),
 ];
