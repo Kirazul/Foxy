@@ -899,6 +899,7 @@ impl Run<'_> {
     }
 
     pub(super) fn shared_launch(&mut self, name: &str) -> Result<String> {
+        const EXISTING_WINDOW_WAIT: Duration = Duration::from_millis(1500);
         let known = foxy_hands::top_windows();
         let front = foxy_hands::foreground_top();
         let front_title = self.scene.window_title.clone();
@@ -912,7 +913,17 @@ impl Run<'_> {
             let now = foxy_hands::foreground_top();
             let mine = now != 0 && foxy_hands::window_process_id(now) == std::process::id();
             let fresh = foxy_hands::top_windows().into_iter().find(|h| !known.contains(h));
-            let target = if now != front && !mine { Some(now) } else { fresh };
+            // A new window wins. A window that already existed coming to the front is the app's (a single-instance
+            // app reusing its window) only when no new one turns up for a while: right away it is as likely the
+            // user switching windows, and acting there would type into the user's window.
+            let switched = now != front && !mine && now != 0;
+            let target = if switched && !known.contains(&now) {
+                Some(now)
+            } else if fresh.is_some() {
+                fresh
+            } else {
+                (switched && started.elapsed() > EXISTING_WINDOW_WAIT).then_some(now)
+            };
             if let Some(w) = target {
                 self.desk().switch(w);
                 self.look()?;

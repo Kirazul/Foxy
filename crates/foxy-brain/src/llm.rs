@@ -55,6 +55,10 @@ pub struct Reply {
     pub completion_tokens: u64,
     /// Input tokens read from the provider's prompt cache (part of `prompt_tokens`).
     pub cached_tokens: u64,
+    /// Input tokens written to the provider's prompt cache (part of `prompt_tokens`; Claude bills them at 1.25x, or
+    /// 2x for the 1-hour entries counted in `cache_write_1h_tokens`).
+    pub cache_write_tokens: u64,
+    pub cache_write_1h_tokens: u64,
     pub timing: Timing,
     /// The stream broke after some tool calls were handed out: this reply holds what arrived complete.
     pub cut_short: bool,
@@ -263,6 +267,7 @@ impl Client {
         let started = Instant::now();
         let url = format!("{}/{}", self.cfg.base_url, style.path());
         let mut body = self.body(style, messages, tools, opts);
+        dump_request(&body);
         let headers: Vec<(&'static str, String)> = match style {
             ApiStyle::Anthropic => vec![
                 ("x-api-key", self.cfg.api_key.clone()),
@@ -566,6 +571,16 @@ pub(crate) fn parse_reply(text: &str) -> Result<Reply> {
         cached_tokens: v["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0),
         ..Default::default()
     })
+}
+
+/// With `FOXY_DUMP_REQUESTS=<folder>`, every request body is written there (one JSON file per call, no key: the
+/// key travels in a header), to see exactly what the model is sent and where its tokens go.
+fn dump_request(body: &Value) {
+    let Some(dir) = std::env::var_os("FOXY_DUMP_REQUESTS").filter(|d| !d.is_empty()) else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros()).unwrap_or(0);
+    let _ = std::fs::write(dir.join(format!("{at}.json")), serde_json::to_vec_pretty(body).unwrap_or_default());
 }
 
 #[cfg(test)]

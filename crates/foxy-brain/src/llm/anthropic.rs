@@ -36,8 +36,10 @@ pub fn request(model: &str, messages: &[Value], tools: &Value) -> Value {
 }
 
 /// The Messages request. Caching: an explicit breakpoint on the system prompt (tools and system, the big stable
-/// part, always get a read point, whatever happens to the history later) plus automatic caching of the growing
-/// conversation (the top-level `cache_control`).
+/// part, always get a read point, whatever happens to the history later) kept for an hour, since tasks often come
+/// more than 5 minutes apart (a write costs 2x instead of 1.25x, every later task in the hour reads at 0.1x), plus
+/// automatic caching of the growing conversation (the top-level `cache_control`, 5 minutes: steps are seconds apart
+/// and the agent loop only appends, so each step reads the whole earlier conversation from the cache).
 pub fn request_with(model: &str, messages: &[Value], tools: &Value, own_effort: Option<&str>) -> Value {
     let mut system = String::new();
     let mut out: Vec<Value> = Vec::new();
@@ -82,13 +84,13 @@ pub fn request_with(model: &str, messages: &[Value], tools: &Value, own_effort: 
     json!({
         "model": model,
         "max_tokens": 16000,
-        "system": [{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }],
+        "system": [{ "type": "text", "text": system, "cache_control": { "type": "ephemeral", "ttl": "1h" } }],
         "messages": out,
         "tools": tools,
         "tool_choice": { "type": "auto" },
         "thinking": { "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
         "output_config": { "effort": effort(own_effort) },
-        // Caches the stable prefix (system prompt, tools, the task) between steps.
+        // Caches the conversation so far between steps (the 1-hour entry above comes first, as the API requires).
         "cache_control": { "type": "ephemeral" },
     })
 }
@@ -172,6 +174,8 @@ pub fn parse(text: &str) -> Result<Reply> {
         prompt_tokens: input,
         completion_tokens: u["output_tokens"].as_u64().unwrap_or(0),
         cached_tokens: cached,
+        cache_write_tokens: u["cache_creation_input_tokens"].as_u64().unwrap_or(0),
+        cache_write_1h_tokens: u["cache_creation"]["ephemeral_1h_input_tokens"].as_u64().unwrap_or(0),
         ..Default::default()
     })
 }
@@ -196,6 +200,9 @@ mod tests {
         let r = request("claude-haiku-5-5", &msgs, &tools);
         assert_eq!(r["system"][0]["text"], "be good");
         assert_eq!(r["system"][0]["cache_control"]["type"], "ephemeral", "tools + system always cached");
+        assert_eq!(r["system"][0]["cache_control"]["ttl"], "1h", "and kept between tasks");
+        assert_eq!(r["cache_control"]["type"], "ephemeral", "the growing conversation is cached too");
+        assert!(r["cache_control"].get("ttl").is_none(), "for 5 minutes: shorter entries come after longer ones");
         let m = r["messages"].as_array().unwrap();
         assert_eq!(m.len(), 3, "user turns merge, alternation holds");
         assert_eq!(m[0]["content"].as_array().unwrap().len(), 2);
