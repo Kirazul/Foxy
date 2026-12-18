@@ -170,6 +170,7 @@ pub fn init() -> anyhow::Result<()> {
     let hwnd = ui::create(&cls, WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WS_POPUP)?;
     win::exclude_from_capture(hwnd);
     win::dwm_plain(hwnd);
+    crate::guard::register(hwnd, "approval card", crate::guard::Kind::Layered, || with(|c| c.shown_at.is_some()), guard_close);
     STATE.with(|s| {
         *s.borrow_mut() = Some(Card {
             hwnd,
@@ -255,6 +256,21 @@ fn decide(allow: bool) {
     .flatten();
     if let Some((id, shown)) = result {
         ui::emit(FaceEvent::Approval { id, allow });
+        finish_show(shown);
+    }
+}
+
+/// The watchdog found the card broken (on screen but never drawn, or gone while a request waits): answer the
+/// request "deny" so the app never waits on a card nobody can see, and show the next one.
+fn guard_close() {
+    let result = with(|c| {
+        let id = c.queue.finish()?;
+        c.hide();
+        Some((id, c.show_next(overlay_hint_cached())))
+    })
+    .flatten();
+    if let Some((id, shown)) = result {
+        ui::emit(FaceEvent::Approval { id, allow: false });
         finish_show(shown);
     }
 }
@@ -406,11 +422,17 @@ impl Card {
     }
 
     fn render(&mut self) {
-        let (Some(l), Some(fonts)) = (self.layout.as_ref(), self.fonts.as_ref()) else { return };
+        let ok = self.draw();
+        crate::guard::presented(self.hwnd, ok);
+    }
+
+    /// Draw and present the card. False when nothing could be put on screen.
+    fn draw(&mut self) -> bool {
+        let (Some(l), Some(fonts)) = (self.layout.as_ref(), self.fonts.as_ref()) else { return false };
         if self.dib.as_ref().is_none_or(|d| d.w != l.win.w || d.h != l.win.h) {
             self.dib = Dib::new(l.win.w, l.win.h);
         }
-        let Some(dib) = self.dib.as_mut() else { return };
+        let Some(dib) = self.dib.as_mut() else { return false };
         let t = self.theme;
         let (w, h) = (dib.w, dib.h);
         let one = win::scale(1.0, self.dpi) as f32;
@@ -460,7 +482,7 @@ impl Card {
         };
         text::draw_line(dib.dc, fonts.hint.0, if fits { full } else { "Enter · Esc" }, hint, t.muted, DT_LEFT);
         gfx::restore_alpha(dib.px(), &saved);
-        dib.present(self.hwnd, l.win.x, l.win.y, 255);
+        dib.present(self.hwnd, l.win.x, l.win.y, 255)
     }
 
     fn hit(&self, x: i32, y: i32) -> Option<Btn> {

@@ -107,6 +107,7 @@ pub fn init() -> anyhow::Result<()> {
     )?;
     win::exclude_from_capture(hwnd);
     win::dwm_plain(hwnd);
+    crate::guard::register(hwnd, "speech bubble", crate::guard::Kind::Layered, || with(|b| b.visible), || say(""));
     STATE.with(|s| {
         *s.borrow_mut() = Some(Bubble {
             hwnd,
@@ -346,7 +347,10 @@ impl Bubble {
             self.dib = Dib::new(l.win.w, l.win.h);
             l.shown = None;
         }
-        let Some(dib) = self.dib.as_mut() else { return };
+        let Some(dib) = self.dib.as_mut() else {
+            crate::guard::presented(self.hwnd, false);
+            return;
+        };
         match l.shown {
             Some((c, o, f)) if c == chars && o == opacity && f == frame => return,
             // Only the fade moved: the window keeps its pixels, the overall opacity changes.
@@ -372,7 +376,8 @@ impl Bubble {
                 }
             }
         }
-        dib.present(self.hwnd, l.win.x, l.win.y, opacity);
+        let ok = dib.present(self.hwnd, l.win.x, l.win.y, opacity);
+        crate::guard::presented_at(self.hwnd, ok, opacity);
         l.shown = Some((chars, opacity, frame));
         crate::perf::frame("bubble", started);
     }

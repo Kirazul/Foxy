@@ -1,61 +1,84 @@
 //! The chat popup (spec 11.3), styled like Claude's desktop composer with Foxy's identity.
 //!
 //! - **Bar** (560×56 DIP): the quick composer: Foxy avatar, input, round mic and send buttons. One tap of the
-//!   hotkey opens it; it closes after sending (Foxy answers in his own bubble).
+//!   hotkey opens it; it closes after sending (Foxy answers in his own bubble), or when the user goes elsewhere.
 //! - **Card** (420×560 DIP): the full chat: header (avatar, "Foxy", status, settings, close), the conversation
-//!   log, composer below. A quick second tap of the hotkey (or Ctrl+Up) opens it; it stays open while Foxy works
-//!   and lets clicks pass through then, so it can never get in Foxy's way.
+//!   log, composer below. A quick second tap of the hotkey (or Ctrl+Up) opens it; it stays open while Foxy works.
+//!   With the shared cursor it only lets clicks through while Foxy's own pointer is over it, so the user can
+//!   read, select and type (an interjection) while he works, and he can still click whatever is under it.
+//!
+//! The input is a real multi-line `EDIT` (IME, clipboard, undo): Enter sends, Shift+Enter adds a line, it grows
+//! up to five lines and then scrolls; Up in an empty input recalls the last request. The conversation is
+//! painted, and its text can be selected like a document: drag, double-click a word, triple-click a message,
+//! Ctrl+C / Ctrl+A, a right-click menu, a copy button under each of Foxy's replies, clickable links.
 //!
 //! The mic button talks instead of typing: click, speak, click again (or just pause) to send; Esc cancels. While
 //! listening it turns into an orange stop button with a ring that follows the voice level.
 //!
 //! Both drag from any empty area and remember where they were put (per mode, relative to the work area).
-//! The window is created once and only shown/hidden, so opening is instant. The input is a real `EDIT`
-//! control (IME, clipboard, undo); everything else is painted into one DIB per frame.
+//! The window is created once and only shown/hidden, so opening is instant. Everything but the input is painted
+//! into one DIB per frame; [`crate::guard`] makes sure it is never left on screen unpainted.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateSolidBrush, DT_LEFT, DT_RIGHT, DeleteObject, EndPaint, GetDC, HBRUSH, InvalidateRect,
-    PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    BeginPaint, BitBlt, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DeleteObject, EndPaint, GetDC,
+    HBRUSH, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SetBkColor, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
-use windows::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
+use windows::Win32::UI::Controls::{
+    EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_GETSEL, EM_LIMITTEXT, EM_LINEFROMCHAR, EM_LINESCROLL, EM_REPLACESEL,
+    EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetParent, EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE,
-    ES_AUTOHSCROLL, GWLP_WNDPROC, GetClientRect, GetCursorPos, GetWindowTextLengthW, GetWindowTextW, HMENU, HWND_TOPMOST,
-    IDC_ARROW, IDC_HAND, LoadCursorW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageW, SetCursor, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
-    HTCAPTION, HTCLIENT, WM_EXITSIZEMOVE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    AppendMenuW, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOVSCROLL, ES_MULTILINE, GWLP_WNDPROC, GetClientRect, GetCursorPos,
+    GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HMENU, HTCAPTION, HTCLIENT, HWND_TOPMOST,
+    IDC_ARROW, IDC_HAND, IDC_IBEAM, KillTimer, LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
+    SM_CXDOUBLECLK, SM_CYDOUBLECLK, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetCursor,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
+    WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_TIMER, WNDPROC, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
 use foxy_core::i18n::{self, Lang, Msg, t};
 
 use crate::assets::{self, Image};
+use crate::chatlog::{self, Kind, Layout, Line, Log, Pos, Sel};
 use crate::gfx::{self, RectF};
-use crate::text::{self, Wrapped};
+use crate::guard;
+use crate::text;
 use crate::theme::{self, ACCENT, ACCENT_HOVER, ACCENT_PRESSED, DANGER, ON_ACCENT, Theme};
 use crate::win::{self, Dib, Font, Monitor};
 use crate::{FaceEvent, Mic, ui};
 
 const BAR: (f64, f64) = (560.0, 56.0);
 const CARD: (f64, f64) = (420.0, 560.0);
+/// The card's composer with one line of input.
+const CARD_COMPOSER: f64 = 52.0;
 /// A second hotkey tap within this long after the first opens the full chat.
 const DOUBLE_TAP_MS: u128 = 450;
 /// Requests remembered for Up/Down recall.
 const MAX_HISTORY: usize = 50;
 /// Log entries kept.
 const MAX_ENTRIES: usize = 300;
+/// The input grows up to this many lines, then scrolls.
+const MAX_INPUT_LINES: i32 = 5;
 /// How long a voice note ("I didn't hear anything") stays in the composer.
 const NOTE_FOR: Duration = Duration::from_secs(4);
+/// How long "Copied" shows after the copy button was clicked.
+const COPIED_FOR: Duration = Duration::from_millis(1500);
 /// What the status line says while listening, by how the take will end.
 pub const UNTIL_CLICK: Msg = Msg::UntilClick;
 pub const UNTIL_RELEASE: Msg = Msg::UntilRelease;
@@ -64,46 +87,16 @@ const LISTENING: Msg = Msg::Listening;
 /// One-click starters shown in the empty full chat.
 const SUGGESTIONS: [Msg; 4] = [Msg::Suggest1, Msg::Suggest2, Msg::Suggest3, Msg::Suggest4];
 
-/// How a log line is shown, picked from its prefix (see [`crate::FaceCmd::Log`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    /// "you: " or "> ": the user's request, in a raised box.
-    User,
-    /// "foxy: ": Foxy talking, in the serif voice.
-    Foxy,
-    /// "✓ " / "ok: ": a result that worked.
-    Ok,
-    /// "✗ " / "error: ": a result that failed.
-    Fail,
-    /// "? ": an approval request.
-    Ask,
-    /// Anything else ("· " optional): a step.
-    Step,
-}
-
-fn classify(line: &str) -> (Kind, String) {
-    let l = line.trim();
-    let strip = |p: &str| l.get(p.len()..).map(|s| s.trim().to_string());
-    let lower = l.to_lowercase();
-    for (p, k) in [
-        ("you:", Kind::User),
-        (">", Kind::User),
-        ("foxy:", Kind::Foxy),
-        ("✓", Kind::Ok),
-        ("ok:", Kind::Ok),
-        ("✗", Kind::Fail),
-        ("error:", Kind::Fail),
-        ("?", Kind::Ask),
-        ("·", Kind::Step),
-        ("- ", Kind::Step),
-        ("• ", Kind::Step),
-    ] {
-        if lower.starts_with(p) {
-            return (k, strip(p).unwrap_or_default());
-        }
-    }
-    (Kind::Step, l.to_string())
-}
+/// Posted to the popup to retry a show or hide that arrived while its state was busy (wParam: what).
+const WM_POPUP_RETRY: u32 = WM_APP + 60;
+const RETRY_HIDE: usize = 1;
+const RETRY_HIDE_RESTORE: usize = 2;
+/// Timers on the popup window: follow Foxy's pointer (click-through) and scroll while a selection is dragged
+/// past the log's edge.
+const TIMER_GHOST: usize = 1;
+const TIMER_DRAG: usize = 2;
+const GHOST_MS: u32 = 30;
+const DRAG_MS: u32 = 30;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hot {
@@ -113,6 +106,20 @@ enum Hot {
     Settings,
     Close,
     Suggestion(usize),
+    /// The copy button under Foxy's reply `id`.
+    Copy(u64),
+    /// "↓ New messages".
+    NewPill,
+}
+
+/// What a drag in the log selects by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drag {
+    Chars,
+    /// Whole words, from the word first double-clicked.
+    Words(Pos, Pos),
+    /// Whole messages, from the message first triple-clicked.
+    Messages(u64),
 }
 
 struct Fonts {
@@ -143,6 +150,12 @@ struct Rects {
     close: Option<RECT>,
 }
 
+/// The log laid out for one width, DPI and set of messages.
+struct Cached {
+    key: (i32, u32, u64),
+    layout: Layout,
+}
+
 struct Popup {
     hwnd: HWND,
     edit: HWND,
@@ -165,29 +178,51 @@ struct Popup {
     has_text: bool,
     prev_fg: HWND,
     mon: Option<Monitor>,
-    entries: VecDeque<(Kind, String)>,
+    log: Log,
+    /// Bumped on every change to the messages (the layout cache's key).
+    log_ver: u64,
+    cache: Option<Cached>,
     /// Pixels scrolled up from the newest line.
     scroll: i32,
-    /// The furthest the log can scroll up, as of the last paint (so the wheel never scrolls into empty space).
+    /// The furthest the log can scroll up, as of the last layout (so the wheel never scrolls into empty space).
     scroll_max: Cell<i32>,
+    /// Messages arrived while the user was scrolled up (shows "↓ New messages").
+    unseen: bool,
     avatar: Option<(i32, Image)>,
     rects: Rects,
     hover: Option<Hot>,
     pressed: Option<Hot>,
-    cue_native: bool,
     pulse_since: Instant,
     /// Sent requests, oldest first, and the recall position while browsing them with Up/Down.
     history: Vec<String>,
     recall: Option<usize>,
     /// When the hotkey was last tapped (double-tap detection).
     last_tap: Option<Instant>,
-    /// Clicks pass through the card while Foxy works.
+    /// Clicks pass through the chat (Foxy's pointer is over it while he works).
     click_through: bool,
     /// The empty-state mascot and the suggestion chips (client rects), laid out when painted.
     hero: Option<(i32, Image)>,
     /// Foxy's avatar beside his replies.
     chat_avatar: Option<Image>,
     chips: Vec<RECT>,
+    /// The selected conversation text.
+    sel: Option<Sel>,
+    drag: Option<Drag>,
+    /// The last click in the log: when, where, and how many in a row (double / triple click).
+    clicks: (Option<Instant>, i32, i32, u32),
+    /// A link pressed in the log: opened on release unless the press became a selection.
+    pending_link: Option<String>,
+    /// The last click was in the conversation: Ctrl+A and Ctrl+C act on it rather than on the input.
+    log_focus: bool,
+    /// The message under the mouse (its copy button shows), and the reply just copied.
+    hover_item: Option<u64>,
+    copied: Option<(u64, Instant)>,
+    /// Lines the input shows (1..=MAX_INPUT_LINES).
+    input_lines: i32,
+    /// Since it opened, the chat had the foreground at some point; and what had it when the chat opened.
+    was_active: bool,
+    fg_at_open: HWND,
+    tracking_leave: bool,
 }
 
 thread_local! {
@@ -196,8 +231,12 @@ thread_local! {
     static EDIT_COLORS: Cell<(u32, u32, isize)> = const { Cell::new((0xFAF9F5, 0x30302E, 0)) };
     static EDIT_PROC: Cell<isize> = const { Cell::new(0) };
     static CUE_MANUAL: Cell<bool> = const { Cell::new(false) };
+    /// The cue's font and colour, readable while the state is borrowed (the EDIT paints at any time).
+    static CUE_STYLE: Cell<(isize, u32)> = const { Cell::new((0, 0x8F8D86)) };
     /// Suggestion chip rects from the last paint (painting borrows the popup immutably).
     static CHIPS: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
+    /// The popup and its input, reachable without borrowing the state.
+    static HWNDS: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
 }
 
 /// The live microphone level (f32 bits), set from the app's thread.
@@ -207,6 +246,11 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 
 fn with<R>(f: impl FnOnce(&mut Popup) -> R) -> Option<R> {
     STATE.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f)))
+}
+
+fn hwnds() -> (HWND, HWND) {
+    let (a, b) = HWNDS.with(Cell::get);
+    (HWND(a as *mut _), HWND(b as *mut _))
 }
 
 pub fn init() -> anyhow::Result<()> {
@@ -219,7 +263,7 @@ pub fn init() -> anyhow::Result<()> {
             Default::default(),
             PCWSTR(edit_cls.as_ptr()),
             PCWSTR::null(),
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            WS_CHILD | WS_VISIBLE | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL) as u32),
             0,
             0,
             10,
@@ -230,16 +274,22 @@ pub fn init() -> anyhow::Result<()> {
             None,
         )
     }?;
+    HWNDS.with(|h| h.set((hwnd.0 as isize, edit.0 as isize)));
     // SAFETY: replacing the EDIT's window proc with ours; the original is kept and called for everything else.
     let orig = unsafe { SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize) };
     EDIT_PROC.with(|p| p.set(orig));
     let cue = win::wide(t(Msg::ChatCue));
-    // SAFETY: EM_SETCUEBANNER copies the string; it is only supported by common controls v6.
-    let cue_native = unsafe { SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize))) }.0 != 0;
+    // SAFETY: no length limit beyond the control's own (long pastes fit); EM_SETCUEBANNER copies the string (it
+    // only works on single-line EDITs, so a multi-line one draws the cue itself).
+    let cue_native = unsafe {
+        SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(0)), Some(LPARAM(0)));
+        SendMessageW(edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize))).0 != 0
+    };
     CUE_MANUAL.with(|c| c.set(!cue_native));
     win::exclude_from_capture(hwnd);
     win::dwm_round(hwnd, false);
     win::dwm_backdrop(hwnd, 3);
+    guard::register(hwnd, "chat", guard::Kind::Painted, || with(|p| p.visible), || hide(false));
     STATE.with(|s| {
         *s.borrow_mut() = Some(Popup {
             hwnd,
@@ -259,14 +309,16 @@ pub fn init() -> anyhow::Result<()> {
             has_text: false,
             prev_fg: HWND::default(),
             mon: None,
-            entries: VecDeque::new(),
+            log: Log::default(),
+            log_ver: 0,
+            cache: None,
             scroll: 0,
             scroll_max: Cell::new(0),
+            unseen: false,
             avatar: None,
             rects: Rects::default(),
             hover: None,
             pressed: None,
-            cue_native,
             pulse_since: Instant::now(),
             history: Vec::new(),
             recall: None,
@@ -275,6 +327,17 @@ pub fn init() -> anyhow::Result<()> {
             hero: None,
             chat_avatar: None,
             chips: Vec::new(),
+            sel: None,
+            drag: None,
+            clicks: (None, 0, 0, 0),
+            pending_link: None,
+            log_focus: false,
+            hover_item: None,
+            copied: None,
+            input_lines: 1,
+            was_active: false,
+            fg_at_open: HWND::default(),
+            tracking_leave: false,
         })
     });
     // Warm up fonts and layout for the primary monitor so the first open is instant.
@@ -307,11 +370,15 @@ pub fn destroy() {
 pub fn relanguage() {
     with(|p| {
         let cue = win::wide(t(Msg::ChatCue));
-        // SAFETY: EM_SETCUEBANNER copies the string.
-        unsafe { SendMessageW(p.edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize))) };
+        // SAFETY: EM_SETCUEBANNER copies the string (a multi-line input draws the cue itself, see `draw_cue`).
+        unsafe {
+            SendMessageW(p.edit, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
+            let _ = InvalidateRect(Some(p.edit), None, true);
+        }
         if p.dpi != 0 {
             p.apply_dpi(p.dpi);
         }
+        p.cache = None;
         p.layout();
         p.invalidate();
     });
@@ -369,7 +436,8 @@ pub fn show_card() {
     open(false, true);
 }
 
-/// The hotkey was tapped: closed → quick bar; a second tap soon after → full chat; otherwise close.
+/// The hotkey was tapped: closed → quick bar; a second tap soon after → full chat; open but somewhere the user
+/// isn't typing (another window has the keyboard) → back to the front; otherwise close.
 pub fn on_tap() {
     let (visible, card, recent) = with(|p| {
         let recent = p.last_tap.is_some_and(|t| t.elapsed().as_millis() <= DOUBLE_TAP_MS);
@@ -377,9 +445,11 @@ pub fn on_tap() {
         (p.visible, p.card, recent)
     })
     .unwrap_or((false, false, false));
+    let focused = is_ours(win::foreground());
     match (visible, card, recent) {
         (false, _, _) => show(false),
         (true, false, true) => show_card(),
+        (true, card, false) if !focused => open(false, card),
         _ => hide(true),
     }
 }
@@ -394,15 +464,18 @@ fn open(listening: bool, card: bool) {
             if !is_ours(fg) {
                 p.prev_fg = fg;
             }
+            p.fg_at_open = fg;
+            p.was_active = false;
             let mon = Monitor::at_cursor();
             p.mon = Some(mon);
             p.apply_theme(theme::current());
             p.apply_dpi(mon.dpi);
             p.card = card;
             p.scroll = 0;
-            p.place(true);
+            p.unseen = false;
             p.visible = true;
             OPEN.store(true, Ordering::Relaxed);
+            p.place(true);
         } else if card && !p.card {
             p.toggle_card();
         } else {
@@ -410,15 +483,24 @@ fn open(listening: bool, card: bool) {
             p.invalidate();
         }
         p.update_click_through();
+        p.sync_timers();
         (p.hwnd, p.edit)
     });
-    if let Some((hwnd, edit)) = focus {
-        win::force_foreground(hwnd, Some(edit));
-        // SAFETY: caret to the end of the input.
-        unsafe {
-            let n = GetWindowTextLengthW(edit).max(0) as usize;
-            SendMessageW(edit, EM_SETSEL, Some(WPARAM(n)), Some(LPARAM(n as isize)));
-        }
+    let Some((hwnd, edit)) = focus else {
+        // The state is busy (a nested message loop): try again as soon as it is free.
+        let (popup, _) = hwnds();
+        // SAFETY: posting to our own window.
+        let _ = unsafe { PostMessageW(Some(popup), WM_POPUP_RETRY, WPARAM(if card { 4 } else { 3 }), LPARAM(listening as isize)) };
+        return;
+    };
+    win::force_foreground(hwnd, Some(edit));
+    // SAFETY: caret to the end of the input.
+    unsafe {
+        let n = GetWindowTextLengthW(edit).max(0) as usize;
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(n)), Some(LPARAM(n as isize)));
+    }
+    if win::foreground() == hwnd {
+        with(|p| p.was_active = true);
     }
     ui::wake();
 }
@@ -438,15 +520,26 @@ pub fn hide(restore: bool) {
         }
         p.hover = None;
         p.pressed = None;
+        p.hover_item = None;
+        p.end_drag();
+        p.update_click_through();
+        p.sync_timers();
         // SAFETY: our own window.
         unsafe {
             let _ = ShowWindow(p.hwnd, SW_HIDE);
         }
         Some(p.prev_fg)
-    })
-    .flatten();
-    if let (true, Some(prev)) = (restore, prev) {
-        win::restore_foreground(prev);
+    });
+    match prev {
+        // The state is busy: hide as soon as it is free (never leave the chat up because of a re-entrant call).
+        None => {
+            let (popup, _) = hwnds();
+            let what = if restore { RETRY_HIDE_RESTORE } else { RETRY_HIDE };
+            // SAFETY: posting to our own window.
+            let _ = unsafe { PostMessageW(Some(popup), WM_POPUP_RETRY, WPARAM(what), LPARAM(0)) };
+        }
+        Some(Some(prev)) if restore => win::restore_foreground(prev),
+        Some(_) => {}
     }
 }
 
@@ -469,6 +562,41 @@ fn auto_hidden_at() -> &'static std::sync::Mutex<Option<Instant>> {
 /// closes the bar), then arrives as "toggle"; it meant "close", so it must not reopen the bar.
 fn just_auto_hidden() -> bool {
     auto_hidden_at().lock().ok().and_then(|g| *g).is_some_and(|t| t.elapsed() < Duration::from_millis(400))
+}
+
+/// The quick bar closes because the user went elsewhere.
+fn auto_hide() {
+    if let Ok(mut at) = auto_hidden_at().lock() {
+        *at = Some(Instant::now());
+    }
+    hide(false);
+}
+
+/// Pure: should the quick bar close now? It stays while it (or another Foxy window) has the foreground, as the
+/// full chat, and while the mic is on. Otherwise it closes once it lost the foreground, or, if it never got it,
+/// once the user moved on from the window that was in front when it opened.
+fn bar_should_close(card: bool, mic: Mic, fg_is_ours: bool, was_active: bool, fg_moved_on: bool) -> bool {
+    !card && mic == Mic::Off && !fg_is_ours && (was_active || fg_moved_on)
+}
+
+/// Every few hundred milliseconds (the UI thread's watchdog timer): close the quick bar if the user went
+/// elsewhere and its deactivation was missed (it never had the keyboard, or the mic kept it open meanwhile).
+pub fn watch() {
+    let close = with(|p| {
+        if !p.visible {
+            return false;
+        }
+        let fg = win::foreground();
+        let ours = is_ours(fg);
+        if ours {
+            p.was_active = true;
+        }
+        bar_should_close(p.card, p.mic, ours, p.was_active, fg != p.fg_at_open)
+    })
+    .unwrap_or(false);
+    if close {
+        auto_hide();
+    }
 }
 
 /// What the microphone is doing now (as the app last said, or as a click or key just started).
@@ -539,6 +667,45 @@ fn cancel_listening() -> bool {
     true
 }
 
+/// What Esc does, in order: drop a running take; clear a selection in the conversation the user is working
+/// with; while Foxy works in the full chat (whose header says "Esc to stop"), stop him, as a real Esc does
+/// anywhere; otherwise close. The quick bar never stops a task: it just closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscAction {
+    CancelTake,
+    ClearSelection,
+    Stop,
+    Close,
+}
+
+fn esc_action(listening: bool, selecting: bool, card: bool, busy: bool) -> EscAction {
+    match () {
+        _ if listening => EscAction::CancelTake,
+        _ if selecting => EscAction::ClearSelection,
+        _ if card && busy => EscAction::Stop,
+        _ => EscAction::Close,
+    }
+}
+
+fn escape() {
+    let action = with(|p| esc_action(p.mic == Mic::Listening, p.log_focus && p.sel.is_some(), p.card, p.busy));
+    match action {
+        Some(EscAction::CancelTake) => {
+            cancel_listening();
+        }
+        Some(EscAction::ClearSelection) => {
+            with(|p| {
+                p.sel = None;
+                p.log_focus = false;
+                p.invalidate();
+            });
+        }
+        Some(EscAction::Stop) => ui::emit(FaceEvent::StopRequested),
+        Some(EscAction::Close) => hide(true),
+        None => {}
+    }
+}
+
 /// The composer's voice status: what listening waits for, the transcription (or download) progress, or a recent
 /// note. `None` leaves the whole width to the input.
 fn status_text(mic: Mic, until: &str, note: Option<&str>) -> Option<String> {
@@ -562,29 +729,27 @@ pub fn send_input() {
 
 /// Put text in the input (voice transcript) and show the popup.
 pub fn set_input(text: &str) {
-    let edit = with(|p| p.edit);
-    if let Some(edit) = edit {
-        let w = win::wide(text);
-        // SAFETY: our own EDIT; w is null-terminated.
-        unsafe {
-            let _ = SetWindowTextW(edit, PCWSTR(w.as_ptr()));
-        }
+    let (_, edit) = hwnds();
+    let w = win::wide(&text.replace("\r\n", "\n").replace('\n', "\r\n"));
+    // SAFETY: our own EDIT; w is null-terminated.
+    unsafe {
+        let _ = SetWindowTextW(edit, PCWSTR(w.as_ptr()));
     }
     show(false);
 }
 
-/// Append a line to the conversation log.
+/// Append a line to the conversation log. The newest message shows, unless the user scrolled up to read: then
+/// the view stays put and "↓ New messages" appears.
 pub fn log(line: &str) {
     with(|p| {
-        let (kind, text) = classify(line);
-        if text.is_empty() {
+        if !p.log.push(line, MAX_ENTRIES) {
             return;
         }
-        p.entries.push_back((kind, text));
-        while p.entries.len() > MAX_ENTRIES {
-            p.entries.pop_front();
+        p.log_ver += 1;
+        if p.scroll > 0 {
+            p.unseen = true;
         }
-        p.scroll = 0;
+        p.sel = p.sel.and_then(|s| p.log.clamp(s));
         if p.visible && p.card {
             p.invalidate();
         }
@@ -595,6 +760,7 @@ pub fn set_busy(on: bool) {
     with(|p| {
         p.busy = on;
         p.update_click_through();
+        p.sync_timers();
         if p.visible {
             p.layout();
             p.invalidate();
@@ -602,8 +768,8 @@ pub fn set_busy(on: bool) {
     });
 }
 
-/// Animate the mic button (pulse, level ring, spinner) and let a voice note expire. Returns true while it needs
-/// frames.
+/// Animate the mic button (pulse, level ring, spinner), let a voice note and "Copied" expire. Returns true while
+/// it needs frames.
 pub fn tick() -> bool {
     with(|p| {
         if !p.visible {
@@ -627,13 +793,20 @@ pub fn tick() -> bool {
             p.note = None;
             p.relayout();
         }
-        more || p.note.is_some()
+        if p.copied.is_some_and(|(_, t)| t.elapsed() >= COPIED_FOR) {
+            p.copied = None;
+            p.invalidate();
+        }
+        more || p.note.is_some() || p.copied.is_some()
     })
     .unwrap_or(false)
 }
 
 fn is_ours(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    if hwnd.0.is_null() {
+        return false;
+    }
     // SAFETY: plain query; a stale handle returns 0.
     let pid = {
         let mut pid = 0u32;
@@ -661,13 +834,15 @@ fn submit() {
                 p.history.remove(0);
             }
         }
+        p.scroll = 0;
+        p.unseen = false;
         if text.eq_ignore_ascii_case("/clear") {
-            p.entries.clear();
-            p.scroll = 0;
+            p.log.clear();
+            p.log_ver += 1;
+            p.sel = None;
             p.invalidate();
             return Some((text, true, p.card));
         }
-        p.scroll = 0;
         Some((text, false, p.card))
     })
     .flatten();
@@ -675,7 +850,7 @@ fn submit() {
         Some((_, true, _)) => {}
         // The full chat stays open to show progress; the quick bar gets out of the way.
         Some((text, false, card)) => {
-            ui::emit(FaceEvent::Submit(text));
+            ui::emit(FaceEvent::Submit(text.replace("\r\n", "\n")));
             if !card {
                 hide(true);
             }
@@ -710,6 +885,13 @@ fn recall(older: bool) {
     });
 }
 
+/// Pure: does Up / Down in the input browse the history (rather than move the caret between lines)? Up does
+/// when the input is empty or already shows a recalled request, from its first line; Down only while browsing,
+/// from the last line.
+fn browses_history(up: bool, empty: bool, browsing: bool, caret_line: i32, lines: i32) -> bool {
+    if up { (empty || browsing) && caret_line == 0 } else { browsing && caret_line >= lines - 1 }
+}
+
 fn edit_text(edit: HWND) -> String {
     // SAFETY: buffer sized from the current length.
     unsafe {
@@ -718,6 +900,22 @@ fn edit_text(edit: HWND) -> String {
         let got = GetWindowTextW(edit, &mut buf).max(0) as usize;
         String::from_utf16_lossy(&buf[..got])
     }
+}
+
+/// The input's selection (UTF-16 offsets).
+fn edit_sel(edit: HWND) -> (u32, u32) {
+    let (mut start, mut end) = (0u32, 0u32);
+    // SAFETY: out-pointers to locals.
+    unsafe {
+        SendMessageW(edit, EM_GETSEL, Some(WPARAM(&mut start as *mut u32 as usize)), Some(LPARAM(&mut end as *mut u32 as isize)))
+    };
+    (start, end)
+}
+
+/// Put `text` on the clipboard from the chat.
+fn copy_to_clipboard(text: &str) -> bool {
+    let (popup, _) = hwnds();
+    !text.is_empty() && win::set_clipboard_text(popup, text)
 }
 
 impl Popup {
@@ -755,6 +953,7 @@ impl Popup {
             self.brush = CreateSolidBrush(win::rgb(t.raised));
         }
         EDIT_COLORS.with(|c| c.set((t.text, t.raised, self.brush.0 as isize)));
+        CUE_STYLE.with(|c| c.set((c.get().0, t.muted)));
         win::dwm_dark(self.hwnd, t.dark);
         win::dwm_border(self.hwnd, t.border);
         // SAFETY: repaint the input in the new colours.
@@ -783,23 +982,41 @@ impl Popup {
             SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(fonts.ui.0.0 as usize)), Some(LPARAM(1)));
             SendMessageW(self.edit, EM_SETMARGINS, Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)), Some(LPARAM(0)));
         }
+        CUE_STYLE.with(|c| c.set((fonts.ui.0.0 as isize, c.get().1)));
         self.fonts = Some(fonts);
+        self.cache = None;
         let size = win::scale(18.0, dpi);
-        let head = win::scale(20.0, dpi);
         self.avatar = assets::avatar(size).map(|a| (size, a));
         let hero = win::scale(56.0, dpi);
         self.hero = assets::avatar(hero).map(|a| (hero, a));
         self.chat_avatar = assets::avatar(win::scale(22.0, dpi));
-        let _ = head;
     }
 
     fn px(&self, dip: f64) -> i32 {
         win::scale(dip, self.dpi)
     }
 
+    /// The input's line height.
+    fn line_h(&self) -> i32 {
+        self.fonts.as_ref().map_or(self.px(20.0), |f| {
+            Dib::new(1, 1).map_or(self.px(20.0), |d| {
+                let _s = text::Select::font(d.dc, f.ui.0);
+                text::line_height(d.dc)
+            })
+        })
+    }
+
+    /// Extra height for the input's lines beyond the first.
+    fn input_extra(&self) -> i32 {
+        (self.input_lines.clamp(1, MAX_INPUT_LINES) - 1) * self.line_h()
+    }
+
     fn size(&self) -> (i32, i32) {
-        let (w, h) = if self.card { CARD } else { BAR };
-        (self.px(w), self.px(h))
+        if self.card {
+            (self.px(CARD.0), self.px(CARD.1))
+        } else {
+            (self.px(BAR.0), self.px(BAR.1) + self.input_extra())
+        }
     }
 
     /// Position on the monitor: where the user last dragged this mode to (kept inside the work area), else
@@ -817,6 +1034,9 @@ impl Popup {
             None => (wa.x + (wa.w - w) / 2, (bar_bottom - h).max(wa.y + self.px(8.0))),
         };
         self.layout_for(w, h);
+        if show {
+            guard::showing(self.hwnd);
+        }
         let flags = if show { SWP_SHOWWINDOW } else { SWP_NOACTIVATE };
         // SAFETY: our own window.
         unsafe {
@@ -837,6 +1057,29 @@ impl Popup {
         self.invalidate();
     }
 
+    /// The input's line count changed: the bar grows or shrinks upwards (its bottom stays), the card's composer
+    /// grows into the log.
+    fn input_resized(&mut self) {
+        if !self.visible {
+            return;
+        }
+        if self.card {
+            self.layout();
+            self.invalidate();
+            return;
+        }
+        let mut rc = RECT::default();
+        // SAFETY: valid out-pointer, our own window.
+        let _ = unsafe { GetWindowRect(self.hwnd, &mut rc) };
+        let (w, h) = self.size();
+        self.layout_for(w, h);
+        // SAFETY: our own window; only its size and top change.
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, rc.left, rc.bottom - h, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+        self.invalidate();
+    }
+
     fn layout(&mut self) {
         let mut rc = RECT::default();
         // SAFETY: valid out-pointer.
@@ -846,15 +1089,19 @@ impl Popup {
 
     fn layout_for(&mut self, w: i32, h: i32) {
         let p = |d: f64| win::scale(d, self.dpi);
+        let line_h = self.line_h();
+        let extra = self.input_extra();
         let mut r = Rects { w, h, ..Default::default() };
         let composer = if self.card {
-            let ch = p(52.0);
+            let ch = p(CARD_COMPOSER) + extra;
             RECT { left: p(12.0), top: h - p(12.0) - ch, right: w - p(12.0), bottom: h - p(12.0) }
         } else {
             RECT { left: 0, top: 0, right: w, bottom: h }
         };
         r.composer = composer;
-        let cy = (composer.top + composer.bottom) / 2;
+        // Buttons and avatar sit on the last line of a growing input (like Claude's composer).
+        let base = if self.card { p(CARD_COMPOSER) } else { p(BAR.1) };
+        let cy = composer.bottom - base / 2;
         let inset = if self.card { p(12.0) } else { p(16.0) };
         let av = p(18.0);
         r.avatar = (composer.left + inset, cy - av / 2, av);
@@ -887,20 +1134,22 @@ impl Popup {
             r.settings = Some(gear);
             r.log = Some(RECT { left: p(16.0), top: header.bottom, right: w - p(16.0), bottom: composer.top - p(8.0) });
         }
-        let line_h = self.fonts.as_ref().map_or(p(20.0), |f| {
-            let dc = Dib::new(1, 1);
-            dc.map_or(p(20.0), |d| {
-                let _s = text::Select::font(d.dc, f.ui.0);
-                text::line_height(d.dc)
-            })
-        });
         let left = r.avatar.0 + av + p(10.0);
-        r.edit = RECT { left, top: cy - line_h / 2, right: right.max(left + p(40.0)), bottom: cy - line_h / 2 + line_h };
+        let lines = self.input_lines.clamp(1, MAX_INPUT_LINES);
+        let bottom = cy - line_h / 2 + line_h;
+        r.edit = RECT { left, top: bottom - lines * line_h, right: right.max(left + p(40.0)), bottom };
         self.rects = r;
         let e = r.edit;
-        // SAFETY: positioning our own child.
+        // SAFETY: positioning our own child; with every line on view, the input shows its first one.
         unsafe {
-            let _ = SetWindowPos(self.edit, None, e.left, e.top, e.right - e.left, e.bottom - e.top, SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.edit, None, e.left, e.top, e.right - e.left, e.bottom - e.top, SWP_NOACTIVATE | SWP_NOZORDER);
+            let count = SendMessageW(self.edit, EM_GETLINECOUNT, None, None).0 as i32;
+            if count <= MAX_INPUT_LINES {
+                let first = SendMessageW(self.edit, EM_GETFIRSTVISIBLELINE, None, None).0 as isize;
+                if first > 0 {
+                    SendMessageW(self.edit, EM_LINESCROLL, Some(WPARAM(0)), Some(LPARAM(-first)));
+                }
+            }
         }
     }
 
@@ -921,17 +1170,36 @@ impl Popup {
     fn toggle_card(&mut self) {
         self.card = !self.card;
         self.scroll = 0;
+        self.unseen = false;
+        self.end_drag();
         self.place(false);
         self.update_click_through();
+        self.sync_timers();
     }
 
-    /// While Foxy works, the full chat lets every click through (it is only a log then), so it can never block
-    /// a click Foxy aims at a window underneath. Any key or mouse move still stops Foxy.
+    /// Foxy's own pointer is over the chat, or about to be (the end of its glide): his next click is meant for
+    /// what is underneath.
+    fn ghost_over(&self) -> bool {
+        let mut rc = RECT::default();
+        // SAFETY: valid out-pointer, our own window.
+        if unsafe { GetWindowRect(self.hwnd, &mut rc) }.is_err() {
+            return false;
+        }
+        let m = self.px(12.0);
+        let inside = |(x, y): (i32, i32)| x >= rc.left - m && x < rc.right + m && y >= rc.top - m && y < rc.bottom + m;
+        let now = foxy_core::ghost::frame().map(|f| (f.x, f.y));
+        now.is_some_and(inside) || foxy_core::ghost::target().is_some_and(inside)
+    }
+
+    /// While Foxy works, the chat lets clicks through when they are his: with the shared cursor, while his
+    /// pointer is over it (the user can still read, select and type the rest of the time); with the legacy
+    /// cursor (he drives the user's own pointer), the full chat always does. Any key or real click still
+    /// follows the take-over rules.
     fn update_click_through(&mut self) {
         use windows::Win32::UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, WS_EX_LAYERED, WS_EX_TRANSPARENT,
         };
-        let want = self.busy && self.card && self.visible;
+        let want = self.busy && self.visible && if foxy_core::ghost::enabled() { self.ghost_over() } else { self.card };
         if want == self.click_through {
             return;
         }
@@ -945,7 +1213,22 @@ impl Popup {
                 let _ = SetLayeredWindowAttributes(self.hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
             }
         }
+        // Switching layering drops what was drawn: paint again (and the guard checks it landed).
+        guard::showing(self.hwnd);
         self.invalidate();
+    }
+
+    /// Run the pointer-follow timer only while Foxy works with the shared cursor and the chat is up.
+    fn sync_timers(&self) {
+        let want = self.busy && self.visible && foxy_core::ghost::enabled();
+        // SAFETY: timers on our own window.
+        unsafe {
+            if want {
+                SetTimer(Some(self.hwnd), TIMER_GHOST, GHOST_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_GHOST);
+            }
+        }
     }
 
     /// Whether a client point may drag the window: empty areas, not the input or a button.
@@ -956,7 +1239,7 @@ impl Popup {
         }
         match (self.card, self.rects.header, self.rects.log) {
             (true, Some(h), _) if inside(h) => true,
-            // The log scrolls with the wheel; the composer frame around the input drags too.
+            // The log scrolls and selects; the composer frame around the input drags.
             (true, _, Some(l)) if inside(l) => false,
             _ => true,
         }
@@ -980,22 +1263,297 @@ impl Popup {
         if inside(self.rects.close) {
             return Some(Hot::Close);
         }
-        if self.card
-            && self.entries.is_empty()
-            && let Some(i) = self.chips.iter().position(|c| inside(Some(*c)))
-        {
-            return Some(Hot::Suggestion(i));
+        if !self.card {
+            return None;
         }
-        None
+        if self.log.entries.is_empty() {
+            return self.chips.iter().position(|c| inside(Some(*c))).map(Hot::Suggestion);
+        }
+        if inside(self.pill_rect()) {
+            return Some(Hot::NewPill);
+        }
+        let (cx, cy) = self.to_content(x, y)?;
+        let l = self.cached()?;
+        let it = l.item_at(cy)?;
+        let r = self.copy_rect(it)?;
+        (cx >= r.left && cx < r.right && cy >= r.top && cy < r.bottom).then_some(Hot::Copy(it.id))
     }
 
-    fn paint(&mut self, dc: windows::Win32::Graphics::Gdi::HDC) {
+    // --- The conversation: layout, scrolling, selection ------------------------------------------------------
+
+    fn cached(&self) -> Option<&Layout> {
+        self.cache.as_ref().map(|c| &c.layout)
+    }
+
+    /// How far the content is scrolled down from its top (content y = view y + offset).
+    fn offset(&self) -> i32 {
+        let m = self.scroll_max.get();
+        m - self.scroll.clamp(0, m)
+    }
+
+    /// A client point as a content point of the log (None outside the log).
+    fn to_content(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let lr = self.rects.log?;
+        (x >= lr.left && x < lr.right && y >= lr.top && y < lr.bottom).then(|| (x - lr.left, y - lr.top + self.offset()))
+    }
+
+    /// A client point as a content point, clamped into the log (for drags that leave it).
+    fn to_content_clamped(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let lr = self.rects.log?;
+        Some((x.clamp(lr.left, lr.right) - lr.left, y - lr.top + self.offset()))
+    }
+
+    /// Lay the conversation out for the log's current width (cached). When it grows while the user is scrolled
+    /// up, the view stays on what they were reading.
+    fn ensure_layout(&mut self) {
+        let Some(lr) = self.rects.log else { return };
+        let (lw, lh) = (lr.right - lr.left, lr.bottom - lr.top);
+        let key = (lw, self.dpi, self.log_ver);
+        if self.cache.as_ref().is_some_and(|c| c.key == key) {
+            self.scroll_max.set((self.cached().map_or(0, |l| l.total) - lh).max(0));
+            return;
+        }
+        let old_total = self.cache.as_ref().map(|c| c.layout.total);
+        let layout = self.build_layout(lw);
+        if let (Some(old), true) = (old_total, self.scroll > 0) {
+            self.scroll += layout.total - old;
+        }
+        self.scroll_max.set((layout.total - lh).max(0));
+        self.scroll = self.scroll.clamp(0, self.scroll_max.get());
+        if self.scroll == 0 {
+            self.unseen = false;
+        }
+        self.cache = Some(Cached { key, layout });
+    }
+
+    fn build_layout(&self, lw: i32) -> Layout {
+        let Some(fonts) = self.fonts.as_ref() else { return Layout::default() };
+        let Some(d) = Dib::new(1, 1) else { return Layout::default() };
+        let p = |dip: f64| win::scale(dip, self.dpi);
+        let (gutter, pad, av, actions) = (p(30.0), (p(14.0), p(9.0)), p(22.0), p(28.0));
+        let mut items = Vec::with_capacity(self.log.entries.len());
+        let mut y = 0;
+        let mut prev: Option<Kind> = None;
+        for e in &self.log.entries {
+            let (font, width) = match e.kind {
+                Kind::User => (fonts.ui.0, lw * 80 / 100 - 2 * pad.0),
+                Kind::Ask => (fonts.ui.0, lw - gutter - 2 * pad.0),
+                Kind::Step => (fonts.label.0, lw - gutter),
+                _ => (fonts.ui.0, lw - gutter),
+            };
+            let _s = text::Select::font(d.dc, font);
+            let lh = text::line_height(d.dc);
+            let spans = chatlog::wrap(&e.chars, width.max(p(40.0)), |c| text::width_chars(d.dc, c));
+            let stops: Vec<Vec<i32>> = spans.iter().map(|&(a, n)| text::stops(d.dc, &e.chars[a..a + n])).collect();
+            let text_w = stops.iter().map(|s| s.last().copied().unwrap_or(0)).max().unwrap_or(0);
+            let text_h = lh * spans.len().max(1) as i32;
+            y += match (prev, e.kind) {
+                (None, _) => 0,
+                (Some(Kind::Step), Kind::Step) => p(7.0),
+                (Some(Kind::Foxy), _) => p(6.0),
+                (Some(a), b) if a == b && b != Kind::User => p(10.0),
+                _ => p(18.0),
+            };
+            let top = y;
+            let (x0, y0, h) = match e.kind {
+                Kind::User => (lw - (text_w + 2 * pad.0) + pad.0, top + pad.1, text_h + 2 * pad.1),
+                Kind::Ask => (gutter + pad.0, top + pad.1, text_h + 2 * pad.1),
+                // Foxy's reply keeps a row under it for its copy button.
+                Kind::Foxy => (gutter, top + (av - lh).max(0) / 2, text_h.max(av) + actions),
+                Kind::Step | Kind::Ok | Kind::Fail => (gutter, top, text_h),
+            };
+            let lines = spans
+                .iter()
+                .zip(stops)
+                .enumerate()
+                .map(|(i, (&(start, len), stops))| Line { start, len, x: x0, y: y0 + i as i32 * lh, h: lh, stops })
+                .collect();
+            items.push(chatlog::Item { id: e.id, kind: e.kind, top, h, lines });
+            y += h;
+            prev = Some(e.kind);
+        }
+        Layout { items, total: y + p(6.0) }
+    }
+
+    /// The copy button under one of Foxy's replies, in content coordinates.
+    fn copy_rect(&self, it: &chatlog::Item) -> Option<RECT> {
+        if it.kind != Kind::Foxy {
+            return None;
+        }
+        let last = it.lines.last()?;
+        let (s, top) = (self.px(26.0), last.y + last.h + self.px(2.0));
+        let left = last.x - self.px(5.0);
+        Some(RECT { left, top, right: left + s, bottom: top + s })
+    }
+
+    /// "↓ New messages", centred over the bottom of the log (client coordinates).
+    fn pill_rect(&self) -> Option<RECT> {
+        if !(self.card && self.unseen && self.scroll > 0) {
+            return None;
+        }
+        let lr = self.rects.log?;
+        let w = self.text_width(|f| &f.label, &format!("↓  {}", t(Msg::NewMessages))) + self.px(28.0);
+        let h = self.px(30.0);
+        let cx = (lr.left + lr.right) / 2;
+        Some(RECT { left: cx - w / 2, top: lr.bottom - h - self.px(10.0), right: cx + w / 2, bottom: lr.bottom - self.px(10.0) })
+    }
+
+    fn end_drag(&mut self) {
+        if self.drag.take().is_some() {
+            // SAFETY: releasing our own capture; the drag timer is ours.
+            unsafe {
+                let _ = ReleaseCapture();
+                let _ = KillTimer(Some(self.hwnd), TIMER_DRAG);
+            }
+        }
+    }
+
+    /// A press in the log at client (x, y): start a selection (by characters, words or messages for 1, 2 or 3
+    /// clicks), or extend it with Shift.
+    fn log_down(&mut self, x: i32, y: i32, shift: bool) {
+        self.ensure_layout();
+        let Some((cx, cy)) = self.to_content(x, y) else { return };
+        let Some(l) = self.cached() else { return };
+        let Some(pos) = l.nearest(cx, cy) else { return };
+        let link = self.link_at(cx, cy);
+        // Double and triple clicks: close in time and place.
+        // SAFETY: plain queries.
+        let (ms, dx, dy) = unsafe { (GetDoubleClickTime() as u128, GetSystemMetrics(SM_CXDOUBLECLK), GetSystemMetrics(SM_CYDOUBLECLK)) };
+        let (t, lx, ly, n) = self.clicks;
+        let again = t.is_some_and(|t| t.elapsed().as_millis() <= ms) && (x - lx).abs() <= dx / 2 && (y - ly).abs() <= dy / 2;
+        let count = if again { n % 3 + 1 } else { 1 };
+        self.clicks = (Some(Instant::now()), x, y, count);
+        let entry = self.log.get(pos.id);
+        match count {
+            2 => {
+                let (s, e) = entry.map_or((0, 0), |e| chatlog::word_at(&e.chars, pos.ch));
+                let (a, b) = (Pos { id: pos.id, ch: s }, Pos { id: pos.id, ch: e });
+                self.sel = Some(Sel { anchor: a, head: b });
+                self.drag = Some(Drag::Words(a, b));
+            }
+            3 => {
+                self.sel = self.log.message(pos.id);
+                self.drag = Some(Drag::Messages(pos.id));
+            }
+            _ => {
+                self.sel = match (shift, self.sel) {
+                    (true, Some(s)) => Some(Sel { anchor: s.anchor, head: pos }),
+                    _ => Some(Sel { anchor: pos, head: pos }),
+                };
+                self.drag = Some(Drag::Chars);
+                self.pending_link = if shift { None } else { link };
+            }
+        }
+        if count > 1 {
+            self.pending_link = None;
+        }
+        self.log_focus = true;
+        // SAFETY: capture to our own window for the drag.
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+        self.invalidate();
+    }
+
+    /// The mouse moved with the button down: extend the selection (scrolling when past the log's edge).
+    fn log_drag(&mut self, x: i32, y: i32) {
+        let Some(drag) = self.drag else { return };
+        let Some(lr) = self.rects.log else { return };
+        let outside = y < lr.top || y >= lr.bottom;
+        // SAFETY: a timer on our own window, killed when the drag ends.
+        unsafe {
+            if outside {
+                SetTimer(Some(self.hwnd), TIMER_DRAG, DRAG_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_DRAG);
+            }
+        }
+        let Some((cx, cy)) = self.to_content_clamped(x, y) else { return };
+        let Some(pos) = self.cached().and_then(|l| l.nearest(cx, cy)) else { return };
+        let Some(sel) = self.sel else { return };
+        let new = match drag {
+            Drag::Chars => Sel { anchor: sel.anchor, head: pos },
+            Drag::Words(a, b) => {
+                let (s, e) = self.log.get(pos.id).map_or((pos.ch, pos.ch), |e| chatlog::word_at(&e.chars, pos.ch));
+                let (ws, we) = (Pos { id: pos.id, ch: s }, Pos { id: pos.id, ch: e });
+                if ws < a { Sel { anchor: b, head: ws } } else { Sel { anchor: a, head: we.max(b) } }
+            }
+            Drag::Messages(id) => {
+                let (lo, hi) = (id.min(pos.id), id.max(pos.id));
+                let end = self.log.get(hi).map_or(0, |e| e.chars.len());
+                if pos.id < id {
+                    let end_id = self.log.get(id).map_or(0, |e| e.chars.len());
+                    Sel { anchor: Pos { id, ch: end_id }, head: Pos { id: lo, ch: 0 } }
+                } else {
+                    Sel { anchor: Pos { id: lo, ch: 0 }, head: Pos { id: hi, ch: end } }
+                }
+            }
+        };
+        if new != sel {
+            self.sel = Some(new);
+            if !new.is_empty() {
+                self.pending_link = None;
+            }
+            self.invalidate();
+        }
+    }
+
+    /// The drag timer: keep scrolling towards the mouse while it is above or below the log.
+    fn drag_scroll(&mut self) {
+        let Some(lr) = self.rects.log else { return };
+        let (x, y) = client_cursor(self.hwnd);
+        let past = if y < lr.top { y - lr.top } else if y >= lr.bottom { y - lr.bottom + 1 } else { 0 };
+        if past == 0 || self.drag.is_none() {
+            // SAFETY: our own timer.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_DRAG);
+            }
+            return;
+        }
+        let step = (past.abs() / 2).clamp(self.px(4.0), self.px(40.0));
+        self.scroll = (self.scroll - past.signum() * step).clamp(0, self.scroll_max.get());
+        if self.scroll == 0 {
+            self.unseen = false;
+        }
+        self.log_drag(x, y);
+        self.invalidate();
+    }
+
+    /// The link under a content point, if any.
+    fn link_at(&self, cx: i32, cy: i32) -> Option<String> {
+        let (it, line) = self.cached()?.over_text(cx, cy)?;
+        let ch = line.at_x(cx);
+        let e = self.log.get(it.id)?;
+        // A click lands between two characters: the link holds the character under the pointer.
+        let under = if line.x_of(ch) > cx { ch.saturating_sub(1) } else { ch };
+        chatlog::links(&e.chars).into_iter().find(|&(a, b)| under >= a && under < b).map(|(a, b)| e.chars[a..b].iter().collect())
+    }
+
+    /// The selected text (empty if nothing is selected).
+    fn selected_text(&self) -> String {
+        self.sel.and_then(|s| self.log.clamp(s)).map(|s| self.log.copy_text(s)).unwrap_or_default()
+    }
+
+    fn select_all(&mut self) {
+        self.sel = self.log.all();
+        self.log_focus = true;
+        self.invalidate();
+    }
+
+    // --- Painting ----------------------------------------------------------------------------------------------
+
+    /// Paint the whole window. False when nothing could be drawn (the guard then asks again).
+    fn paint(&mut self, dc: windows::Win32::Graphics::Gdi::HDC) -> bool {
+        if self.card {
+            self.ensure_layout();
+        }
         let r = self.rects;
-        let Some(mut dib) = Dib::new(r.w, r.h) else { return };
-        let Some(fonts) = self.fonts.as_ref() else { return };
+        let Some(mut dib) = Dib::new(r.w, r.h) else { return false };
+        let Some(fonts) = self.fonts.as_ref() else { return false };
         let t = self.theme;
         let p = |d: f64| win::scale(d, self.dpi) as f32;
         let (w, h) = (dib.w, dib.h);
+        let pressed = |hot: Hot| self.pressed == Some(hot) && self.hover == Some(hot);
         {
             let px = dib.px();
             gfx::clear(px, if self.card { t.surface } else { t.raised });
@@ -1034,20 +1592,20 @@ impl Popup {
             for (rc, hot) in [(r.settings, Hot::Settings), (r.close, Hot::Close)] {
                 if let (Some(b), true) = (rc, self.hover == Some(hot)) {
                     let rf = RectF::new(b.left as f32, b.top as f32, (b.right - b.left) as f32, (b.bottom - b.top) as f32);
-                    gfx::fill_round_rect(px, w, h, rf, p(6.0), t.raised, 1.0);
+                    gfx::fill_round_rect(px, w, h, rf, p(6.0), if pressed(hot) { t.border } else { t.raised }, 1.0);
                 }
             }
             if let Some(s) = r.stop {
                 let rf = RectF::new(s.left as f32, s.top as f32, (s.right - s.left) as f32, (s.bottom - s.top) as f32);
                 if self.hover == Some(Hot::Stop) {
-                    gfx::fill_round_rect(px, w, h, rf, p(8.0), DANGER, 0.12);
+                    gfx::fill_round_rect(px, w, h, rf, p(8.0), DANGER, if pressed(Hot::Stop) { 0.24 } else { 0.12 });
                 }
                 gfx::stroke_round_rect(px, w, h, rf, p(8.0), 1.0, DANGER, 1.0);
             }
         }
         let dcm = dib.dc;
         if let Some(s) = r.stop {
-            text::draw_line(dcm, fonts.label.0, i18n::t(Msg::Stop), s, DANGER, windows::Win32::Graphics::Gdi::DT_CENTER);
+            text::draw_line(dcm, fonts.label.0, i18n::t(Msg::Stop), s, DANGER, DT_CENTER);
         }
         if let (Some(l), Some(status)) = (r.status, self.status()) {
             // Orange while listening (the deeper shade on light surfaces, for contrast).
@@ -1064,10 +1622,10 @@ impl Popup {
         match self.mic {
             Mic::Off => {
                 let color = if matches!(self.hover, Some(Hot::Mic)) { t.text } else { t.secondary };
-                text::draw_line(dcm, fonts.glyph.0, "\u{E720}", glyph_rc, color, windows::Win32::Graphics::Gdi::DT_CENTER);
+                text::draw_line(dcm, fonts.glyph.0, "\u{E720}", glyph_rc, color, DT_CENTER);
             }
             Mic::Listening => {
-                text::draw_line(dcm, fonts.icons.0, "\u{E71A}", glyph_rc, ON_ACCENT, windows::Win32::Graphics::Gdi::DT_CENTER);
+                text::draw_line(dcm, fonts.icons.0, "\u{E71A}", glyph_rc, ON_ACCENT, DT_CENTER);
             }
             Mic::Transcribing => {}
         }
@@ -1087,12 +1645,12 @@ impl Popup {
             };
             let right = r.settings.map_or(w - p(90.0) as i32, |g| g.left - p(6.0) as i32);
             let st = RECT { left: x + name_w + p(8.0) as i32, top: hd.top, right, bottom: hd.bottom };
-            text::draw_line(dcm, fonts.label.0, status, st, t.secondary, DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS);
+            text::draw_line(dcm, fonts.label.0, status, st, t.secondary, DT_LEFT | DT_END_ELLIPSIS);
             // Settings (gear) and close (×) glyphs from the system icon font.
             for (rc, glyph, hot) in [(r.settings, "\u{E713}", Hot::Settings), (r.close, "\u{E8BB}", Hot::Close)] {
                 if let Some(rc) = rc {
                     let color = if self.hover == Some(hot) { t.text } else { t.secondary };
-                    text::draw_line(dcm, fonts.icons.0, glyph, rc, color, windows::Win32::Graphics::Gdi::DT_CENTER);
+                    text::draw_line(dcm, fonts.icons.0, glyph, rc, color, DT_CENTER);
                 }
             }
         }
@@ -1100,9 +1658,7 @@ impl Popup {
             self.paint_log(&mut dib, lr);
         }
         // SAFETY: copy the finished frame to the window.
-        unsafe {
-            let _ = BitBlt(dc, 0, 0, w, h, Some(dib.dc), 0, 0, SRCCOPY);
-        }
+        unsafe { BitBlt(dc, 0, 0, w, h, Some(dib.dc), 0, 0, SRCCOPY) }.is_ok()
     }
 
     /// The round mic button: quiet until hovered; orange with a pulse and a level ring while listening; a spinner
@@ -1158,17 +1714,19 @@ impl Popup {
             y += size + p(14.0);
         }
         let title = RECT { left: 0, top: y, right: lw, bottom: y + p(24.0) };
-        text::draw_line(log.dc, fonts.serif.0, i18n::t(Msg::ChatEmpty), title, t.text, windows::Win32::Graphics::Gdi::DT_CENTER);
+        text::draw_line(log.dc, fonts.serif.0, i18n::t(Msg::ChatEmpty), title, t.text, DT_CENTER);
         y += p(24.0) + p(18.0);
         let mut chips = Vec::new();
         for (i, s) in SUGGESTIONS.iter().enumerate() {
             let rc = RECT { left: 0, top: y, right: lw, bottom: y + chip_h };
             let rf = RectF::new(0.5, y as f32 + 0.5, lw as f32 - 1.0, chip_h as f32 - 1.0);
             let hot = self.hover == Some(Hot::Suggestion(i));
-            gfx::fill_round_rect(log.px(), bw, bh, rf, p(10.0) as f32, t.raised, if hot { 1.0 } else { 0.6 });
+            let down = hot && self.pressed == Some(Hot::Suggestion(i));
+            let fill = if down { theme::mix(t.raised, t.border, 0.7) } else { t.raised };
+            gfx::fill_round_rect(log.px(), bw, bh, rf, p(10.0) as f32, fill, if hot { 1.0 } else { 0.6 });
             gfx::stroke_round_rect(log.px(), bw, bh, rf, p(10.0) as f32, 1.0, if hot { ACCENT } else { t.border }, 1.0);
             let label = RECT { left: p(14.0), top: y, right: lw - p(14.0), bottom: y + chip_h };
-            text::draw_line(log.dc, fonts.label.0, i18n::t(*s), label, if hot { t.text } else { t.secondary }, DT_LEFT | windows::Win32::Graphics::Gdi::DT_END_ELLIPSIS);
+            text::draw_line(log.dc, fonts.label.0, i18n::t(*s), label, if hot { t.text } else { t.secondary }, DT_LEFT | DT_END_ELLIPSIS);
             chips.push(RECT { left: rc.left + lr.left, top: rc.top + lr.top, right: rc.right + lr.left, bottom: rc.bottom + lr.top });
             y += chip_h + gap;
         }
@@ -1176,127 +1734,148 @@ impl Popup {
     }
 
     /// The conversation, bottom-aligned and scrolled: your messages in soft bubbles on the right, Foxy's replies
-    /// beside his avatar, his steps as a quiet timeline, results with a badge, approvals as a highlighted card.
+    /// beside his avatar (with a copy button on hover), his steps as a quiet timeline, results with a badge,
+    /// approvals as a highlighted card; the selection behind the text, links in orange.
     fn paint_entries(&self, log: &mut Dib, lw: i32, lh: i32) {
         let (Some(fonts), t) = (self.fonts.as_ref(), self.theme) else { return };
+        let Some(layout) = self.cached() else { return };
         let p = |d: f64| win::scale(d, self.dpi);
-        let gutter = p(30.0); // Foxy's column: avatar, timeline dots, badges
-        let pad = (p(14.0), p(9.0)); // bubble / card padding
-        let av = p(22.0);
-        let avatar = self.chat_avatar.as_ref();
-        // Lay out: (kind, wrapped text, height, space above).
-        let mut items: Vec<(Kind, Wrapped, i32, i32)> = Vec::with_capacity(self.entries.len());
-        let mut prev: Option<Kind> = None;
-        for (k, s) in &self.entries {
-            let (font, width) = match k {
-                Kind::User => (fonts.ui.0, lw * 80 / 100 - 2 * pad.0),
-                Kind::Ask => (fonts.ui.0, lw - gutter - 2 * pad.0),
-                Kind::Step => (fonts.label.0, lw - gutter),
-                _ => (fonts.ui.0, lw - gutter),
-            };
-            let wr = text::wrap(log.dc, font, s, width.max(p(40.0)));
-            let h = match k {
-                Kind::User | Kind::Ask => wr.h() + 2 * pad.1,
-                Kind::Foxy => wr.h().max(av),
-                _ => wr.h(),
-            };
-            let above = match (prev, k) {
-                (None, _) => 0,
-                (Some(Kind::Step), Kind::Step) => p(7.0),
-                (Some(a), b) if a == *b && *b != Kind::User => p(10.0),
-                _ => p(18.0),
-            };
-            items.push((*k, wr, h, above));
-            prev = Some(*k);
-        }
-        let total: i32 = items.iter().map(|i| i.2 + i.3).sum::<i32>() + p(6.0);
-        let max_scroll = (total - lh).max(0);
-        self.scroll_max.set(max_scroll);
-        let offset = (max_scroll - self.scroll.clamp(0, max_scroll)).max(0);
-        // Top of each item.
-        let mut tops = Vec::with_capacity(items.len());
-        let mut y = -offset;
-        for (_, _, h, above) in &items {
-            y += above;
-            tops.push(y);
-            y += h;
-        }
-        let visible = |top: i32, h: i32| top + h >= 0 && top <= lh;
-        let dot_x = av as f32 / 2.0;
+        let gutter = p(30.0);
+        let pad = (p(14.0), p(9.0));
+        let off = self.offset();
+        let dot_x = p(22.0) as f32 / 2.0;
         let (bw, bh) = (log.w, log.h);
-        // Shapes first (bubbles, dots, badges, avatars), then the text on top.
+        let visible = |it: &chatlog::Item| it.top - off + it.h >= 0 && it.top - off <= lh;
+        let sel = self.sel.and_then(|s| self.log.clamp(s));
+        let link_color = if t.dark { ACCENT } else { ACCENT_PRESSED };
+        // Shapes first (bubbles, dots, badges, avatars, the selection), then the text on top.
         {
             let px = log.px();
-            for (i, ((k, wr, h, _), top)) in items.iter().zip(&tops).enumerate() {
-                if !visible(*top, *h) {
+            for (i, it) in layout.items.iter().enumerate() {
+                if !visible(it) {
                     continue;
                 }
-                let (top, hf) = (*top as f32, *h as f32);
-                let mid = top + wr.line_h as f32 / 2.0;
-                match k {
+                let top = (it.top - off) as f32;
+                let hf = it.h as f32;
+                let first = it.lines.first();
+                let mid = first.map_or(top, |l| (l.y - off) as f32 + l.h as f32 / 2.0);
+                match it.kind {
                     Kind::User => {
-                        let w = (wr.w + 2 * pad.0) as f32;
-                        let r = RectF::new(lw as f32 - w, top, w, hf);
-                        gfx::fill_round_rect(px, bw, bh, r, p(16.0) as f32, t.raised, 1.0);
+                        let wtxt = it.lines.iter().map(Line::w).max().unwrap_or(0);
+                        let w = (wtxt + 2 * pad.0) as f32;
+                        gfx::fill_round_rect(px, bw, bh, RectF::new(lw as f32 - w, top, w, hf), p(16.0) as f32, t.raised, 1.0);
                     }
                     Kind::Foxy => {
-                        if let Some(img) = avatar {
+                        if let Some(img) = self.chat_avatar.as_ref() {
                             gfx::blit(px, bw, bh, img, 0, top as i32, 256);
                         }
                     }
                     Kind::Step => {
                         // Join consecutive steps with a hairline so they read as one run of work.
-                        if i + 1 < items.len() && items[i + 1].0 == Kind::Step {
-                            let next_mid = tops[i + 1] as f32 + items[i + 1].1.line_h as f32 / 2.0;
-                            let line = RectF::new(dot_x - 0.5, mid, 1.0, next_mid - mid);
-                            gfx::fill_round_rect(px, bw, bh, line, 0.5, t.border, 1.0);
+                        if let Some(next) = layout.items.get(i + 1).filter(|n| n.kind == Kind::Step) {
+                            let next_mid = next.lines.first().map_or(0.0, |l| (l.y - off) as f32 + l.h as f32 / 2.0);
+                            gfx::fill_round_rect(px, bw, bh, RectF::new(dot_x - 0.5, mid, 1.0, next_mid - mid), 0.5, t.border, 1.0);
                         }
                         gfx::fill_circle(px, bw, bh, dot_x, mid, p(3.0) as f32, t.muted, 1.0);
                     }
                     Kind::Ok | Kind::Fail => {
-                        let c = if *k == Kind::Ok { ACCENT } else { DANGER };
+                        let c = if it.kind == Kind::Ok { ACCENT } else { DANGER };
                         gfx::fill_circle(px, bw, bh, dot_x, mid, p(8.0) as f32, c, 1.0);
                     }
                     Kind::Ask => {
                         let r = RectF::new(gutter as f32, top, (lw - gutter) as f32, hf);
                         gfx::fill_round_rect(px, bw, bh, r, p(12.0) as f32, ACCENT, 0.10);
                         gfx::stroke_round_rect(px, bw, bh, r, p(12.0) as f32, 1.0, ACCENT, 0.55);
-                        gfx::fill_circle(px, bw, bh, dot_x, mid + pad.1 as f32, p(8.0) as f32, ACCENT, 1.0);
+                        gfx::fill_circle(px, bw, bh, dot_x, mid, p(8.0) as f32, ACCENT, 1.0);
+                    }
+                }
+                // The selection, line by line (a little past a line's end when it runs on into the next).
+                let len = self.log.get(it.id).map_or(0, |e| e.chars.len());
+                if let Some((sa, se)) = sel.and_then(|s| s.range_in(it.id, len)) {
+                    for l in &it.lines {
+                        let (a, b) = (sa.max(l.start), se.min(l.start + l.len));
+                        let runs_on = se > l.start + l.len;
+                        if a < b || (runs_on && sa <= l.start + l.len) {
+                            let x1 = l.x_of(a);
+                            let x2 = l.x_of(b.max(a)) + if runs_on { p(4.0) } else { 0 };
+                            gfx::fill_rect(px, bw, bh, x1, l.y - off, (x2 - x1).max(1), l.h, t.selection);
+                        }
+                    }
+                }
+                // Foxy's copy button: on hover, or with its check mark just after a copy.
+                if let Some(r) = self.copy_rect(it) {
+                    let copied = self.copied.is_some_and(|(id, _)| id == it.id);
+                    if self.hover == Some(Hot::Copy(it.id)) && !copied {
+                        let d = if self.pressed == Some(Hot::Copy(it.id)) { t.border } else { theme::mix(t.surface, t.border, 0.6) };
+                        let rf = RectF::new(r.left as f32, (r.top - off) as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
+                        gfx::fill_round_rect(px, bw, bh, rf, p(6.0) as f32, d, 1.0);
                     }
                 }
             }
         }
-        use windows::Win32::Graphics::Gdi::{DT_CENTER, DT_SINGLELINE, DT_VCENTER};
+        use windows::Win32::Graphics::Gdi::{DT_SINGLELINE, DT_VCENTER};
         let center = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
-        for ((k, wr, h, _), top) in items.iter().zip(&tops) {
-            if !visible(*top, *h) {
+        for it in &layout.items {
+            if !visible(it) {
                 continue;
             }
-            let top = *top;
-            let badge = |y: i32| RECT {
-                left: dot_x as i32 - p(8.0),
-                top: y + wr.line_h / 2 - p(8.0),
-                right: dot_x as i32 + p(8.0),
-                bottom: y + wr.line_h / 2 + p(8.0),
+            let Some(e) = self.log.get(it.id) else { continue };
+            let first = it.lines.first();
+            let badge = |l: Option<&Line>| {
+                let mid = l.map_or(it.top - off, |l| l.y - off + l.h / 2);
+                RECT { left: dot_x as i32 - p(8.0), top: mid - p(8.0), right: dot_x as i32 + p(8.0), bottom: mid + p(8.0) }
             };
-            match k {
-                Kind::User => {
-                    let x = lw - (wr.w + 2 * pad.0) + pad.0;
-                    text::draw_wrapped(log.dc, fonts.ui.0, wr, x, top + pad.1, t.text, usize::MAX);
-                }
-                Kind::Foxy => {
-                    let y = top + (av - wr.line_h).max(0) / 2;
-                    text::draw_wrapped(log.dc, fonts.ui.0, wr, gutter, y, t.text, usize::MAX);
-                }
-                Kind::Step => text::draw_wrapped(log.dc, fonts.label.0, wr, gutter, top, t.secondary, usize::MAX),
+            match it.kind {
                 Kind::Ok | Kind::Fail => {
-                    let glyph = if *k == Kind::Ok { "\u{E73E}" } else { "\u{E7BA}" };
-                    text::draw_line(log.dc, fonts.icons.0, glyph, badge(top), ON_ACCENT, center);
-                    text::draw_wrapped(log.dc, fonts.ui.0, wr, gutter, top, t.text, usize::MAX);
+                    let glyph = if it.kind == Kind::Ok { "\u{E73E}" } else { "\u{E7BA}" };
+                    text::draw_line(log.dc, fonts.icons.0, glyph, badge(first), ON_ACCENT, center);
                 }
-                Kind::Ask => {
-                    text::draw_line(log.dc, fonts.icons.0, "\u{E9CE}", badge(top + pad.1), ON_ACCENT, center);
-                    text::draw_wrapped(log.dc, fonts.ui.0, wr, gutter + pad.0, top + pad.1, t.text, usize::MAX);
+                Kind::Ask => text::draw_line(log.dc, fonts.icons.0, "\u{E9CE}", badge(first), ON_ACCENT, center),
+                _ => {}
+            }
+            let (font, color) = match it.kind {
+                Kind::Step => (fonts.label.0, t.secondary),
+                _ => (fonts.ui.0, t.text),
+            };
+            let links = chatlog::links(&e.chars);
+            for l in &it.lines {
+                // Plain and link runs of this line.
+                let mut cuts = vec![l.start, l.start + l.len];
+                for &(a, b) in &links {
+                    for c in [a, b] {
+                        if c > l.start && c < l.start + l.len {
+                            cuts.push(c);
+                        }
+                    }
+                }
+                cuts.sort_unstable();
+                cuts.dedup();
+                for pair in cuts.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    if a >= b {
+                        continue;
+                    }
+                    let is_link = links.iter().any(|&(s, e)| a >= s && b <= e);
+                    let run: String = e.chars[a..b].iter().collect();
+                    let x = l.x_of(a);
+                    text::draw_run(log.dc, font, &run, x, l.y - off, l.h, if is_link { link_color } else { color });
+                    if is_link {
+                        let x2 = l.x_of(b);
+                        gfx::fill_rect(log.px(), bw, bh, x, l.y - off + l.h - p(3.0), x2 - x, 1, link_color);
+                    }
+                }
+            }
+            // The copy button's glyph, or "✓ Copied".
+            if let Some(r) = self.copy_rect(it) {
+                let r = RECT { top: r.top - off, bottom: r.bottom - off, ..r };
+                let copied = self.copied.is_some_and(|(id, _)| id == it.id);
+                if copied {
+                    text::draw_line(log.dc, fonts.icons.0, "\u{E73E}", r, t.secondary, center);
+                    let label = RECT { left: r.right, top: r.top, right: r.right + p(120.0), bottom: r.bottom };
+                    text::draw_line(log.dc, fonts.label.0, i18n::t(Msg::Copied), label, t.secondary, DT_LEFT);
+                } else if self.hover_item == Some(it.id) {
+                    let c = if self.hover == Some(Hot::Copy(it.id)) { t.text } else { t.muted };
+                    text::draw_line(log.dc, fonts.icons.0, "\u{E8C8}", r, c, center);
                 }
             }
         }
@@ -1304,12 +1883,24 @@ impl Popup {
 
     fn paint_log(&self, dib: &mut Dib, lr: RECT) {
         let (lw, lh) = (lr.right - lr.left, lr.bottom - lr.top);
-        let (Some(_), Some(mut log)) = (self.fonts.as_ref(), Dib::new(lw, lh)) else { return };
+        let (Some(fonts), Some(mut log)) = (self.fonts.as_ref(), Dib::new(lw, lh)) else { return };
         gfx::clear(log.px(), self.theme.surface);
-        if self.entries.is_empty() {
+        if self.log.entries.is_empty() {
             self.paint_empty(&mut log, lw, lh, lr);
         } else {
             self.paint_entries(&mut log, lw, lh);
+        }
+        // "↓ New messages" over the bottom of the log.
+        if let Some(pr) = self.pill_rect() {
+            let t = self.theme;
+            let r = RECT { left: pr.left - lr.left, top: pr.top - lr.top, right: pr.right - lr.left, bottom: pr.bottom - lr.top };
+            let rf = RectF::new(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
+            let hot = self.hover == Some(Hot::NewPill);
+            let (bw, bh) = (log.w, log.h);
+            gfx::shadow(log.px(), bw, bh, rf, rf.h / 2.0, self.px(2.0) as f32, self.px(8.0) as f32, 0x000000, if t.dark { 0.35 } else { 0.12 });
+            gfx::fill_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, if hot { theme::mix(t.raised, t.border, 0.6) } else { t.raised }, 1.0);
+            gfx::stroke_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, 1.0, t.border, 1.0);
+            text::draw_line(log.dc, fonts.label.0, &format!("↓  {}", i18n::t(Msg::NewMessages)), r, t.text, DT_CENTER);
         }
         let img = Image { w: log.w, h: log.h, px: log.px().to_vec() };
         let (w, h) = (dib.w, dib.h);
@@ -1341,34 +1932,38 @@ fn client_cursor(hwnd: HWND) -> (i32, i32) {
     (p.x, p.y)
 }
 
-fn ctrl_down() -> bool {
+/// The client point a mouse message carries (signed: with the capture it can lie left of or above the window).
+fn lparam_point(lp: LPARAM) -> (i32, i32) {
+    ((lp.0 & 0xFFFF) as u16 as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32)
+}
+
+fn key_down(vk: u16) -> bool {
     // SAFETY: plain key-state query.
-    unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 }
+    unsafe { GetKeyState(vk as i32) < 0 }
+}
+
+/// Ctrl without Alt: AltGr (Ctrl+Alt on AZERTY and other layouts) types characters and is no shortcut.
+fn ctrl_only() -> bool {
+    key_down(VK_CONTROL.0) && !key_down(VK_MENU.0)
 }
 
 /// Delete the word before the caret (Ctrl+Backspace), which a plain EDIT does not do.
 fn delete_word(edit: HWND) {
     let text: Vec<u16> = win::utf16(&edit_text(edit));
-    let (mut start, mut end) = (0u32, 0u32);
-    // SAFETY: out-pointers to locals.
-    unsafe {
-        SendMessageW(edit, EM_GETSEL, Some(WPARAM(&mut start as *mut u32 as usize)), Some(LPARAM(&mut end as *mut u32 as isize)))
-    };
-    let mut i = (start as usize).min(text.len());
-    if start != end {
-        i = start as usize;
+    let (start, end) = edit_sel(edit);
+    let from = if start != end {
+        start as usize
     } else {
-        while i > 0 && text[i - 1] == b' ' as u16 {
-            i -= 1;
-        }
-        while i > 0 && text[i - 1] != b' ' as u16 {
-            i -= 1;
-        }
-    }
+        // Word boundaries are found on characters; the EDIT counts UTF-16 units.
+        let units = &text[..(start as usize).min(text.len())];
+        let chars: Vec<char> = char::decode_utf16(units.iter().copied()).map(|c| c.unwrap_or('\u{FFFD}')).collect();
+        let k = chatlog::word_start_before(&chars, chars.len());
+        chars[..k].iter().map(|c| c.len_utf16()).sum()
+    };
     let empty = [0u16];
-    // SAFETY: selection then replace with an empty string.
+    // SAFETY: selection then replace with an empty string (undoable).
     unsafe {
-        SendMessageW(edit, EM_SETSEL, Some(WPARAM(i)), Some(LPARAM(end as isize)));
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(from)), Some(LPARAM(end as isize)));
         SendMessageW(edit, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(empty.as_ptr() as isize)));
     }
 }
@@ -1383,49 +1978,91 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
             if vk == VK_RETURN.0 {
-                submit();
-                return LRESULT(0);
-            }
-            if vk == VK_ESCAPE.0 {
-                // Esc cancels listening first; while Foxy works (or waits for an answer) it stops him; otherwise
-                // it closes the chat.
-                if !cancel_listening() {
-                    if with(|p| p.busy).unwrap_or(false) {
-                        ui::emit(FaceEvent::StopRequested);
-                    } else {
-                        hide(true);
-                    }
+                if key_down(VK_SHIFT.0) {
+                    // Shift+Enter: a new line in the request.
+                    let nl = win::wide("\r\n");
+                    // SAFETY: our own EDIT; nl is null-terminated.
+                    unsafe { SendMessageW(hwnd, EM_REPLACESEL, Some(WPARAM(1)), Some(LPARAM(nl.as_ptr() as isize))) };
+                } else {
+                    submit();
                 }
                 return LRESULT(0);
             }
-            if vk == VK_UP.0 && ctrl_down() {
+            if vk == VK_ESCAPE.0 {
+                escape();
+                return LRESULT(0);
+            }
+            if vk == VK_UP.0 && ctrl_only() {
                 with(|p| p.toggle_card());
                 return LRESULT(0);
             }
-            if vk == VK_UP.0 || vk == VK_DOWN.0 {
-                recall(vk == VK_UP.0);
+            if (vk == VK_UP.0 || vk == VK_DOWN.0) && !key_down(VK_SHIFT.0) {
+                let empty = edit_text(hwnd).trim().is_empty();
+                let browsing = with(|p| p.recall.is_some()).unwrap_or(false);
+                // SAFETY: plain queries on our own EDIT (-1: the caret's line).
+                let (line, lines) = unsafe {
+                    (
+                        SendMessageW(hwnd, EM_LINEFROMCHAR, Some(WPARAM(usize::MAX)), None).0 as i32,
+                        SendMessageW(hwnd, EM_GETLINECOUNT, None, None).0 as i32,
+                    )
+                };
+                if browses_history(vk == VK_UP.0, empty, browsing, line, lines) {
+                    recall(vk == VK_UP.0);
+                    return LRESULT(0);
+                }
+            }
+            if vk == b'A' as u16 && ctrl_only() {
+                let log = with(|p| {
+                    if p.log_focus && p.card && !p.log.entries.is_empty() {
+                        p.select_all();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+                if !log {
+                    // SAFETY: select all in our own EDIT.
+                    unsafe { SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
+                }
                 return LRESULT(0);
             }
-            if vk == b'A' as u16 && ctrl_down() {
-                // SAFETY: select all in our own EDIT.
-                unsafe { SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
-                return LRESULT(0);
-            }
-            if vk == VK_BACK.0 && ctrl_down() {
+            if vk == VK_BACK.0 && ctrl_only() {
                 delete_word(hwnd);
                 return LRESULT(0);
             }
         }
-        // The input has the focus, so the wheel lands here: scroll the conversation instead (a one-line EDIT
-        // would swallow it).
-        WM_MOUSEWHEEL => {
-            // SAFETY: the EDIT's parent is our popup window.
-            if let Ok(parent) = unsafe { GetParent(hwnd) } {
-                return unsafe { SendMessageW(parent, msg, Some(wp), Some(lp)) };
+        // Ctrl+C: the input's own selection if it has one, else the conversation's.
+        WM_CHAR if wp.0 == 0x03 => {
+            let (s, e) = edit_sel(hwnd);
+            if s == e {
+                let text = with(|p| p.selected_text()).unwrap_or_default();
+                if !text.is_empty() {
+                    copy_to_clipboard(&text);
+                    return LRESULT(0);
+                }
             }
         }
-        // Enter, Esc, Tab, Ctrl+A and Ctrl+Backspace would beep or insert junk in a plain EDIT.
-        WM_CHAR if matches!(wp.0, 0x0D | 0x1B | 0x09 | 0x01 | 0x7F) => return LRESULT(0),
+        // Enter, Esc, Tab, Ctrl+A and Ctrl+Backspace would beep or insert junk.
+        WM_CHAR if matches!(wp.0, 0x0D | 0x0A | 0x1B | 0x09 | 0x01 | 0x7F) => return LRESULT(0),
+        WM_CHAR => {
+            // Typing goes back to the input: Ctrl+A and Ctrl+C act on it again.
+            with(|p| p.log_focus = false);
+        }
+        WM_LBUTTONDOWN => {
+            with(|p| p.log_focus = false);
+        }
+        // The wheel scrolls the conversation, unless the input itself has more lines than it shows and the
+        // pointer is over it.
+        WM_MOUSEWHEEL => {
+            // SAFETY: plain query on our own EDIT.
+            let overflow = unsafe { SendMessageW(hwnd, EM_GETLINECOUNT, None, None).0 as i32 } > MAX_INPUT_LINES;
+            let (popup, _) = hwnds();
+            if !overflow {
+                // SAFETY: forwarding to our popup window.
+                return unsafe { SendMessageW(popup, msg, Some(wp), Some(lp)) };
+            }
+        }
         WM_PAINT if CUE_MANUAL.with(Cell::get) => {
             // SAFETY: let the EDIT paint, then draw the cue text over an empty field.
             let r = unsafe { CallWindowProcW(orig, hwnd, msg, wp, lp) };
@@ -1442,17 +2079,76 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 }
 
 fn draw_cue(edit: HWND) {
-    let Some((font, muted)) = with(|p| (p.fonts.as_ref().map(|f| f.ui.0), p.theme.muted)) else { return };
-    let Some(font) = font else { return };
+    let (font, muted) = CUE_STYLE.with(Cell::get);
+    if font == 0 {
+        return;
+    }
     let mut rc = RECT::default();
     // SAFETY: a short-lived DC on our own EDIT, released at the end.
     unsafe {
         let _ = GetClientRect(edit, &mut rc);
+        // The first line only.
+        let lh = {
+            let dc = GetDC(Some(edit));
+            let _s = text::Select::font(dc, windows::Win32::Graphics::Gdi::HFONT(font as *mut _));
+            let h = text::line_height(dc);
+            drop(_s);
+            ReleaseDC(Some(edit), dc);
+            h
+        };
+        rc.bottom = rc.top + lh;
         let dc = GetDC(Some(edit));
         SetBkMode(dc, TRANSPARENT);
-        text::draw_line(dc, font, t(Msg::ChatCue), rc, muted, DT_LEFT);
+        text::draw_line(dc, windows::Win32::Graphics::Gdi::HFONT(font as *mut _), t(Msg::ChatCue), rc, muted, DT_LEFT);
         ReleaseDC(Some(edit), dc);
     }
+}
+
+/// The right-click menu over the conversation: Copy (the selection), Copy message (the one under the pointer),
+/// Copy link (if over one), Copy all. Runs its own message loop, so it is only called with the state free.
+fn context_menu(x: i32, y: i32) {
+    let info = with(|p| {
+        p.ensure_layout();
+        let (cx, cy) = p.to_content(x, y)?;
+        let target = p.cached().and_then(|l| l.item_at(cy)).map(|it| it.id);
+        Some((p.hwnd, !p.selected_text().is_empty(), target, p.link_at(cx, cy), !p.log.entries.is_empty()))
+    })
+    .flatten();
+    let Some((hwnd, has_sel, target, link, any)) = info else { return };
+    const C_COPY: usize = 1;
+    const C_MESSAGE: usize = 2;
+    const C_ALL: usize = 3;
+    const C_LINK: usize = 4;
+    // SAFETY: a short-lived menu owned here; WM_NULL afterwards is the documented fix for menus that linger.
+    let cmd = unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let item = |id: usize, s: &str, on: bool| {
+            let w = win::wide(s);
+            let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, id, PCWSTR(w.as_ptr()));
+        };
+        item(C_COPY, t(Msg::Copy), has_sel);
+        item(C_MESSAGE, t(Msg::CopyMessage), target.is_some());
+        if link.is_some() {
+            item(C_LINK, t(Msg::CopyLink), true);
+        }
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        item(C_ALL, t(Msg::CopyAll), any);
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(m);
+        cmd.0 as usize
+    };
+    let text = with(|p| match cmd {
+        C_COPY => p.selected_text(),
+        C_MESSAGE => target.and_then(|id| p.log.message(id)).map(|s| p.log.copy_text(s)).unwrap_or_default(),
+        C_ALL => p.log.all().map(|s| p.log.copy_text(s)).unwrap_or_default(),
+        C_LINK => link.clone().unwrap_or_default(),
+        _ => String::new(),
+    })
+    .unwrap_or_default();
+    copy_to_clipboard(&text);
 }
 
 unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1472,80 +2168,140 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let mut ps = PAINTSTRUCT::default();
             // SAFETY: standard paint cycle on our own window.
             let dc = unsafe { BeginPaint(hwnd, &mut ps) };
-            with(|p| {
-                p.paint(dc);
+            let done = with(|p| {
+                let ok = p.paint(dc);
                 p.chips = CHIPS.with(|c| c.borrow().clone());
-            });
+                ok
+            })
+            .unwrap_or(false);
             // SAFETY: matches BeginPaint.
             unsafe {
                 let _ = EndPaint(hwnd, &ps);
             }
+            guard::report_paint(hwnd, done);
             LRESULT(0)
         }
         WM_COMMAND if (wp.0 >> 16) as u32 == EN_CHANGE => {
             with(|p| {
-                let has = edit_text(p.edit).chars().any(|c| !c.is_whitespace());
+                let text = edit_text(p.edit);
+                let has = text.chars().any(|c| !c.is_whitespace());
+                if text.is_empty() {
+                    p.recall = None;
+                }
                 if has != p.has_text {
                     p.has_text = has;
                     p.invalidate();
                 }
-                if !p.cue_native {
-                    // SAFETY: repaint the input so the cue text appears/disappears cleanly.
-                    unsafe {
-                        let _ = InvalidateRect(Some(p.edit), None, true);
-                    }
+                // SAFETY: plain query on our own EDIT.
+                let lines = unsafe { SendMessageW(p.edit, EM_GETLINECOUNT, None, None).0 as i32 }.clamp(1, MAX_INPUT_LINES);
+                if lines != p.input_lines {
+                    p.input_lines = lines;
+                    p.input_resized();
                 }
             });
+            if CUE_MANUAL.with(Cell::get) {
+                let (_, edit) = hwnds();
+                // SAFETY: repaint the input so the cue text appears/disappears cleanly.
+                unsafe {
+                    let _ = InvalidateRect(Some(edit), None, true);
+                }
+            }
             LRESULT(0)
         }
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
-                // The quick bar closes when the user clicks elsewhere; the full chat stays until closed.
+                // The quick bar closes when the user clicks elsewhere; the full chat stays until closed. (If the
+                // state is busy now, the watchdog closes it a moment later.)
                 let keep = with(|p| p.mic != Mic::Off || p.card).unwrap_or(true);
                 if !keep {
-                    if let Ok(mut at) = auto_hidden_at().lock() {
-                        *at = Some(Instant::now());
-                    }
-                    hide(false);
+                    auto_hide();
                 }
+            } else {
+                // However the chat was activated (a click on its frame or the conversation, Alt+Tab, the
+                // hotkey), the keyboard goes to the input.
+                let (_, edit) = hwnds();
+                // SAFETY: focus our own child.
+                let _ = unsafe { SetFocus(Some(edit)) };
+                with(|p| p.was_active = true);
             }
             LRESULT(0)
         }
         WM_SETFOCUS => {
-            if let Some(edit) = with(|p| p.edit) {
-                // SAFETY: focus our own child.
-                let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(edit)) };
-            }
+            let (_, edit) = hwnds();
+            // SAFETY: focus our own child.
+            let _ = unsafe { SetFocus(Some(edit)) };
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = client_cursor(hwnd);
+            let (x, y) = lparam_point(lp);
             with(|p| {
+                if !p.tracking_leave {
+                    let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                    // SAFETY: tme is fully initialised for our own window.
+                    p.tracking_leave = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
+                }
+                if p.drag.is_some() {
+                    p.log_drag(x, y);
+                    return;
+                }
+                if p.card {
+                    p.ensure_layout();
+                }
                 let h = p.hit(x, y);
-                if h != p.hover {
+                let item = p.to_content(x, y).and_then(|(_, cy)| p.cached().and_then(|l| l.item_at(cy)).map(|it| it.id));
+                if h != p.hover || item != p.hover_item {
                     p.hover = h;
+                    p.hover_item = item;
+                    p.invalidate();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with(|p| {
+                p.tracking_leave = false;
+                if p.hover.is_some() || p.hover_item.is_some() {
+                    p.hover = None;
+                    p.hover_item = None;
                     p.invalidate();
                 }
             });
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, y) = client_cursor(hwnd);
+            let (x, y) = lparam_point(lp);
+            let shift = key_down(VK_SHIFT.0);
             with(|p| {
                 p.pressed = p.hit(x, y);
+                if p.pressed.is_none() && p.card && p.to_content(x, y).is_some() && !p.log.entries.is_empty() {
+                    p.log_down(x, y, shift);
+                } else if p.pressed.is_none() {
+                    p.log_focus = false;
+                }
                 p.invalidate();
             });
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let (x, y) = client_cursor(hwnd);
-            let clicked = with(|p| {
+            let (x, y) = lparam_point(lp);
+            let (clicked, link) = with(|p| {
+                let mut link = None;
+                if p.drag.is_some() {
+                    p.end_drag();
+                    link = p.pending_link.take();
+                    if p.sel.is_some_and(|s| s.is_empty()) {
+                        p.sel = None;
+                    }
+                }
                 let h = p.hit(x, y);
                 let pr = p.pressed.take();
                 p.invalidate();
-                if h == pr { h } else { None }
+                (if h == pr { h } else { None }, link)
             })
-            .flatten();
+            .unwrap_or((None, None));
+            if let Some(url) = link {
+                win::open_url(&url);
+            }
             match clicked {
                 Some(Hot::Send) => submit(),
                 Some(Hot::Mic) => mic_click(),
@@ -1556,38 +2312,110 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     set_input(t(SUGGESTIONS[i]));
                     submit();
                 }
+                Some(Hot::Copy(id)) => {
+                    let text = with(|p| p.log.message(id).map(|s| p.log.copy_text(s)).unwrap_or_default()).unwrap_or_default();
+                    if copy_to_clipboard(&text) {
+                        with(|p| {
+                            p.copied = Some((id, Instant::now()));
+                            p.invalidate();
+                        });
+                        ui::wake();
+                    }
+                }
+                Some(Hot::NewPill) => {
+                    with(|p| {
+                        p.scroll = 0;
+                        p.unseen = false;
+                        p.invalidate();
+                    });
+                }
                 None => {}
             }
             LRESULT(0)
         }
+        WM_CAPTURECHANGED => {
+            with(|p| {
+                if p.drag.is_some() && lp.0 != hwnd.0 as isize {
+                    p.drag = None;
+                    // SAFETY: our own timer.
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_DRAG);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = lparam_point(lp);
+            let in_log = with(|p| p.card && p.to_content(x, y).is_some() && !p.log.entries.is_empty()).unwrap_or(false);
+            if in_log {
+                context_menu(x, y);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_GHOST => {
+            with(|p| p.update_click_through());
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_DRAG => {
+            with(|p| p.drag_scroll());
+            LRESULT(0)
+        }
         WM_SETCURSOR => {
             let (x, y) = client_cursor(hwnd);
-            let over = with(|p| p.hit(x, y).is_some()).unwrap_or(false);
-            if over {
-                // SAFETY: stock cursor.
-                unsafe {
-                    if let Ok(c) = LoadCursorW(None, IDC_HAND) {
-                        SetCursor(Some(c));
+            #[derive(PartialEq)]
+            enum C {
+                Hand,
+                Beam,
+                Arrow,
+                Default,
+            }
+            let c = with(|p| {
+                if p.hit(x, y).is_some() {
+                    return C::Hand;
+                }
+                if p.drag.is_some() {
+                    return C::Beam;
+                }
+                if let Some((cx, cy)) = p.to_content(x, y).filter(|_| p.card) {
+                    if p.link_at(cx, cy).is_some() {
+                        return C::Hand;
+                    }
+                    if p.cached().and_then(|l| l.over_text(cx, cy)).is_some() {
+                        return C::Beam;
                     }
                 }
-                return LRESULT(1);
-            }
-            // SAFETY: stock cursor for the rest of the popup (the EDIT sets its own I-beam).
+                if (lp.0 & 0xFFFF) as u32 == HTCLIENT { C::Arrow } else { C::Default }
+            })
+            .unwrap_or(C::Default);
+            let id = match c {
+                C::Hand => IDC_HAND,
+                C::Beam => IDC_IBEAM,
+                C::Arrow => IDC_ARROW,
+                // SAFETY: default handling (the EDIT sets its own I-beam).
+                C::Default => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+            };
+            // SAFETY: stock cursor.
             unsafe {
-                if (lp.0 & 0xFFFF) as u32 == 1 {
-                    if let Ok(c) = LoadCursorW(None, IDC_ARROW) {
-                        SetCursor(Some(c));
-                    }
-                    return LRESULT(1);
+                if let Ok(cur) = LoadCursorW(None, id) {
+                    SetCursor(Some(cur));
                 }
-                DefWindowProcW(hwnd, msg, wp, lp)
             }
+            LRESULT(1)
         }
         WM_MOUSEWHEEL => {
             let delta = ((wp.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
             with(|p| {
                 if p.card {
+                    p.ensure_layout();
                     p.scroll = (p.scroll + delta * p.px(48.0) / 120).clamp(0, p.scroll_max.get());
+                    if p.scroll == 0 {
+                        p.unseen = false;
+                    }
+                    if p.drag.is_some() {
+                        let (x, y) = client_cursor(p.hwnd);
+                        p.log_drag(x, y);
+                    }
                     p.invalidate();
                 }
             });
@@ -1595,10 +2423,24 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_DPICHANGED => {
             let dpi = (wp.0 & 0xFFFF) as u32;
+            // SAFETY: for WM_DPICHANGED, lParam points to the suggested window RECT.
+            let suggested = unsafe { *(lp.0 as *const RECT) };
             with(|p| {
                 if dpi != p.dpi {
                     p.apply_dpi(dpi);
-                    p.place(false);
+                    let (w, h) = p.size();
+                    p.layout_for(w, h);
+                    let mon = Monitor::of_point(suggested.left + w / 2, suggested.top + h / 2);
+                    p.mon = Some(mon);
+                    // Where Windows suggests, at our own size for that DPI, kept inside the monitor's work area.
+                    let wa = mon.work;
+                    let x = suggested.left.clamp(wa.x, (wa.x + wa.w - w).max(wa.x));
+                    let y = suggested.top.clamp(wa.y, (wa.y + wa.h - h).max(wa.y));
+                    // SAFETY: our own window.
+                    unsafe {
+                        let _ = SetWindowPos(p.hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+                    }
+                    p.invalidate();
                 }
             });
             LRESULT(0)
@@ -1618,11 +2460,21 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             with(|p| {
                 let mut rc = RECT::default();
                 // SAFETY: valid out-pointer, our own window.
-                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(p.hwnd, &mut rc) };
+                let _ = unsafe { GetWindowRect(p.hwnd, &mut rc) };
                 let mon = Monitor::of_point(rc.left + (rc.right - rc.left) / 2, rc.top + (rc.bottom - rc.top) / 2);
                 p.mon = Some(mon);
                 save_offset(p.card, (rc.left - mon.work.x, rc.top - mon.work.y));
             });
+            LRESULT(0)
+        }
+        WM_POPUP_RETRY => {
+            match wp.0 {
+                RETRY_HIDE => hide(false),
+                RETRY_HIDE_RESTORE => hide(true),
+                3 => open(lp.0 != 0, false),
+                4 => open(lp.0 != 0, true),
+                _ => {}
+            }
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -1666,13 +2518,34 @@ mod tests {
     }
 
     #[test]
-    fn log_prefixes() {
-        assert_eq!(classify("you: open mail"), (Kind::User, "open mail".into()));
-        assert_eq!(classify("foxy: On it."), (Kind::Foxy, "On it.".into()));
-        assert_eq!(classify("✓ Sent"), (Kind::Ok, "Sent".into()));
-        assert_eq!(classify("error: no window"), (Kind::Fail, "no window".into()));
-        assert_eq!(classify("? Send to 6 people"), (Kind::Ask, "Send to 6 people".into()));
-        assert_eq!(classify("· Clicking Send"), (Kind::Step, "Clicking Send".into()));
-        assert_eq!(classify("Opening Outlook"), (Kind::Step, "Opening Outlook".into()));
+    fn esc_never_stops_a_task_from_the_quick_bar() {
+        use EscAction::*;
+        assert_eq!(esc_action(true, true, true, true), CancelTake, "a take goes first");
+        assert_eq!(esc_action(false, true, true, true), ClearSelection);
+        assert_eq!(esc_action(false, false, true, true), Stop, "the full chat says 'Esc to stop'");
+        assert_eq!(esc_action(false, false, false, true), Close, "the quick bar only closes");
+        assert_eq!(esc_action(false, false, true, false), Close);
+    }
+
+    #[test]
+    fn the_quick_bar_closes_once_the_user_is_elsewhere() {
+        // (card, mic, foreground is ours, was active, foreground moved on since it opened)
+        assert!(bar_should_close(false, Mic::Off, false, true, false), "lost the foreground");
+        assert!(bar_should_close(false, Mic::Off, false, false, true), "never had it, and the user moved on");
+        assert!(!bar_should_close(false, Mic::Off, false, false, false), "never had it, user still where it opened");
+        assert!(!bar_should_close(false, Mic::Off, true, true, true), "it (or Settings) is in front");
+        assert!(!bar_should_close(false, Mic::Listening, false, true, true), "listening keeps it");
+        assert!(!bar_should_close(true, Mic::Off, false, true, true), "the full chat stays until closed");
+    }
+
+    #[test]
+    fn up_recalls_only_from_an_empty_input() {
+        assert!(browses_history(true, true, false, 0, 1), "Up in an empty input: the last request");
+        assert!(!browses_history(true, false, false, 0, 1), "a draft is never replaced");
+        assert!(browses_history(true, false, true, 0, 1), "already browsing: older");
+        assert!(!browses_history(true, false, true, 1, 3), "Up on a lower line moves the caret");
+        assert!(browses_history(false, false, true, 2, 3), "Down from the last line: newer");
+        assert!(!browses_history(false, true, false, 0, 1), "Down never starts browsing");
+        assert!(!browses_history(false, false, true, 0, 3), "Down on an upper line moves the caret");
     }
 }

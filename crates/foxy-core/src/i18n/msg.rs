@@ -24,7 +24,8 @@ pub const COUNT: usize = Msg::ALL.len();
 messages! {
     Settings, Cancel, Save, Stop, Retry, Back, Continue, Done, Change, Show, Hide, Model, Checking, Listening,
     Transcribing, Hold, Tap, DoubleTap, ChatCue, UntilClick, UntilRelease, UntilTap, ChatWorking, ChatReady,
-    ChatEmpty, Suggest1, Suggest2, Suggest3, Suggest4, OneMoment, CardTitle, Allow, Deny, CardHint, TrayClick,
+    ChatEmpty, Suggest1, Suggest2, Suggest3, Suggest4, Copy, CopyMessage, CopyAll, CopyLink, Copied, NewMessages,
+    OneMoment, CardTitle, Allow, Deny, CardHint, TrayClick,
     TrayTip, TrayVoice, TrayOpen, TraySettings, TrayQuit, HotkeyInvalid, HotkeyIsFoxys, HotkeyIsVoice, HotkeyTaken,
     HotkeyClashMain, HotkeyClashVoice, HotkeyNeedsModifier, HotkeyNeedsKey, HotkeyUnusable, HotkeyPress,
     HotkeyClickToSet, AppliesOnSave, SettingsTitle, TabVoice, TabGeneral, TestConnection, ChooseBrain,

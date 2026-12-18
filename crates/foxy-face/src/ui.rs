@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::{FaceCmd, FaceEvent, bubble, card, cursor, hotkey, onboarding, overlay, popup, settings, tray, win};
+use crate::{FaceCmd, FaceEvent, bubble, card, cursor, guard, hotkey, onboarding, overlay, popup, settings, tray, win};
 
 /// Posted to the main window when a command is waiting in the channel.
 pub const WM_FACE_CMD: u32 = WM_APP + 1;
@@ -27,6 +27,9 @@ pub const WM_FACE_TRAY: u32 = WM_APP + 2;
 const TIMER_ANIM: usize = 1;
 pub const TIMER_HOTKEY: usize = 2;
 pub const TIMER_VOICE_KEY: usize = 3;
+/// The window watchdog ([`guard::tick`]).
+const TIMER_GUARD: usize = 4;
+const GUARD_MS: u32 = 250;
 /// ~60 fps; Windows rounds timers to its tick anyway, and frames are computed from elapsed time.
 const FRAME_MS: u32 = 15;
 
@@ -149,6 +152,8 @@ fn setup() -> anyhow::Result<HWND> {
     onboarding::init()?;
     hotkey::register_all(hwnd);
     tray::init(hwnd);
+    // SAFETY: timer on our own window, for as long as it lives.
+    unsafe { SetTimer(Some(hwnd), TIMER_GUARD, GUARD_MS, None) };
     Ok(hwnd)
 }
 
@@ -181,6 +186,7 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::Approve { id, text } => card::ask(id, &text),
         FaceCmd::CancelApproval(id) => card::cancel(id),
         FaceCmd::ShowPopup => popup::show(false),
+        FaceCmd::ShowChat => popup::show_card(),
         FaceCmd::HidePopup => popup::hide(false),
         FaceCmd::Mic(m) => mic(m),
         FaceCmd::MicNote(note) => popup::set_note(&note),
@@ -298,7 +304,8 @@ fn tick() {
     sync_anchor();
     let b = bubble::tick(now);
     let c = popup::tick();
-    if !a && !b && !c {
+    let d = guard::repay();
+    if !a && !b && !c && !d {
         ANIMATING.with(|x| x.set(false));
         // SAFETY: our own timer.
         let _ = unsafe { KillTimer(Some(main_hwnd()), TIMER_ANIM) };
@@ -313,6 +320,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_TIMER if wp.0 == TIMER_ANIM => {
             tick();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_GUARD => {
+            guard::tick();
+            popup::watch();
             LRESULT(0)
         }
         WM_TIMER if wp.0 == TIMER_HOTKEY => {

@@ -34,6 +34,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (Suggest2, "Open Kladblok en schrijf een korte takenlijst"),
     (Suggest3, "Zet Nachtlampje aan"),
     (Suggest4, "Open YouTube in mijn browser"),
+    (Copy, "Kopiëren"),
+    (CopyMessage, "Bericht kopiëren"),
+    (CopyAll, "Alles kopiëren"),
+    (CopyLink, "Link kopiëren"),
+    (Copied, "Gekopieerd"),
+    (NewMessages, "Nieuwe berichten"),
     // --- Fox bubble and approval card ----------------------------------------------------------------------------
     (OneMoment, "Eén moment…"),
     (CardTitle, "Foxy vraagt je akkoord"),

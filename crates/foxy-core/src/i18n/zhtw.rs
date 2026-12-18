@@ -34,6 +34,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (Suggest2, "開啟記事本，寫一份簡短的待辦清單"),
     (Suggest3, "開啟夜燈"),
     (Suggest4, "在瀏覽器中開啟 YouTube"),
+    (Copy, "複製"),
+    (CopyMessage, "複製訊息"),
+    (CopyAll, "全部複製"),
+    (CopyLink, "複製連結"),
+    (Copied, "已複製"),
+    (NewMessages, "新訊息"),
     // --- Fox bubble and approval card ----------------------------------------------------------------------------
     (OneMoment, "請稍候…"),
     (CardTitle, "Foxy 需要你的同意"),

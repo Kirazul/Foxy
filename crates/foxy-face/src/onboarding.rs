@@ -81,6 +81,7 @@ fn with<R>(f: impl FnOnce(&mut Window) -> R) -> Option<R> {
 
 pub fn init() -> anyhow::Result<()> {
     let c = Chrome::new("FoxyFaceWelcome", t(Msg::WelcomeTitle), Some(welcome_proc), &PASSWORDS, &COLORS)?;
+    crate::guard::register(c.hwnd, "welcome window", crate::guard::Kind::Painted, || with(|w| w.visible), hide);
     STATE.with(|s| {
         *s.borrow_mut() = Some(Window {
             c,
@@ -481,11 +482,12 @@ unsafe extern "system" fn welcome_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
             // SAFETY: standard paint cycle on our own window.
             let dc = unsafe { windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps) };
-            with(|w| w.c.paint(dc, &w.items, w.hover, w.pressed, w.c.focused(), &w.images));
+            let done = with(|w| w.c.paint(dc, &w.items, w.hover, w.pressed, w.c.focused(), &w.images)).unwrap_or(false);
             // SAFETY: matches BeginPaint.
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
             }
+            crate::guard::report_paint(hwnd, done);
             LRESULT(0)
         }
         WM_NCHITTEST => {

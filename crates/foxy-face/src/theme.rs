@@ -16,6 +16,8 @@ pub struct Theme {
     pub text: u32,
     pub secondary: u32,
     pub muted: u32,
+    /// Selected text's background (Foxy orange, softened for the surface).
+    pub selection: u32,
 }
 
 /// Foxy orange.
@@ -35,6 +37,7 @@ pub const DARK: Theme = Theme {
     text: 0xFAF9F5,
     secondary: 0xC2C0B6,
     muted: 0x8F8D86,
+    selection: 0x6A4526,
 };
 
 pub const LIGHT: Theme = Theme {
@@ -45,6 +48,7 @@ pub const LIGHT: Theme = Theme {
     text: 0x141413,
     secondary: 0x5E5D59,
     muted: 0x8F8D86,
+    selection: 0xFCD9B4,
 };
 
 /// The bubble next to Foxy is always light.

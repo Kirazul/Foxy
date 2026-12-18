@@ -17,11 +17,14 @@ mod anim;
 mod assets;
 mod bubble;
 mod card;
+mod chatlog;
 mod comp;
 mod connect;
 mod cursor;
 mod edge;
 mod gfx;
+#[doc(hidden)]
+pub mod guard;
 mod hotkey;
 mod onboarding;
 mod overlay;
@@ -64,7 +67,10 @@ pub enum FaceCmd {
     /// Withdraw approval request `id` without an answer (no [`FaceEvent`] is sent): its card is hidden if on
     /// screen (the next waiting request then shows), or dropped if still waiting. Unknown ids are ignored.
     CancelApproval(u64),
+    /// Open the quick bar (or keep the full chat if it is open) and focus its input.
     ShowPopup,
+    /// Open the full chat and focus its input.
+    ShowChat,
     HidePopup,
     /// What the microphone is doing: the chat's mic button and status follow it. Answers every
     /// [`FaceEvent::VoiceStart`] and [`FaceEvent::VoiceStop`] (with [`Mic::Off`] when nothing was started).
@@ -224,6 +230,13 @@ impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secret([redacted])")
     }
+}
+
+/// For demos and tests run from a background shell: never inject the Alt tap that unlocks the foreground (it
+/// would reach the window the user is in). Foxy's windows may then open without the keyboard focus.
+#[doc(hidden)]
+pub fn no_input_injection() {
+    win::NO_INJECT.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Open a web page in the user's browser. Only `https://` pages (and `http://` on this PC) are opened.

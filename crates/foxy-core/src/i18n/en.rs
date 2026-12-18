@@ -36,6 +36,13 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (Suggest2, "Open Notepad and write a short to-do list"),
     (Suggest3, "Turn on night light"),
     (Suggest4, "Open YouTube in my browser"),
+    // Copying from the conversation: its right-click menu, the copy button's feedback, the scroll pill.
+    (Copy, "Copy"),
+    (CopyMessage, "Copy message"),
+    (CopyAll, "Copy all"),
+    (CopyLink, "Copy link"),
+    (Copied, "Copied"),
+    (NewMessages, "New messages"),
     // --- Fox bubble and approval card ----------------------------------------------------------------------------
     (OneMoment, "One moment…"),
     (CardTitle, "Foxy needs your OK"),

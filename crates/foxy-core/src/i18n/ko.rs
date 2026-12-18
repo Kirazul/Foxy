@@ -34,6 +34,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (Suggest2, "메모장 열고 짧은 할 일 목록 써 줘"),
     (Suggest3, "야간 모드 켜 줘"),
     (Suggest4, "브라우저에서 YouTube 열어 줘"),
+    (Copy, "복사"),
+    (CopyMessage, "메시지 복사"),
+    (CopyAll, "모두 복사"),
+    (CopyLink, "링크 복사"),
+    (Copied, "복사됨"),
+    (NewMessages, "새 메시지"),
     // --- Fox bubble and approval card ----------------------------------------------------------------------------
     (OneMoment, "잠시만요…"),
     (CardTitle, "Foxy가 승인을 요청해요"),
