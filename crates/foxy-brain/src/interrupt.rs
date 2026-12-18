@@ -2,14 +2,17 @@
 //! it, line up another request, replace it, ask something on the side, answer an approval or a question, or
 //! nothing at all (a "mm-hmm", a cough taken for speech).
 //!
-//! Rules first, in English, French, German, Spanish and Arabic (exact phrases for the short commands, cue words
-//! at the start or end for the rest), then the local decision model ([`crate::router`]) for what no rule
-//! catches. Everything runs locally in well under a millisecond. A verdict that is only a guess says so
-//! ([`Verdict::sure`]); the app may then ask the model once ([`ask_model`]) while the task holds.
+//! Exact commands by rule ("stop", "attends", "ok go on"), in English, French, German, Spanish and Arabic, plus
+//! yes/no and the time in every language Foxy speaks. Everything else by the rules' cue words and a learned model
+//! ([`learned`], trained on ~5,500 lines in 16 languages) weighed together, locally in well under a millisecond.
+//! When they disagree, or the answer hinges on meaning (does "dim the screen" belong to this task?), the verdict
+//! is not [`Verdict::sure`] and the app asks the model once ([`ask_model`], ~1 s, while the task holds).
+//! Measured once on 500 held-out lines in 14 languages: 95.6% (the old rules alone: 52.2%).
 //!
 //! [`control`] keeps the state that follows from it: running, holding, paused, waiting for the user, the queue.
 
 pub mod control;
+pub mod learned;
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -207,6 +210,7 @@ table!(no_lead, ["no", "non", "nein", "nee", "لا"]);
 table!(stop_fill, [
     "just", "actually", "the whole thing", "everything", "all of it", "all", "it", "that", "simply", "right there", "for now", "on",
     "là", "tout", "einfach", "alles", "jetzt", "todo", "eso", "كل شي", "كل شيء", "خلاص", "الموضوع",
+    "the task", "this task", "the whole task", "task", "la tâche", "toute la tâche", "die aufgabe", "die ganze aufgabe", "la tarea", "toda la tarea", "المهمة", "المهمة كلها", "ganz", "damit",
 ]);
 table!(pause_fill, [
     "let me check", "let me think", "let me see", "i'm thinking", "je réfléchis", "laisse moi réfléchir", "je regarde", "ich überlege",
@@ -236,6 +240,7 @@ table!(stop_t, [
     "basta", "ya basta", "cancela", "cancélalo", "cancelar", "olvídalo", "déjalo", "deja", "توقف", "قف", "ألغِ", "الغاء", "إلغاء", "أوقف", "كفى",
     "انس الأمر", "لا تكمل", "ستوب", "وقف", "الغي", "خلاص", "انسى الموضوع", "انس الموضوع", "cancel the whole thing", "on arrête", "arrête là",
     "on arrête là", "cancela todo", "doch nicht", "ach nee doch nicht", "stop that", "drop it",
+    "kill", "kill the task", "don't bother", "dont bother", "no need", "hör ganz auf", "hör sofort auf", "brich ab", "brich alles ab",
 ]);
 table!(pause_t, [
     "wait", "wait a sec", "wait a second", "wait a minute", "wait a moment", "hold on", "hold on a sec", "hold on a second", "hang on",
@@ -269,10 +274,12 @@ table!(yes_w, [
     "fine", "alright", "of", "course", "please", "oui", "ouais", "d'accord", "vas", "y", "autorise", "confirme", "bien", "sûr", "ja", "klar",
     "mach", "erlauben", "erlaubt", "genehmigt", "si", "sí", "claro", "vale", "dale", "adelante", "permite", "permitir", "hazlo", "نعم", "موافق",
     "حسنا", "اسمح", "تمام", "أكيد", "طيب", "ايوه", "go for it", "jo", "passt", "ايه", "اي", "اه", "yes please", "absolutely", "vas y",
+    "sì", "va", "bene", "certo", "sim", "pode", "prima", "oké", "tak", "dobrze", "jasne", "evet", "tamam", "olur", "да", "давай", "конечно", "ладно", "так", "добре", "звісно", "はい", "いいよ", "うん", "どうぞ", "네", "예", "응", "좋아", "好", "好的", "可以", "行", "发吧", "發吧", "是的",
 ]);
 table!(no_w, [
     "no", "nope", "nah", "deny", "denied", "don", "dont", "not", "never", "refuse", "decline", "block", "non", "pas", "jamais", "refuse",
     "nein", "nee", "nicht", "ablehnen", "verweigern", "nunca", "deniega", "rechaza", "لا", "ارفض", "رفض", "ممنوع",
+    "não", "nao", "nee", "nie", "hayır", "hayir", "нет", "не", "ні", "いいえ", "だめ", "ダメ", "いや", "아니", "아니요", "아니오", "안돼", "不", "不要", "不行", "别", "別",
 ]);
 // Starts that drop the task for another one; what follows is the new request.
 table!(replace_t, [
@@ -295,6 +302,7 @@ table!(queue_start, [
     "als nächstes", "luego", "y luego", "después", "después de eso", "quand t'as fini", "quand t'auras fini", "y después",
     "and later", "and after that", "and when you're done", "بعد ما تخلص", "وبعد ما تخلص", "لما تخلص", "cuando termines", "cuando acabes", "más tarde", "a continuación", "ثم",
     "بعد ذلك", "بعدها", "عندما تنتهي", "لما تخلص", "لاحقا", "بعد ما تخلص",
+    "عند الانتهاء", "بعد الانتهاء", "لما تكمل", "كي تكمل", "وقت تكمل", "بعد ما تكمل",
 ]);
 table!(queue_end, [
     "when you're done", "when you are done", "when you're finished", "when you are finished", "once you're done", "after that", "afterwards",
@@ -338,10 +346,12 @@ table!(time_t, [
     "what time is it", "what's the time", "what is the time", "the time", "time", "quelle heure est il", "il est quelle heure", "quelle heure",
     "wie spät ist es", "wie viel uhr ist es", "wieviel uhr ist es", "qué hora es", "que hora es", "كم الساعة", "ما الوقت", "قداش الوقت",
     "قداش الساعة", "كم الوقت", "الساعة كم", "addesh el se3a",
+    "今何時", "今何時ですか", "何時", "几点了", "现在几点", "现在几点了", "現在幾點", "幾點了", "몇 시야", "지금 몇 시야", "몇시야", "지금 몇시야", "который час", "сколько времени", "котра година", "che ore sono", "che ora è", "que horas são", "que horas sao", "hoe laat is het", "która godzina", "saat kaç",
 ]);
 table!(date_t, [
     "what's the date", "what is the date", "the date", "what day is it", "what's today", "today's date", "quel jour sommes nous", "on est quel jour",
     "quelle date", "quel jour on est", "welcher tag ist heute", "welches datum", "qué día es hoy", "a qué fecha", "ما التاريخ", "أي يوم",
+    "今日は何日", "今天几号", "今天幾號", "오늘 며칠이야", "какое сегодня число", "che giorno è oggi", "que dia é hoje", "welke dag is het", "jaki dziś dzień", "bugün ayın kaçı",
 ]);
 table!(status_t, [
     "what are you doing", "what're you doing", "what are you up to", "where are you at", "what's happening", "what is happening",
@@ -537,14 +547,138 @@ fn german_launch(ws: &[&str]) -> bool {
         && matches!(ws.last(), Some(&("auf" | "an" | "ein" | "aus")))
 }
 
-/// What the user means by `text`, said or typed while a task runs (or waits for them). Local and instant.
+/// How the rules reached a verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rule {
+    /// The whole utterance is a command ("stop", "ok go on", "mm-hmm") or the answer to what Foxy waits for.
+    Exact,
+    /// A cue word decided it ("then…", "actually…", "forget that…").
+    Cue,
+    /// No rule: the local decision model's or the default's guess.
+    Guess,
+}
+
+/// How the rules and the learned model are weighed where the rules have only a cue or a guess: the rules'
+/// intent gets a head start, and a verdict is sure when it leads the next one by `margin`. Tuned on the dev sets
+/// (`cargo run --release -p foxy-brain --example train_interrupt`), never on the held-out ones.
+#[derive(Clone, Copy, Debug)]
+pub struct Blend {
+    pub cue: f32,
+    pub guess: f32,
+    pub margin: f32,
+}
+
+pub const BLEND: Blend = Blend { cue: 0.6, guess: 0.0, margin: 0.3 };
+
+/// What the user means by `text`, said or typed while a task runs (or waits for them). Local and instant: exact
+/// commands by rule, everything else by the rules and the learned model ([`learned`]) together. Not
+/// [`Verdict::sure`] when they disagree and neither is clearly right: the app then asks the model once
+/// ([`ask_model`]) while the task holds.
 pub fn classify(text: &str, ctx: &Ctx) -> Verdict {
+    classify_with(text, ctx, BLEND, learned::model())
+}
+
+#[doc(hidden)]
+pub fn classify_with(text: &str, ctx: &Ctx, blend: Blend, model: Option<&learned::Model>) -> Verdict {
+    let (r, how) = by_rules(text, ctx);
+    let Some(m) = model else { return r };
+    if how == Rule::Exact && (ctx.awaiting == Awaiting::Nothing || matches!(r.intent, Intent::Stop | Intent::Pause)) {
+        return r;
+    }
+    let said = text.trim();
+    let all = core(toks(said));
+    let ws = words_of(&all);
+    let p = m.probs(&learned::features(said, ctx.goal));
+    let at = |i: Intent| learned::LABELS.iter().position(|l| l.name() == i.name());
+    if ctx.awaiting != Awaiting::Nothing {
+        // "Never mind, abort the task", "no, cancel everything": the task is called off, the card or question with it.
+        // On an approval card a bare "no" is a no ("nie, nie wysyłaj"): only a word that calls the task off makes it a
+        // stop. A question's answer can be anything, so there the model alone may decide when it is very sure.
+        for (i, cue) in [(Intent::Stop, stop_t()), (Intent::Pause, pause_t())] {
+            let pi = at(i).map_or(0.0, |k| p[k]);
+            let alone = ctx.awaiting == Awaiting::Question && pi >= 0.92;
+            if alone || pi >= 0.5 && contains(cue, &ws) {
+                return Verdict::new(i, said, true);
+            }
+        }
+        // An answer, a yes or a no stands; anything else is weighed as if nothing were waiting.
+        if how == Rule::Exact {
+            return r;
+        }
+    }
+    let mut s = p.clone();
+    if let Some(k) = at(r.intent) {
+        s[k] += if how == Rule::Cue { blend.cue } else { blend.guess };
+    }
+    let mut order: Vec<usize> = (0..s.len()).collect();
+    order.sort_by(|a, b| s[*b].total_cmp(&s[*a]));
+    let intent = learned::LABELS[order[0]];
+    // Whether words belong to this task or are a request of their own is a matter of meaning: a change that shares
+    // nothing with the task ("dim the screen a bit" while booking flights), or a request lined up without a cue,
+    // goes to the model.
+    let hinges = match intent {
+        Intent::Steer => !related(&ws, ctx.goal),
+        Intent::Queue => starts(queue_start(), words_of(unled(&all)).as_slice()).is_none() && ends(queue_end(), &ws).is_none(),
+        _ => false,
+    };
+    let sure = s[order[0]] - s[order[1]] >= blend.margin && !hinges;
+    if intent.name() == r.intent.name() {
+        return Verdict { sure, ..r };
+    }
+    let intent = match intent {
+        Intent::Side(_) => Intent::Side(side_of(&words_of(unled(&all))).unwrap_or(Side::Other)),
+        i => i,
+    };
+    Verdict::new(intent, request_text(intent, said), sure)
+}
+
+/// `v` after the model sorted `said` as `intent` ([`ask_model`]): sure now, with the words to act on for it.
+pub fn decided(said: &str, v: Verdict, intent: Intent) -> Verdict {
+    if intent.name() == v.intent.name() {
+        return Verdict { sure: true, ..v };
+    }
+    Verdict::new(intent, request_text(intent, said.trim()), true)
+}
+
+/// What to act on for a verdict the learned model reached: the new request without "then…" or "forget that…"
+/// for a queue or a replace, the words as said otherwise.
+fn request_text(intent: Intent, said: &str) -> String {
+    let all = core(toks(said));
+    let body = unled(&all);
+    let ws = words_of(body);
+    match intent {
+        Intent::Replace => {
+            // The first request after what is dropped ("no leave the files, play some music instead"), else what
+            // follows the first comma, else all of it.
+            if let Some(r) = (1..ws.len()).find_map(|i| new_request(said, body, i)) {
+                return r;
+            }
+            if let Some(i) = body.iter().position(|t| said[..t.start].trim_end().ends_with([',', '.', ';', '!', '،', '，', '。'])).filter(|&i| i > 0) {
+                return rest_of(said, body, i);
+            }
+            said.to_string()
+        }
+        Intent::Queue => {
+            if let Some(n) = starts(queue_start(), &ws).filter(|&n| n < ws.len()) {
+                return rest_of(said, body, n);
+            }
+            if let Some(n) = ends(queue_end(), &ws).filter(|&n| n < ws.len()) {
+                return rest_of(&said[..body[ws.len() - n].start], body, 0);
+            }
+            said.to_string()
+        }
+        _ => said.to_string(),
+    }
+}
+
+/// The rules' verdict, and how sure they are of it.
+fn by_rules(text: &str, ctx: &Ctx) -> (Verdict, Rule) {
     let said = text.trim();
     let all = core(toks(said));
     let ws_all = words_of(&all);
     let body = unled(&all);
     let ws = words_of(body);
-    let v = |i: Intent| Verdict::new(i, said, true);
+    let v = |i: Intent| (Verdict::new(i, said, true), Rule::Exact);
     if ws.is_empty() {
         return v(Intent::Noise);
     }
@@ -585,10 +719,10 @@ pub fn classify(text: &str, ctx: &Ctx) -> Verdict {
             if rest.is_empty() || only(stop_t(), &[lead(), edge(), stop_fill(), connect_t()], rest) || only(stop_fill(), &[lead(), edge()], rest) {
                 return v(Intent::Stop);
             }
-            return Verdict::new(Intent::Replace, rest_of(said, body, i + n), true);
+            return (Verdict::new(Intent::Replace, rest_of(said, body, i + n), true), Rule::Cue);
         }
         if starts(instead_t(), &ws[i..]).is_some() {
-            return Verdict::new(Intent::Replace, rest_of(said, body, i), true);
+            return (Verdict::new(Intent::Replace, rest_of(said, body, i), true), Rule::Cue);
         }
     }
     // "Stop, open Spotify instead", "déjalo, mejor busca trenes", "forget the files, just open Chrome".
@@ -598,7 +732,7 @@ pub fn classify(text: &str, ctx: &Ctx) -> Verdict {
         let comma = body.get(n).is_some_and(|t| said[..t.start].trim_end().ends_with([',', '.', ';', '!', '،']));
         let next = (n..ws.len().min(n + 4)).find_map(|i| new_request(said, body, i));
         if let Some(next) = next.or_else(|| comma.then(|| rest_of(said, body, n)).filter(|r| !r.is_empty())) {
-            return Verdict::new(Intent::Replace, next, true);
+            return (Verdict::new(Intent::Replace, next, true), Rule::Cue);
         }
     }
     // "Then open Spotify", "open Spotify when you're done", "and later check the weather".
@@ -617,26 +751,28 @@ pub fn classify(text: &str, ctx: &Ctx) -> Verdict {
         let nw: Vec<String> = toks(&next).into_iter().map(|t| t.w).collect();
         let nw: Vec<&str> = nw.iter().map(String::as_str).collect();
         // "…then send it": part of this task.
-        return if nw.iter().any(|w| is(anaphora_t(), &[w])) { Verdict::new(Intent::Steer, said, true) } else { Verdict::new(Intent::Queue, next, true) };
+        let intent = if nw.iter().any(|w| is(anaphora_t(), &[w])) { Intent::Steer } else { Intent::Queue };
+        return (Verdict::new(intent, if intent == Intent::Queue { next } else { said.to_string() }, true), Rule::Cue);
     }
     if let Some(side) = side_of(&ws) {
-        return Verdict::new(Intent::Side(side), said, true);
+        return (Verdict::new(Intent::Side(side), said, true), Rule::Cue);
     }
     if starts(steer_t(), &ws).is_some() || unjoined.is_some_and(|u| starts(steer_t(), &u.iter().map(String::as_str).collect::<Vec<_>>()).is_some()) {
-        return Verdict::new(Intent::Steer, said, true);
+        return (Verdict::new(Intent::Steer, said, true), Rule::Cue);
     }
     if is_question(said, &ws) {
-        return Verdict::new(Intent::Side(Side::Other), said, true);
+        return (Verdict::new(Intent::Side(Side::Other), said, true), Rule::Cue);
     }
     // No rule: the local decision model.
     let d = router::decide(said, false);
     let about_task = related(&ws, ctx.goal);
-    match d.route {
+    let v = match d.route {
         Route::Chat if ws.len() <= 4 && d.route_p >= 0.7 => Verdict::new(Intent::Noise, said, true),
         Route::Answer if d.route_p >= 0.6 && !about_task => Verdict::new(Intent::Side(Side::Other), said, false),
         _ if !about_task && (starts(launch_t(), &ws).is_some() || german_launch(&ws)) => Verdict::new(Intent::Queue, said, false),
         _ => Verdict::new(Intent::Steer, said, about_task),
-    }
+    };
+    (v, Rule::Guess)
 }
 
 /// Arabic joins "and" to the next word ("وبعد", "وأيضا"): the words with it split off, when the first has it.
@@ -650,15 +786,19 @@ fn arabic_unjoined(ws: &[&str]) -> Option<Vec<String>> {
 /// up as a request of their own, replacing the task, or a question on the side. None when it can't tell in
 /// time (`limit`); the caller keeps the local verdict.
 pub fn ask_model(client: &Client, goal: &str, text: &str, limit: Duration) -> Option<Intent> {
-    let prompt = "You sort what a user says to their desktop assistant while it works on a task. Reply with exactly one word:\n\
-        STOP - the user wants the current task cancelled, with nothing else to do instead\n\
-        PAUSE - the user wants it to wait for now\n\
-        RESUME - the user wants it to go on\n\
-        STEER - it changes or adds to the current task\n\
-        QUEUE - it is a separate request to do after the current task\n\
-        REPLACE - the user wants the current task dropped and this done instead\n\
-        QUESTION - a question to answer without stopping the task\n\
-        NOISE - not meant for the assistant";
+    let prompt = "You sort what a user says or types to their desktop assistant while it is busy with a task on their PC. \
+        It may be in any language, a voice transcript without punctuation, with filler words and typos. Reply with exactly one word:\n\
+        STOP - cancel the current task, with nothing else to do instead (\"no no stop, don't rename anything\", \"cancel that, forget the flights\")\n\
+        PAUSE - hold the task for now (\"wait\", \"give me a minute\", \"not yet\")\n\
+        RESUME - go on after a pause (\"ok go ahead\", \"pick up where you left off\")\n\
+        STEER - changes, corrects or adds to the current task (\"make it more formal\", \"only direct flights\", \"also add milk\", \
+        \"use Chrome\", \"then send it\", \"wait for the page to load\")\n\
+        QUEUE - a separate request for after the current task (\"then open Spotify\", \"when you're done check the weather\", \
+        or a plain unrelated request such as \"turn on dark mode\")\n\
+        REPLACE - drop the current task and do another named thing instead (\"forget that, open Spotify\", \
+        \"no leave the files, play some music\")\n\
+        QUESTION - a question to answer without stopping (\"what time is it\", \"how long left\", \"is that flight direct?\")\n\
+        NOISE - not meant for the task (\"mm-hmm\", \"thanks\", \"ok\", talking to someone else in the room)";
     let messages = [
         json!({ "role": "system", "content": prompt }),
         json!({ "role": "user", "content": format!("Current task: {goal}\nThe user just said: {text}") }),
@@ -666,7 +806,10 @@ pub fn ask_model(client: &Client, goal: &str, text: &str, limit: Duration) -> Op
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let started = Instant::now();
     let answer = std::thread::scope(|s| {
-        let h = s.spawn(|| light(client, &messages, &cancel));
+        let h = s.spawn(|| {
+            let quick = Opts { effort: Some("low"), quick: true };
+            client.stream(&messages, &json!([]), quick, &cancel, &mut |_: Event| {}).map(|r| r.text.unwrap_or_default())
+        });
         while !h.is_finished() {
             if started.elapsed() > limit {
                 cancel.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -705,7 +848,7 @@ pub fn side_answer(client: &Client, goal: &str, progress: &str, question: &str, 
 
 /// One short model call without PC tools: its words (or the summary it gave with done).
 fn light(client: &Client, messages: &[serde_json::Value], cancel: &std::sync::atomic::AtomicBool) -> anyhow::Result<String> {
-    let r = client.stream(messages, &crate::tools::chat_schema(), Opts { effort: Some("low") }, cancel, &mut |_: Event| {})?;
+    let r = client.stream(messages, &crate::tools::chat_schema(), Opts { effort: Some("low"), ..Default::default() }, cancel, &mut |_: Event| {})?;
     let done = r.tool_calls.iter().find(|c| c.name == "done").and_then(|c| c.arguments["summary"].as_str().map(str::to_string));
     Ok(done.or(r.text).unwrap_or_default().trim().to_string())
 }

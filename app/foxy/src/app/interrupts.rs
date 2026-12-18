@@ -158,7 +158,7 @@ fn note(face: &Face, n: &Note) {
 }
 
 /// What the user said or typed while a task runs: classified (instantly, on this PC), then applied. When the
-/// rules can only guess between changing the task and lining a request up, the model decides with one small
+/// rules and the learned model are unsure (they disagree, or neither leads), the model decides with one small
 /// call while the task holds (at most [`ASK_MODEL_MAX`]).
 pub(super) fn interject(face: &Face, shared: &Arc<Shared>, text: &str, source: Source) {
     face.send(FaceCmd::Log(format!("you: {text}")));
@@ -166,7 +166,6 @@ pub(super) fn interject(face: &Face, shared: &Arc<Shared>, text: &str, source: S
     let v = interrupt::classify(text, &Ctx { goal: &goal, awaiting });
     if !v.sure
         && awaiting == Awaiting::Nothing
-        && matches!(v.intent, Intent::Steer | Intent::Queue)
         && let Some(cfg) = config::model()
     {
         shared.control.with(|s| s.hold(HoldBy::Hotkey, Instant::now()));
@@ -174,11 +173,14 @@ pub(super) fn interject(face: &Face, shared: &Arc<Shared>, text: &str, source: S
         let (face, shared, text) = (face.clone(), shared.clone(), text.to_string());
         std::thread::spawn(move || {
             let decided = interrupt::ask_model(&Client::new(cfg), &goal, &text, ASK_MODEL_MAX);
-            let intent = decided.unwrap_or(v.intent);
             if std::env::var_os("FOXY_DEBUG").is_some() {
-                face.send(FaceCmd::Log(format!("· interjection: {} by the rules, {:?} by the model", v.intent.name(), decided.map(Intent::name))));
+                face.send(FaceCmd::Log(format!("· interjection: {} locally, {:?} by the model", v.intent.name(), decided.map(Intent::name))));
             }
-            heard(&face, &shared, &Verdict { intent, ..v }, source);
+            let v = match decided {
+                Some(i) => interrupt::decided(&text, v, i),
+                None => v,
+            };
+            heard(&face, &shared, &v, source);
         });
         return;
     }

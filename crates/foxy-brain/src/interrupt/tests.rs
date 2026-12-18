@@ -1,13 +1,5 @@
 use super::*;
 
-const GOALS: &[(&str, &str)] = &[
-    ("g1", "write an email to Sarah about the meeting"),
-    ("g2", "open Notepad and write a shopping list"),
-    ("g3", "find cheap flights to Paris"),
-    ("g4", "rename the files in Downloads"),
-    ("g5", "make the title bold in Word"),
-];
-
 struct Case {
     awaiting: Awaiting,
     goal: &'static str,
@@ -26,7 +18,7 @@ fn cases(tsv: &str) -> Vec<Case> {
                 "question" => Awaiting::Question,
                 _ => Awaiting::Nothing,
             };
-            let goal = GOALS.iter().find(|(k, _)| *k == f[1]).expect("goal").1;
+            let goal = learned::goal(f[1]).expect("goal");
             Case { awaiting, goal, text: f[2].to_string(), expected: f[3].to_string() }
         })
         .collect()
@@ -101,7 +93,12 @@ fn rule_verdicts_are_sure_and_guesses_say_so() {
     let run = Ctx { goal: "write an email to Sarah", awaiting: Awaiting::Nothing };
     assert!(classify("stop", &run).sure);
     assert!(classify("actually make it shorter", &run).sure);
-    assert!(!classify("open the calculator", &run).sure, "an unrelated request: queue is a guess");
+    // No cue word, but the learned model knows an unrelated request when it sees one.
+    let v = classify("open the calculator", &run);
+    assert_eq!(v.intent, Intent::Queue);
+    // The rules guess (no cue), the model has the last word: sure only when it clearly leads.
+    let (r, how) = by_rules("open the calculator", &run);
+    assert_eq!((r.intent, how), (Intent::Queue, Rule::Guess));
 }
 
 #[test]
@@ -129,13 +126,56 @@ fn an_independently_written_blind_set_stays_accurate() {
     assert!(acc >= 0.8, "external blind accuracy {:.1}%", 100.0 * acc);
 }
 
-/// Written by someone who never saw the rules, and measured once, after the rules were done: never tuned on.
-/// The number is the honest one; the floor only catches a regression.
+/// The first held-out set (79% for the rules alone). It was measured once, then used to weigh the rules against
+/// the learned model, so it is a dev set now; the honest number comes from the second one below.
 #[test]
-fn heldout_accuracy_is_reported() {
+fn the_first_heldout_set_stays_accurate() {
     let (ok, n, misses) = score(include_str!("../../data/interrupt_heldout.tsv"));
     let acc = ok as f64 / n as f64;
-    println!("interjections (held out, never tuned on): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
+    println!("interjections (first held-out, now dev): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
     assert!(n >= 200);
-    assert!(acc >= 0.75, "held-out accuracy {:.1}%", 100.0 * acc);
+    assert!(acc >= 0.95, "accuracy {:.1}%", 100.0 * acc);
+}
+
+#[test]
+fn the_learned_model_ships_and_beats_the_rules() {
+    assert!(learned::model().is_some(), "interrupt.bin is missing or stale");
+    let tsv = include_str!("../../data/interrupt_heldout.tsv");
+    let rules: usize = cases(tsv).iter().filter(|c| by_rules(&c.text, &Ctx { goal: c.goal, awaiting: c.awaiting }).0.intent.name() == c.expected).count();
+    let (both, _, _) = score(tsv);
+    assert!(both > rules, "rules {rules}, with the model {both}");
+}
+
+#[test]
+fn a_waiting_card_or_question_does_not_swallow_a_stop() {
+    let ask = Ctx { goal: "write an email to Sarah", awaiting: Awaiting::Question };
+    assert_eq!(classify("never mind abort the task", &ask).intent, Intent::Stop);
+    assert_eq!(classify("the one from work", &ask).intent, Intent::Answer);
+    let card = Ctx { goal: "rename the files in Downloads", awaiting: Awaiting::Approval };
+    assert_eq!(classify("no cancel everything", &card).intent, Intent::Stop);
+    assert_eq!(classify("no", &card).intent, Intent::No);
+    assert_eq!(classify("yes go ahead", &card).intent, Intent::Yes);
+}
+
+#[test]
+fn what_the_model_decides_comes_with_the_words_to_act_on() {
+    let said = "no leave the files, play some music instead";
+    let v = Verdict::new(Intent::Steer, said, false);
+    let d = decided(said, v.clone(), Intent::Replace);
+    assert_eq!((d.intent, d.text.as_str(), d.sure), (Intent::Replace, "play some music", true));
+    assert_eq!(decided(said, v, Intent::Steer), Verdict::new(Intent::Steer, said, true));
+    let said = "then open Spotify";
+    assert_eq!(decided(said, Verdict::new(Intent::Steer, said, false), Intent::Queue).text, "open Spotify");
+}
+
+/// The third held-out set: 500 lines in 14 languages, written from the label definitions only and measured once,
+/// after the second round was frozen (rules alone 52.2%, rules and learned model 89.8%, with the model asked where
+/// they are unsure 95.6%; the model alone on every line 94.7%). Never tuned on: the floor only catches a regression.
+#[test]
+fn the_third_heldout_set_is_reported() {
+    let (ok, n, misses) = score(include_str!("../../data/interrupt_heldout3.tsv"));
+    let acc = ok as f64 / n as f64;
+    println!("interjections (third held-out, never tuned on): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
+    assert!(n >= 500);
+    assert!(acc >= 0.88, "held-out accuracy {:.1}%", 100.0 * acc);
 }

@@ -380,7 +380,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         let messages = [json!({ "role": "system", "content": prompt::CHAT }), task.clone(), language_message(language, detected)];
         pulse.set(TaskStatus::Thinking { step: 1 });
         let thinking = Instant::now();
-        match client.stream(&messages, &tools::chat_schema(), Opts { effort: Some("low") }, &run.cancel, &mut |e| on_retry(e)) {
+        match client.stream(&messages, &tools::chat_schema(), Opts { effort: Some("low"), ..Default::default() }, &run.cancel, &mut |e| on_retry(e)) {
             Ok(r) => {
                 crate::clocks::step(goal, 1, "chat", &r, &[], 0);
                 host.debug(&format!("timing small talk: model {} ms", thinking.elapsed().as_millis()));
@@ -495,7 +495,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         pulse.set(TaskStatus::Thinking { step: step as u32 });
         let thinking = Instant::now();
         // Pinned for the whole task: a different effort from one step to the next would void the history's cache.
-        let opts = Opts { effort: light.then_some("low") };
+        let opts = Opts { effort: light.then_some("low"), ..Default::default() };
 
         let mut checking = false;
         if let Some(d) = run.desk.as_mut() {

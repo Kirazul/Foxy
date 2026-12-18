@@ -97,6 +97,24 @@ pub fn request_with(model: &str, messages: &[Value], tools: &Value, own_effort: 
     })
 }
 
+/// A one-word answer as fast as the model gives one: thinking off (allowed at low effort), no tools, a few tokens.
+pub fn quick(model: &str, messages: &[Value]) -> Value {
+    let system: String = messages.iter().filter(|m| m["role"] == "system").filter_map(|m| m["content"].as_str()).collect();
+    let out: Vec<Value> = messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .map(|m| json!({ "role": "user", "content": user_blocks(&m["content"]) }))
+        .collect();
+    json!({
+        "model": model,
+        "max_tokens": 16,
+        "system": system,
+        "messages": out,
+        "thinking": { "type": "disabled" },
+        "output_config": { "effort": "low" },
+    })
+}
+
 fn user_blocks(content: &Value) -> Vec<Value> {
     if let Some(text) = content.as_str() {
         return vec![json!({ "type": "text", "text": text })];

@@ -815,7 +815,7 @@ pub fn reflect_pending(client: &crate::llm::Client, max: usize) -> usize {
         );
         let messages = [json!({ "role": "system", "content": REFLECT }), json!({ "role": "user", "content": input })];
         let stop = AtomicBool::new(false);
-        let reply = client.stream(&messages, &json!([]), crate::llm::Opts { effort: Some("low") }, &stop, &mut |_| {});
+        let reply = client.stream(&messages, &json!([]), crate::llm::Opts { effort: Some("low"), ..Default::default() }, &stop, &mut |_| {});
         if BUSY.load(Ordering::SeqCst) {
             break;
         }

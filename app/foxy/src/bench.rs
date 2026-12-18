@@ -4,6 +4,9 @@
 //!   Automation), and a screenshot of it. Nothing is clicked or typed.
 //! - `--model N`: N short model calls (small talk, low effort) for first-byte and total latency. Uses the API.
 //! - `--clocks`: a summary of the latency clocks real tasks wrote (`%LOCALAPPDATA%\Foxy\runs\clocks.jsonl`).
+//! - `--interject FILE [--model-all]`: the interjection classifier on a `context goal text label` file, with the
+//!   model asked where the local verdict is unsure, as the app does (`--model-all`: the model on every line too).
+//!   Uses the API for the unsure lines.
 
 use std::time::Instant;
 
@@ -36,6 +39,9 @@ pub fn run(args: &[String]) -> Result<i32> {
     let model_calls = args.iter().position(|a| a == "--model").map(|i| args.get(i + 1).and_then(|n| n.parse().ok()).unwrap_or(3)).unwrap_or(0);
     if args.iter().any(|a| a == "--clocks") {
         return clocks();
+    }
+    if let Some(file) = args.iter().position(|a| a == "--interject").and_then(|i| args.get(i + 1)) {
+        return interject(file, args.iter().any(|a| a == "--model-all"));
     }
     println!("Foxy bench (offline: nothing is clicked or typed)\n");
     let _ = router::decide("warm up", false);
@@ -89,13 +95,73 @@ pub fn run(args: &[String]) -> Result<i32> {
             json!({ "role": "user", "content": "hi" }),
         ];
         for _ in 0..model_calls {
-            let r = client.stream(&messages, &json!([]), Opts { effort: Some("low") }, &Default::default(), &mut |_: Event| {})?;
+            let r = client.stream(&messages, &json!([]), Opts { effort: Some("low"), ..Default::default() }, &Default::default(), &mut |_: Event| {})?;
             first.push(r.timing.first_byte_ms as f64);
             total.push(r.timing.total_ms as f64);
         }
         println!("model first byte                   {}", stats(first));
         println!("model whole answer                 {}", stats(total));
     }
+    Ok(0)
+}
+
+/// The interjection classifier on a labelled file: local alone, then with the model asked where it is unsure.
+fn interject(file: &str, model_all: bool) -> Result<i32> {
+    use foxy_brain::interrupt::{self, Awaiting, Ctx, learned};
+    use std::time::Duration;
+    let Some(cfg) = crate::config::model() else { anyhow::bail!("{}", crate::config::NO_KEY) };
+    let client = Client::new(cfg);
+    let text = std::fs::read_to_string(file)?;
+    let mut rules_ok = 0;
+    let (mut n, mut local_ok, mut final_ok, mut asked, mut model_ok_all, mut model_n) = (0, 0, 0, 0, 0, 0);
+    let mut ms = Vec::new();
+    let mut misses = Vec::new();
+    for l in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        let f: Vec<&str> = l.split('\t').map(str::trim).collect();
+        if f.len() != 4 {
+            continue;
+        }
+        let awaiting = match f[0] {
+            "approval" => Awaiting::Approval,
+            "question" => Awaiting::Question,
+            _ => Awaiting::Nothing,
+        };
+        let goal = learned::goal(f[1]).unwrap_or(f[1]);
+        let v = interrupt::classify(f[2], &Ctx { goal, awaiting });
+        rules_ok += usize::from(interrupt::classify_with(f[2], &Ctx { goal, awaiting }, interrupt::BLEND, None).intent.name() == f[3]);
+        n += 1;
+        local_ok += usize::from(v.intent.name() == f[3]);
+        let mut intent = v.intent;
+        // As the app: an unsure verdict, with nothing waiting, goes to the model.
+        if !v.sure && awaiting == Awaiting::Nothing {
+            asked += 1;
+            let (got, t) = time(|| interrupt::ask_model(&client, goal, f[2], Duration::from_millis(2500)));
+            ms.push(t);
+            if let Some(i) = got {
+                intent = i;
+            }
+        }
+        if intent.name() == f[3] {
+            final_ok += 1;
+        } else {
+            misses.push(format!("  {} \"{}\": expected {}, got {} (local {}, sure {})", f[0], f[2], f[3], intent.name(), v.intent.name(), v.sure));
+        }
+        if model_all && awaiting == Awaiting::Nothing {
+            model_n += 1;
+            if interrupt::ask_model(&client, goal, f[2], Duration::from_secs(10)).is_some_and(|i| i.name() == f[3]) {
+                model_ok_all += 1;
+            }
+        }
+    }
+    let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
+    println!("{n} lines");
+    println!("rules only:            {rules_ok}/{n} = {:.1}%", pct(rules_ok, n));
+    println!("local only:            {local_ok}/{n} = {:.1}%", pct(local_ok, n));
+    println!("local + model check:   {final_ok}/{n} = {:.1}%  ({asked} asked, model {})", pct(final_ok, n), stats(ms));
+    if model_all {
+        println!("model alone:           {model_ok_all}/{model_n} = {:.1}%  (lines with nothing waiting)", pct(model_ok_all, model_n));
+    }
+    println!("misses:\n{}", misses.join("\n"));
     Ok(0)
 }
 

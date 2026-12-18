@@ -77,7 +77,7 @@ pub fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn fnv(parts: &[&str]) -> usize {
+pub(crate) fn fnv(parts: &[&str]) -> usize {
     let mut h: u32 = 0x811c_9dc5;
     for p in parts {
         for b in p.bytes() {
@@ -200,7 +200,7 @@ impl Model {
     }
 }
 
-fn softmax(s: &[f32]) -> Vec<f32> {
+pub(crate) fn softmax(s: &[f32]) -> Vec<f32> {
     let max = s.iter().copied().fold(f32::MIN, f32::max);
     let e: Vec<f32> = s.iter().map(|x| (x - max).exp()).collect();
     let sum: f32 = e.iter().sum();
@@ -328,7 +328,7 @@ pub mod train {
             .collect()
     }
 
-    fn sgd(rows: &[(Vec<usize>, usize)], classes: usize, epochs: usize) -> (Vec<f32>, Vec<f32>) {
+    pub(crate) fn sgd(rows: &[(Vec<usize>, usize)], classes: usize, epochs: usize) -> (Vec<f32>, Vec<f32>) {
         let mut w = vec![0f32; classes * DIMS];
         let mut b = vec![0f32; classes];
         for epoch in 0..epochs {
@@ -352,7 +352,7 @@ pub mod train {
         (w, b)
     }
 
-    fn quantize(w: &[f32]) -> (Vec<i8>, f32) {
+    pub(crate) fn quantize(w: &[f32]) -> (Vec<i8>, f32) {
         let max = w.iter().fold(0f32, |m, x| m.max(x.abs())).max(1e-6);
         let scale = max / 127.0;
         (w.iter().map(|x| (x / scale).round().clamp(-127.0, 127.0) as i8).collect(), scale)

@@ -83,6 +83,9 @@ pub enum Event<'a> {
 pub struct Opts {
     /// Thinking effort for this call, over FOXY_REASONING ("low" for a greeting, say). None: the setting.
     pub effort: Option<&'static str>,
+    /// A one-word classification: no thinking, no tools, a few output tokens (the interjection check must answer
+    /// while the task holds, well under a second or two).
+    pub quick: bool,
 }
 
 /// The wire protocol used for one endpoint.
@@ -262,8 +265,12 @@ impl Client {
         let mut body = match style {
             ApiStyle::Chat => self.openai_body(messages, tools, opts.effort),
             ApiStyle::Responses => responses::request(&self.cfg.model, messages, tools),
+            ApiStyle::Anthropic if opts.quick => anthropic::quick(&self.cfg.model, messages),
             ApiStyle::Anthropic => anthropic::request_with(&self.cfg.model, messages, tools, opts.effort),
         };
+        if opts.quick && style != ApiStyle::Anthropic {
+            body["max_tokens"] = json!(16);
+        }
         if style.streams() {
             body["stream"] = json!(true);
         }

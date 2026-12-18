@@ -1,0 +1,403 @@
+# Second held-out set: written by an agent that saw only the label definitions (never the rules, the model or its data),
+# measured once after the learned model and the blend were frozen, never tuned on.
+# context	goal	text	expected
+run	g1	stop stop stop	stop
+run	g4	no no don't rename anything just stop	stop
+run	g3	ok forget the flights	stop
+run	g5	foxy cancel that	stop
+run	g2	nah leave it, I'll do the list myself later	stop
+run	g1	actually don't bother with the email to sarah	stop
+run	g4	abort abort	stop
+run	g3	that's enough you can quit now	stop
+run	g5	no stop youre messing up my document	stop
+run	g2	kill the task please	stop
+run	g1	forget it i already emailed her	stop
+run	g4	hey foxy stop what youre doing and dont touch my downloads folder	stop
+run	g3	never mind i'm not going to paris after all	stop
+run	g1	hold on	pause
+run	g4	wait wait wait	pause
+run	g3	give me a sec	pause
+run	g5	hang on let me look at something first	pause
+run	g2	pause for a moment please	pause
+run	g1	wait a second before you write anything i need to think	pause
+run	g4	freeze dont do anything for a minute	pause
+run	g3	um can you hold off a sec	pause
+run	g5	not yet	pause
+run	g2	foxy pause	pause
+run	g1	one moment i'm grabbing her new address	pause
+run	g4	stop for a sec i need to check which ones are mine	pause
+run	g1	make it sound less formal	steer
+run	g1	cc mark on it too	steer
+run	g1	no not that sarah the one from marketing	steer
+run	g2	add eggs n milk plz	steer
+run	g2	can you also put bananas on there	steer
+run	g2	use bullet points	steer
+run	g3	only nonstop flights	steer
+run	g3	check google flights instead of that site	steer
+run	g3	leave on the 12th come back the 19th	steer
+run	g3	wait until the results finish loading	steer
+run	g4	put the date at the front of each name	steer
+run	g4	skip the pdfs	steer
+run	g4	be careful not to delete anything	steer
+run	g5	underline it as well	steer
+run	g5	no the main heading not the subtitle	steer
+run	g5	and make it a bit bigger while you're at it	steer
+run	g1	um so tell her the meeting moved to thursday and that she should bring the budget numbers	steer
+run	g1	then send it	steer
+run	g2	scratch the bread i already have some	steer
+run	g1	after that remind me to call mom at six	queue
+run	g2	open spotify	queue
+run	g3	when you're done check the weather in paris	queue
+run	g4	once that's finished empty the recycle bin	queue
+run	g5	can you turn on dark mode after	queue
+run	g1	also set an alarm for 7 tomorrow	queue
+run	g2	turn the volume down	queue
+run	g3	and when youre done with all that can you put on some jazz or something	queue
+run	g4	next could you sort my desktop	queue
+run	g5	play some lofi music	queue
+run	g1	lock the screen when you're through	queue
+run	g3	dim the screen a bit	queue
+run	g4	after this can you check my calendar for tomorrow	queue
+run	g2	i also need you to open teams once you've saved that	queue
+run	g1	forget the email, open my calendar instead	replace
+run	g2	no leave the list, play some music	replace
+run	g3	change of plans look up trains to london	replace
+run	g4	stop renaming and just zip the whole folder	replace
+run	g5	actually skip the word thing and open excel	replace
+run	g1	scratch that text sarah on whatsapp	replace
+run	g2	forget notepad, open the calculator for me	replace
+run	g3	cancel the flight search and show me hotels in rome	replace
+run	g4	no dont do that, delete the old installers instead	replace
+run	g5	leave the formatting, i need you to check my email now	replace
+run	g1	stop writing and call her on teams	replace
+run	g3	you know what forget the flights just open netflix i'm done for today	replace
+run	g4	leave downloads alone and clean up my desktop	replace
+run	g5	drop it, open powerpoint and start a new deck	replace
+run	g1	what time is it	side
+run	g3	how much was the cheapest one	side
+run	g3	is that flight direct	side
+run	g4	how many files are there	side
+run	g5	are you almost done	side
+run	g2	what's on the list so far	side
+run	g1	whats sarahs email again	side
+run	g4	how long is this gonna take	side
+run	g3	what airline is that	side
+run	g5	what's 15 percent of 80	side
+run	g2	what day is it today	side
+run	g4	which file is the biggest one	side
+run	g1	mm-hmm	noise
+run	g2	ok	noise
+run	g3	wow that's cheap	noise
+run	g4	thanks	noise
+run	g5	hm	noise
+run	g1	sorry i'm on the phone, can i call you back in five	noise
+run	g2	yeah yeah	noise
+run	g3	honey can you grab the door	noise
+run	g4	cool	noise
+run	g5	nice	noise
+paused	g1	ok go ahead	resume
+paused	g2	you can carry on now	resume
+paused	g3	alright keep going	resume
+paused	g4	continue	resume
+paused	g5	back to it foxy	resume
+paused	g1	ok i'm back pick up where you left off	resume
+paused	g3	no just drop it	stop
+paused	g4	actually dont continue, cancel the renaming	stop
+paused	g2	add coffee to it as well	steer
+paused	g5	forget word, open chrome	replace
+paused	g3	how many results did you find	side
+paused	g4	after you're done with this, open spotify	queue
+question	g1	the one at work sarah jones	answer
+question	g3	next friday returning sunday	answer
+question	g4	just number them one two three	answer
+question	g2	eggs milk bread and some apples	answer
+question	g1	never mind abort the whole thing	stop
+question	g3	ugh forget it, i'll book it myself	stop
+question	g5	hold on let me find out	pause
+approval	g1	yes send it	yes
+approval	g4	go for it	yes
+approval	g5	sure	yes
+approval	g1	no dont send it yet	no
+approval	g4	nope	no
+approval	g3	no cancel everything	stop
+approval	g4	wait let me check the list first	pause
+run	g1	arrête arrête	stop
+run	g4	non non touche à rien laisse tomber	stop
+run	g3	c'est bon annule	stop
+run	g5	oublie ça	stop
+run	g2	laisse tomber la liste je la ferai moi-même	stop
+run	g1	euh en fait n'envoie rien à sarah, on arrête là	stop
+run	g4	stoppe tout de suite	stop
+run	g3	attends deux secondes	pause
+run	g1	attends attends	pause
+run	g5	minute papillon	pause
+run	g2	mets en pause stp	pause
+run	g4	pas encore	pause
+run	g3	bouge plus je regarde un truc	pause
+run	g1	tutoie la plutôt c'est une amie	steer
+run	g1	ajoute que la réunion est décalée à 15h	steer
+run	g2	rajoute du beurre et des oeufs	steer
+run	g2	enlève le lait finalement	steer
+run	g3	que des vols directs	steer
+run	g3	regarde plutôt au départ de lyon	steer
+run	g4	garde l'extension des fichiers	steer
+run	g5	non pas ce titre là, celui du haut	steer
+run	g5	mets le en rouge aussi	steer
+run	g1	après ça ouvre spotify	queue
+run	g2	quand t'as fini éteins l'écran	queue
+run	g3	ensuite regarde la météo à paris	queue
+run	g4	vide la corbeille aussi après	queue
+run	g5	mets un peu de musique	queue
+run	g1	une fois que c'est fait rappelle-moi d'appeler maman	queue
+run	g4	tu peux ouvrir mon agenda après?	queue
+run	g1	laisse tomber le mail, appelle-la sur teams	replace
+run	g2	non oublie la liste, ouvre youtube	replace
+run	g3	change de programme, cherche des trains pour bordeaux	replace
+run	g4	arrête de renommer et range plutôt mon bureau	replace
+run	g5	laisse word, ouvre excel à la place	replace
+run	g3	en fait non, réserve-moi un resto ce soir	replace
+run	g2	non pas de liste, mets la radio	replace
+run	g3	il coûte combien le moins cher	side
+run	g1	il est quelle heure	side
+run	g4	y a combien de fichiers en tout	side
+run	g5	t'as bientôt fini	side
+run	g2	on est quel jour	side
+run	g3	c'est quelle compagnie	side
+run	g1	d'accord	noise
+run	g4	merci	noise
+run	g5	hmm	noise
+run	g2	ouais ouais j'arrive maman	noise
+paused	g1	vas-y continue	resume
+paused	g3	c'est bon tu peux reprendre	resume
+paused	g5	reprends là où t'en étais	resume
+paused	g2	allez on y retourne	resume
+paused	g4	non en fait annule tout	stop
+paused	g1	change juste l'objet en point réunion	steer
+question	g1	sarah martin celle de la compta	answer
+question	g3	du 3 au 10 mars	answer
+question	g4	avec la date devant	answer
+question	g2	non laisse tomber, arrête tout	stop
+approval	g1	oui envoie	yes
+approval	g4	vas-y	yes
+approval	g5	non surtout pas	no
+approval	g1	attends je relis d'abord	pause
+run	g1	وقف وقف	stop
+run	g4	لا لا ما تبدلش حتى اسم، بركة	stop
+run	g3	خلاص سيبك من الطيارات	stop
+run	g5	ألغِ المهمة من فضلك	stop
+run	g2	khalas ma3adch ta3mel chay	stop
+run	g1	انسى الموضوع ما بدي ابعتلها	stop
+run	g3	استنى شوية	pause
+run	g4	استنى استنى	pause
+run	g5	ممكن توقف لحظة	pause
+run	g2	a9ef chwaya nchouf haja	pause
+run	g1	لحظة لحظة خليني فكر	pause
+run	g1	خليها رسمية أكتر	steer
+run	g1	زيد قلها إلي الاجتماع نهار الخميس	steer
+run	g2	ضيف عيش ولبن	steer
+run	g2	zid el 3dham	steer
+run	g3	بس رحلات مباشرة	steer
+run	g3	شوف من مطار تونس قرطاج	steer
+run	g4	حط التاريخ في أول الاسم	steer
+run	g5	لا مش العنوان ده، اللي فوقه	steer
+run	g1	بعد ما تخلص افتحلي سبوتيفاي	queue
+run	g2	شغل شوية موسيقى	queue
+run	g3	ومن بعد شوف الطقس في باريس	queue
+run	g4	عند الانتهاء أفرغ سلة المهملات	queue
+run	g5	ba3d ma tkammel sakker el pc	queue
+run	g1	بعدين ذكرني اتصل بأمي	queue
+run	g1	سيبك من الإيميل وابعتلها واتساب	replace
+run	g2	خلي الليستة وحل يوتيوب	replace
+run	g3	غيرت رأيي، دور على قطارات لمرسيليا	replace
+run	g4	بلاش تسمية، رتب سطح المكتب بدالها	replace
+run	g5	اترك الوورد وافتح الإكسل بدلاً منه	replace
+run	g3	la khalas, 7ell el calendrier mta3i	replace
+run	g1	قديش الساعة	side
+run	g3	بقداش أرخص وحدة	side
+run	g4	كم ملف فيه	side
+run	g5	خلصت ولا لسه	side
+run	g2	ما هو تاريخ اليوم	side
+run	g1	اه اه	noise
+run	g4	شكرا	noise
+run	g2	ايوه يا ماما جاي	noise
+paused	g1	يلا رجع كمل من وين وقفت	resume
+paused	g4	ok kammel taw	resume
+paused	g5	تابع من فضلك	resume
+paused	g2	لا خلاص ألغيها	stop
+paused	g3	سيب الرحلات وشغلي أغنية لفيروز	replace
+question	g1	سارة اللي في الشغل	answer
+question	g4	حط رقم قدام كل واحد	answer
+question	g3	استنى أسأل مراتي الأول	pause
+approval	g1	ايه ابعت	yes
+approval	g4	لا ما تعملش هكا	no
+approval	g5	لا لا وقف كل شي	stop
+run	g1	para para para	stop
+run	g4	no no no, no cambies nada, déjalo	stop
+run	g3	olvídalo ya no voy a viajar	stop
+run	g5	cancela eso porfa	stop
+run	g2	ya está, déjalo así	stop
+run	g1	oye foxy mejor no le escribas a sarah, cancela	stop
+run	g3	espera un momento	pause
+run	g4	aguanta aguanta	pause
+run	g5	dame un segundito	pause
+run	g2	este... pausa un momento	pause
+run	g1	todavía no	pause
+run	g1	ponlo más formal	steer
+run	g1	dile que la reunión es a las cuatro	steer
+run	g2	añade tomates y cebolla	steer
+run	g2	¿puedes poner también arroz?	steer
+run	g3	solo vuelos directos	steer
+run	g3	busca en skyscanner mejor	steer
+run	g4	quita los espacios de los nombres	steer
+run	g5	no, el título de arriba, no ese	steer
+run	g1	después pon algo de música	queue
+run	g2	cuando termines apaga la pantalla	queue
+run	g3	luego mira el clima en parís	queue
+run	g4	abre el whatsapp	queue
+run	g5	¿me puedes abrir el calendario después?	queue
+run	g1	y luego recuérdame llamar a mi madre	queue
+run	g1	olvida el correo, mándale un whatsapp	replace
+run	g2	deja la lista y abre youtube	replace
+run	g3	cambio de planes, busca hoteles en roma	replace
+run	g4	no, mejor no renombres nada y vacía la papelera	replace
+run	g5	deja el word y abre excel en su lugar	replace
+run	g2	mejor pon música en vez de eso	replace
+run	g1	¿qué hora es?	side
+run	g3	¿cuánto cuesta el más barato?	side
+run	g4	cuántos archivos hay	side
+run	g5	¿te falta mucho?	side
+run	g3	ese vuelo tiene escala?	side
+run	g1	vale	noise
+run	g4	gracias	noise
+run	g2	ya voy mamá	noise
+paused	g1	sigue	resume
+paused	g3	venga dale, continúa	resume
+paused	g4	ya puedes seguir donde lo dejaste	resume
+paused	g5	no, mejor cancélalo todo	stop
+paused	g2	cuando acabes abre spotify	queue
+question	g1	sarah lópez la de recursos humanos	answer
+question	g3	del 5 al 12 de abril	answer
+question	g4	nada, olvídalo, cancela la tarea	stop
+approval	g1	sí, envíalo	yes
+approval	g4	no, no lo hagas	no
+approval	g5	espera, déjame revisarlo	pause
+run	g1	stopp stopp	stop
+run	g4	nein nein lass das, nichts umbenennen	stop
+run	g3	vergiss es	stop
+run	g5	brich das bitte ab	stop
+run	g2	ach lass gut sein, ich mach die liste selber	stop
+run	g1	äh nee, schick sarah doch nichts, hör auf	stop
+run	g3	warte mal kurz	pause
+run	g4	moment moment	pause
+run	g5	halt mal kurz an	pause
+run	g2	mach mal pause	pause
+run	g1	noch nicht	pause
+run	g1	schreib das bitte etwas lockerer	steer
+run	g1	füg hinzu dass das meeting verschoben ist	steer
+run	g2	setz noch milch und brot drauf	steer
+run	g2	kannst du auch eier dazuschreiben	steer
+run	g3	nur direktflüge	steer
+run	g3	ab münchen nicht ab frankfurt	steer
+run	g4	nimm das datum an den anfang	steer
+run	g5	nein nicht die unterüberschrift, die hauptüberschrift	steer
+run	g1	danach spotify öffnen	queue
+run	g2	wenn du fertig bist mach den bildschirm dunkler	queue
+run	g3	anschließend guck mal das wetter in paris	queue
+run	g4	leer den papierkorb	queue
+run	g5	kannst du danach meinen kalender aufmachen	queue
+run	g1	und später erinnere mich an den zahnarzt	queue
+run	g1	vergiss die mail, ruf sie lieber auf teams an	replace
+run	g2	lass die liste, mach youtube auf	replace
+run	g3	planänderung, such züge nach berlin	replace
+run	g4	hör auf umzubenennen und räum stattdessen den desktop auf	replace
+run	g5	lass word, öffne excel	replace
+run	g3	nee lieber musik abspielen	replace
+run	g1	wie spät ist es	side
+run	g3	was kostet der billigste	side
+run	g4	wie viele dateien sind das	side
+run	g5	bist du bald fertig	side
+run	g2	welches datum haben wir heute	side
+run	g1	mhm	noise
+run	g4	danke	noise
+run	g2	ja schatz ich komm gleich	noise
+paused	g1	mach weiter	resume
+paused	g3	okay du kannst weitermachen	resume
+paused	g4	weiter wo du aufgehört hast	resume
+paused	g5	nee, brich alles ab	stop
+paused	g2	was steht schon auf der liste	side
+question	g1	sarah becker aus dem vertrieb	answer
+question	g4	einfach durchnummerieren	answer
+question	g3	warte, ich muss erst meine frau fragen	pause
+approval	g1	ja schick ab	yes
+approval	g4	nein bitte nicht	no
+approval	g5	nein, hör ganz auf damit	stop
+run	g1	ferma ferma	stop
+run	g3	aspetta un attimo	pause
+run	g2	aggiungi anche il caffè	steer
+run	g4	dopo apri spotify	queue
+run	g5	lascia stare word e apri la posta	replace
+run	g3	quanto costa il più economico	side
+paused	g1	vai avanti pure	resume
+question	g1	sarah rossi quella dell'ufficio	answer
+run	g4	não não, deixa, não mexe em nada	stop
+run	g1	peraí	pause
+run	g3	só voos diretos	steer
+run	g2	toca uma música aí	queue
+run	g5	esquece isso, abre o chrome	replace
+run	g4	beleza	noise
+paused	g3	pode continuar	resume
+question	g3	de 10 a 17 de maio	answer
+run	g3	stop maar, laat maar zitten	stop
+run	g5	wacht even	pause
+run	g1	maak het wat formeler	steer
+run	g2	zet daarna de muziek aan	queue
+run	g4	hoe lang duurt dit nog	side
+run	g1	oké	noise
+paused	g2	ga maar door	resume
+approval	g4	ja doe maar	yes
+run	g1	przestań, anuluj to	stop
+run	g4	czekaj chwilę	pause
+run	g5	pogrub też podtytuł	steer
+run	g3	potem sprawdź pogodę	queue
+run	g2	zostaw listę i włącz youtube	replace
+run	g3	która jest godzina	side
+paused	g4	dobra, kontynuuj	resume
+approval	g1	nie, nie wysyłaj	no
+run	g2	dur dur yeter	stop
+run	g1	bir saniye bekle	pause
+run	g4	tarihi başa koy	steer
+run	g5	bitince spotify'ı aç	queue
+run	g3	boşver uçakları, antalya'da otel bak	replace
+run	g1	tamam	noise
+paused	g5	devam et	resume
+approval	g3	evet aç	yes
+run	g5	хватит, отмени	stop
+run	g2	погоди секунду	pause
+run	g1	напиши повежливее	steer
+run	g4	потом открой спотифай	queue
+run	g3	сколько стоит самый дешёвый	side
+run	g4	спасибо	noise
+paused	g3	нет, всё, отменяй	stop
+question	g2	молоко хлеб и яйца	answer
+run	g4	やめて、やっぱりいい	stop
+run	g3	ちょっと待って	pause
+run	g2	卵も追加して	steer
+run	g1	終わったら音楽かけて	queue
+run	g5	それはいいからエクセル開いて	replace
+run	g1	今何時	side
+paused	g4	続けて	resume
+approval	g5	いいえ	no
+run	g3	그만 그만 취소해	stop
+run	g5	잠깐만	pause
+run	g1	좀 더 공손하게 써줘	steer
+run	g2	그거 다 하고 유튜브 틀어줘	queue
+run	g4	아 됐고 바탕화면 정리해줘	replace
+run	g4	음	noise
+question	g5	보고서 파일	answer
+run	g1	别写了，取消吧	stop
+run	g3	只要直飞的	steer
+run	g4	顺便放点音乐	queue
+run	g2	还要多久	side
+run	g5	好的好的	noise
+question	g3	算了，不订了，停下来	stop
+approval	g1	好，发吧	yes

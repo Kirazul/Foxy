@@ -126,11 +126,11 @@ fn interjections(lines: Vec<(Duration, String)>, control: Arc<Control>, takeover
             let mut v = interrupt::classify(&words, &Ctx { goal: &goal, awaiting });
             let local = heard.elapsed();
             if !v.sure
-                && matches!(v.intent, interrupt::Intent::Steer | interrupt::Intent::Queue)
+                && awaiting == interrupt::Awaiting::Nothing
                 && let Some(i) = interrupt::ask_model(&client, &goal, &words, Duration::from_millis(2500))
             {
                 println!("  [interject] the model sorted it: {} → {}", v.intent.name(), i.name());
-                v.intent = i;
+                v = interrupt::decided(&words, v, i);
             }
             println!("  you: {words}\n  [interject] {} (sure: {}) in {} µs", v.intent.name(), v.sure, local.as_micros());
             let fx = control.with(|s| s.heard(&v, Source::Typed, Instant::now()));
