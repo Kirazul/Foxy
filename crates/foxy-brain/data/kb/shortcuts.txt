@@ -1,0 +1,373 @@
+; Keyboard shortcuts of Windows and popular apps. press_keys sends them ("ctrl+shift+n"); "win" is the Windows key.
+; Checked against the vendors' shortcut pages and current versions, 2026-12-18.
+@src Microsoft Support: Keyboard shortcuts in Windows, checked 2026-12-18
+@set win Windows
+- win+e :: Open File Explorer | ouvrir l'explorateur de fichiers | Datei-Explorer öffnen | abrir el explorador de archivos | فتح مستكشف الملفات
+- win+i :: Open Settings | ouvrir les paramètres | Einstellungen öffnen | abrir configuración | فتح الإعدادات
+- win+d :: Show or hide the desktop | afficher le bureau | Desktop anzeigen | mostrar el escritorio
+- win+l :: Lock the PC | verrouiller l'ordinateur | PC sperren | bloquear el equipo :: Foxy does not lock the PC itself
+- win+tab :: Task view (all windows and desktops) | affichage des tâches | Aktive Anwendungen | vista de tareas
+- alt+tab :: Switch between open windows | basculer entre les fenêtres | zwischen Fenstern wechseln | cambiar entre ventanas :: Foxy uses focus_window instead
+- win+v :: Clipboard history | historique du presse-papiers | Zwischenablageverlauf | historial del portapapeles
+- win+shift+s :: Screenshot of an area (snipping bar) | capture d'écran d'une zone | Bildschirmausschnitt | captura de una región
+- print screen :: Screenshot (opens the snipping bar on Windows 11) | impr écran | Druck | impr pant
+- win+print screen :: Save a full-screen screenshot to Pictures\Screenshots | capture plein écran enregistrée | Vollbild-Screenshot speichern | captura de pantalla completa guardada
+- win+. :: Emoji panel | panneau des émojis | Emoji-Panel | panel de emojis
+- win+a :: Quick settings (Wi-Fi, Bluetooth, volume, brightness) | paramètres rapides | Schnelleinstellungen | configuración rápida
+- win+n :: Notifications and calendar | centre de notifications | Benachrichtigungen | notificaciones
+- win+x :: Power user menu (Quick Link) | menu contextuel de démarrer | Schnellzugriffsmenü | menú de vínculo rápido
+- win+r :: Run dialog | exécuter | Ausführen | ejecutar
+- win+s :: Search | rechercher | Suche | buscar
+- win+up :: Maximize the window | agrandir la fenêtre | Fenster maximieren | maximizar la ventana
+- win+down :: Restore or minimize the window | réduire la fenêtre | Fenster minimieren | minimizar la ventana
+- win+left :: Snap the window to the left half | ancrer à gauche | links andocken | ajustar a la izquierda
+- win+right :: Snap the window to the right half | ancrer à droite | rechts andocken | ajustar a la derecha
+- win+z :: Snap layouts | dispositions d'ancrage | Andocklayouts | diseños de ajuste
+- win+m :: Minimize all windows | réduire toutes les fenêtres | alle Fenster minimieren | minimizar todas las ventanas
+- win+shift+left :: Move the window to the left monitor | déplacer vers l'écran de gauche | auf linken Monitor verschieben
+- win+ctrl+d :: New virtual desktop | nouveau bureau virtuel | neuer virtueller Desktop | nuevo escritorio virtual
+- win+ctrl+right :: Next virtual desktop | bureau virtuel suivant | nächster Desktop | siguiente escritorio
+- win+ctrl+left :: Previous virtual desktop | bureau virtuel précédent | vorheriger Desktop | escritorio anterior
+- win+ctrl+f4 :: Close the current virtual desktop | fermer le bureau virtuel | Desktop schließen | cerrar escritorio virtual
+- win+p :: Project / second screen mode | projeter | projizieren | proyectar
+- win+k :: Cast to a wireless display | caster | Übertragen | transmitir
+- win+h :: Voice typing | saisie vocale | Spracheingabe | escritura por voz
+- win+g :: Xbox Game Bar | barre de jeu xbox | Spieleleiste | barra de juegos
+- win+alt+r :: Record the game window | enregistrer le jeu | Spiel aufnehmen | grabar juego
+- win+shift+r :: Record a screen video (Snipping Tool) | enregistrer l'écran | Bildschirm aufnehmen | grabar pantalla
+- win+space :: Switch keyboard layout / input language | changer la langue de saisie | Tastaturlayout wechseln | cambiar idioma de entrada
+- win+plus :: Magnifier zoom in | loupe zoom avant | Lupe vergrößern | lupa acercar
+- win+minus :: Magnifier zoom out | loupe zoom arrière | Lupe verkleinern | lupa alejar
+- win+esc :: Close Magnifier | fermer la loupe | Lupe schließen | cerrar lupa
+- win+ctrl+enter :: Narrator on or off | narrateur | Sprachausgabe | narrador
+- win+ctrl+o :: On-screen keyboard | clavier visuel | Bildschirmtastatur | teclado en pantalla
+- win+ctrl+c :: Colour filters on or off (when enabled) | filtres de couleur | Farbfilter | filtros de color
+- win+ctrl+l :: Live captions | sous-titres en direct | Liveuntertitel | subtítulos en directo
+- win+w :: Widgets | widgets
+- win+home :: Minimize all but the active window | réduire les autres fenêtres
+- win+1 :: Open the 1st taskbar app (win+2 the 2nd…) | ouvrir l'application épinglée n°1 | erste Taskleisten-App | primera aplicación de la barra
+- win+b :: Focus the system tray | zone de notification | Infobereich
+- win+ctrl+shift+b :: Restart the graphics driver (black screen fix) | redémarrer le pilote graphique | Grafiktreiber neu starten
+- ctrl+shift+esc :: Task Manager | gestionnaire des tâches | Task-Manager | administrador de tareas
+- alt+f4 :: Close the window in front | fermer la fenêtre | Fenster schließen | cerrar la ventana :: on the desktop it opens the shut-down dialog: never send it there
+- ctrl+alt+del :: Security screen (lock, switch user, Task Manager) | écran de sécurité :: apps cannot send it
+- shift+f10 :: Context menu (right-click menu) of the selection | menu contextuel | Kontextmenü | menú contextual
+- f2 :: Rename the selected item | renommer | umbenennen | cambiar nombre
+- alt+enter :: Properties of the selected item | propriétés | Eigenschaften | propiedades
+- ctrl+z :: Undo | annuler | rückgängig | deshacer
+- ctrl+y :: Redo | rétablir | wiederholen | rehacer
+- ctrl+a :: Select all | tout sélectionner | alles auswählen | seleccionar todo
+- ctrl+c :: Copy | copier | kopieren | copiar
+- ctrl+x :: Cut | couper | ausschneiden | cortar
+- ctrl+v :: Paste | coller | einfügen | pegar
+- ctrl+shift+v :: Paste as plain text (in many apps) | coller sans mise en forme | als Nur-Text einfügen | pegar como texto sin formato
+- ctrl+f :: Find in the window | rechercher | suchen | buscar
+- ctrl+s :: Save | enregistrer | speichern | guardar
+- ctrl+p :: Print | imprimer | drucken | imprimir
+- ctrl+n :: New window or document | nouveau | neu | nuevo
+- ctrl+o :: Open a file | ouvrir | öffnen | abrir
+- ctrl+w :: Close the tab or document | fermer l'onglet | Tab schließen | cerrar pestaña
+- ctrl+backspace :: Delete the previous word | supprimer le mot précédent | vorheriges Wort löschen | borrar palabra anterior
+- ctrl+left :: Move to the previous word | mot précédent | vorheriges Wort | palabra anterior
+- shift+delete :: Delete without the Recycle Bin | supprimer définitivement | endgültig löschen | eliminar permanentemente :: permanent: the guard asks
+- volumemute :: Mute or unmute the PC | couper le son | stummschalten | silenciar
+- playpause :: Play or pause media | lecture pause | Wiedergabe Pause | reproducir pausar
+- nexttrack :: Next track | piste suivante | nächster Titel | siguiente pista
+
+@src Microsoft Support: File Explorer keyboard shortcuts, checked 2026-12-18
+@set explorer File Explorer
+- ctrl+shift+n :: New folder | nouveau dossier | neuer Ordner | nueva carpeta | مجلد جديد
+- ctrl+e :: Search box of the folder | zone de recherche | Suchfeld | cuadro de búsqueda
+- ctrl+l :: Address bar (type a path) | barre d'adresse | Adressleiste | barra de direcciones
+- alt+d :: Address bar | barre d'adresse | Adressleiste | barra de direcciones
+- alt+up :: Go up one folder | dossier parent | übergeordneter Ordner | carpeta superior
+- alt+left :: Back | précédent | zurück | atrás
+- alt+right :: Forward | suivant | vorwärts | adelante
+- backspace :: Back (previous folder) | dossier précédent
+- alt+p :: Preview pane | volet de visualisation | Vorschaufenster | panel de vista previa
+- alt+shift+p :: Details pane | volet des détails | Detailbereich | panel de detalles
+- ctrl+t :: New tab | nouvel onglet | neue Registerkarte | nueva pestaña
+- ctrl+w :: Close the tab or window | fermer l'onglet | Registerkarte schließen | cerrar pestaña
+- ctrl+n :: New window | nouvelle fenêtre | neues Fenster | nueva ventana
+- ctrl+shift+c :: Copy the selected item's path | copier le chemin d'accès | Pfad kopieren | copiar ruta
+- ctrl+shift+6 :: Details view | affichage détails | Detailansicht | vista detalles
+- ctrl+shift+2 :: Large icons view | grandes icônes | große Symbole | iconos grandes
+- ctrl+mouse wheel :: Change icon size | taille des icônes | Symbolgröße | tamaño de iconos
+- f5 :: Refresh | actualiser | aktualisieren | actualizar
+- f11 :: Full screen | plein écran | Vollbild | pantalla completa
+- delete :: Delete to the Recycle Bin | supprimer | löschen | eliminar :: the guard asks
+- ctrl+shift+e :: Expand the navigation pane to the current folder | développer jusqu'au dossier
+
+@src Google Chrome Help and Microsoft Edge keyboard shortcuts, checked 2026-12-18
+@set browser Web browser
+- ctrl+t :: New tab | nouvel onglet | neuer Tab | nueva pestaña | علامة تبويب جديدة
+- ctrl+w :: Close the tab | fermer l'onglet | Tab schließen | cerrar pestaña | إغلاق علامة التبويب
+- ctrl+shift+t :: Reopen the last closed tab | rouvrir l'onglet fermé | geschlossenen Tab wiederherstellen | reabrir pestaña cerrada
+- ctrl+tab :: Next tab | onglet suivant | nächster Tab | siguiente pestaña
+- ctrl+shift+tab :: Previous tab | onglet précédent | vorheriger Tab | pestaña anterior
+- ctrl+1 :: First tab (ctrl+9 = last tab) | premier onglet | erster Tab | primera pestaña
+- ctrl+l :: Address bar (type a URL or search) | barre d'adresse | Adressleiste | barra de direcciones
+- ctrl+n :: New window | nouvelle fenêtre | neues Fenster | nueva ventana
+- ctrl+shift+n :: New InPrivate / incognito window (Chrome, Edge) | navigation privée | Inkognito-Fenster | ventana de incógnito | تصفح متخفي :: Firefox: ctrl+shift+p
+- ctrl+h :: History | historique | Verlauf | historial | السجل
+- ctrl+j :: Downloads (Chrome, Edge) | téléchargements | Downloads | descargas | التنزيلات :: Firefox: ctrl+shift+y
+- ctrl+d :: Bookmark this page / add to favorites | ajouter aux favoris | Lesezeichen setzen | agregar a marcadores | إضافة إشارة مرجعية
+- ctrl+shift+b :: Show or hide the bookmarks / favorites bar | barre de favoris | Lesezeichenleiste | barra de marcadores
+- ctrl+shift+o :: Bookmarks / favorites manager (Chrome, Edge) | gestionnaire de favoris | Lesezeichen-Manager | administrador de marcadores
+- ctrl+shift+delete :: Clear browsing data | effacer les données de navigation | Browserdaten löschen | borrar datos de navegación | مسح بيانات التصفح
+- ctrl+f :: Find on the page | rechercher dans la page | auf der Seite suchen | buscar en la página
+- ctrl+plus :: Zoom in | zoom avant | vergrößern | acercar
+- ctrl+minus :: Zoom out | zoom arrière | verkleinern | alejar
+- ctrl+0 :: Reset zoom to 100% | zoom 100 % | Zoom zurücksetzen | restablecer zoom
+- f5 :: Reload the page | actualiser la page | neu laden | recargar la página
+- ctrl+f5 :: Hard reload (bypass the cache) | actualisation forcée | ohne Cache neu laden | recarga forzada
+- alt+left :: Back | page précédente | zurück | atrás
+- alt+right :: Forward | page suivante | vorwärts | adelante
+- alt+home :: Home page | page d'accueil | Startseite | página de inicio
+- f11 :: Full screen | plein écran | Vollbild | pantalla completa
+- f12 :: Developer tools | outils de développement | Entwicklertools | herramientas de desarrollo
+- ctrl+u :: View page source | code source de la page | Seitenquelltext | ver código fuente
+- ctrl+s :: Save the page | enregistrer la page | Seite speichern | guardar página
+- ctrl+p :: Print or save as PDF | imprimer | drucken | imprimir
+- ctrl+shift+a :: Search open tabs (Chrome) / tab actions (Edge) | rechercher dans les onglets | Tabs durchsuchen | buscar pestañas
+- shift+esc :: Browser task manager (Chrome, Edge) | gestionnaire des tâches du navigateur
+- alt+f :: Browser menu (Chrome, Edge) | menu du navigateur | Browsermenü | menú del navegador
+- ctrl+shift+m :: Switch profile (Chrome) | changer de profil | Profil wechseln
+- ctrl+shift+i :: Developer tools (inspect) | inspecter
+- ctrl+shift+s :: Screenshot of the page (Edge web capture) | capture web
+- f7 :: Caret browsing | navigation au curseur
+- f9 :: Immersive reader (Edge) | lecteur immersif | plastischer Reader | lector inmersivo
+- ctrl+shift+u :: Read aloud (Edge) | lecture à voix haute | laut vorlesen | leer en voz alta
+
+@src Mozilla Support: Keyboard shortcuts in Firefox, checked 2026-12-18
+@set firefox Firefox
+- ctrl+shift+p :: New private window (Firefox) | fenêtre de navigation privée | privates Fenster | ventana privada
+- ctrl+shift+y :: Downloads library (Firefox) | téléchargements | Downloads | descargas
+- ctrl+shift+h :: History library (Firefox) | bibliothèque historique | Chronik | historial
+- ctrl+shift+a :: Add-ons and themes (Firefox) | modules complémentaires | Add-ons | complementos
+- ctrl+shift+o :: Bookmarks library (Firefox) | bibliothèque des marque-pages | Lesezeichen | marcadores
+- ctrl+k :: Web search box (Firefox) | barre de recherche | Websuche | barra de búsqueda
+- f6 :: Address bar (Firefox, also other browsers) | barre d'adresse
+
+@src Microsoft Support: Keyboard shortcuts for Word, checked 2026-12-18
+@set word Word
+- ctrl+b :: Bold | gras | fett | negrita
+- ctrl+i :: Italic | italique | kursiv | cursiva
+- ctrl+u :: Underline | souligner | unterstreichen | subrayado
+- ctrl+e :: Center the paragraph | centrer | zentrieren | centrar
+- ctrl+l :: Align left | aligner à gauche | linksbündig | alinear a la izquierda
+- ctrl+r :: Align right | aligner à droite | rechtsbündig | alinear a la derecha
+- ctrl+j :: Justify | justifier | Blocksatz | justificar
+- ctrl+enter :: Page break | saut de page | Seitenumbruch | salto de página
+- ctrl+shift+enter :: Column break | saut de colonne | Spaltenumbruch
+- ctrl+h :: Find and replace | rechercher et remplacer | suchen und ersetzen | buscar y reemplazar
+- ctrl+g :: Go to page | atteindre la page | gehe zu Seite | ir a página
+- ctrl+k :: Insert a hyperlink | insérer un lien | Link einfügen | insertar vínculo
+- ctrl+space :: Clear character formatting | effacer la mise en forme | Zeichenformat entfernen | quitar formato
+- ctrl+shift+c :: Copy formatting (format painter) | copier la mise en forme | Format kopieren
+- ctrl+shift+v :: Paste formatting | coller la mise en forme | Format einfügen
+- ctrl+] :: Increase font size by 1 | augmenter la taille de police | Schrift vergrößern | aumentar fuente
+- ctrl+[ :: Decrease font size by 1 | diminuer la taille de police | Schrift verkleinern | reducir fuente
+- ctrl+shift+> :: Grow font | agrandir la police
+- ctrl+d :: Font dialog | boîte de dialogue police | Schriftart-Dialog | cuadro de fuente
+- ctrl+1 :: Single line spacing | interligne simple | einfacher Zeilenabstand | interlineado sencillo
+- ctrl+2 :: Double line spacing | interligne double | doppelter Zeilenabstand | interlineado doble
+- ctrl+5 :: 1.5 line spacing | interligne 1,5 | 1,5-facher Zeilenabstand | interlineado 1,5
+- ctrl+alt+1 :: Heading 1 style | titre 1 | Überschrift 1 | título 1
+- ctrl+alt+2 :: Heading 2 style | titre 2 | Überschrift 2 | título 2
+- ctrl+shift+n :: Normal style | style normal | Standard | normal
+- ctrl+shift+l :: Bulleted list | liste à puces | Aufzählung | lista con viñetas
+- f7 :: Spelling and grammar check | orthographe et grammaire | Rechtschreibung | ortografía
+- shift+f3 :: Change case (UPPER, lower, Title) | changer la casse | Groß-/Kleinschreibung | cambiar mayúsculas
+- ctrl+shift+e :: Track changes on or off | suivi des modifications | Änderungen nachverfolgen | control de cambios
+- ctrl+alt+m :: New comment | nouveau commentaire | neuer Kommentar | nuevo comentario
+- ctrl+shift+g :: Word count | statistiques | Wörter zählen | contar palabras
+- f12 :: Save As | enregistrer sous | speichern unter | guardar como
+- ctrl+home :: Go to the start of the document | début du document | Dokumentanfang | inicio del documento
+- ctrl+end :: Go to the end of the document | fin du document | Dokumentende | final del documento
+- alt+shift+d :: Insert the date | insérer la date | Datum einfügen | insertar fecha
+- ctrl+alt+f :: Footnote | note de bas de page | Fußnote | nota al pie
+- ctrl+f1 :: Show or hide the ribbon | afficher le ruban | Menüband ein/aus | mostrar cinta
+- alt+q :: Search box "Tell me" (Rechercher) for any command | rechercher une commande | Suche | buscar comando
+
+@src Microsoft Support: Keyboard shortcuts in Excel, checked 2026-12-18
+@set excel Excel
+- ctrl+shift+l :: Filter on or off | filtre | Filter | filtro
+- ctrl+t :: Format as table | mettre sous forme de tableau | als Tabelle formatieren | dar formato como tabla
+- alt+= :: AutoSum | somme automatique | AutoSumme | autosuma
+- ctrl+1 :: Format Cells dialog | format de cellule | Zellen formatieren | formato de celdas
+- ctrl+shift+$ :: Currency format | format monétaire | Währungsformat | formato moneda
+- ctrl+shift+% :: Percentage format | format pourcentage | Prozentformat | formato porcentaje
+- ctrl+; :: Insert today's date | date du jour | heutiges Datum | fecha de hoy
+- ctrl+shift+: :: Insert the current time | heure actuelle | aktuelle Uhrzeit | hora actual
+- f2 :: Edit the active cell | modifier la cellule | Zelle bearbeiten | editar celda
+- f4 :: Toggle absolute reference ($A$1) while editing a formula | référence absolue | absoluter Bezug | referencia absoluta
+- ctrl+` :: Show formulas | afficher les formules | Formeln anzeigen | mostrar fórmulas
+- ctrl+e :: Flash Fill | remplissage instantané | Blitzvorschau | relleno rápido
+- ctrl+d :: Fill down | recopier vers le bas | nach unten ausfüllen | rellenar hacia abajo
+- ctrl+r :: Fill right | recopier vers la droite | nach rechts ausfüllen | rellenar hacia la derecha
+- ctrl+plus :: Insert row, column or cells | insérer | einfügen | insertar
+- ctrl+minus :: Delete row, column or cells | supprimer | löschen | eliminar
+- ctrl+space :: Select the whole column | sélectionner la colonne | Spalte markieren | seleccionar columna
+- shift+space :: Select the whole row | sélectionner la ligne | Zeile markieren | seleccionar fila
+- ctrl+9 :: Hide rows | masquer les lignes | Zeilen ausblenden | ocultar filas
+- ctrl+0 :: Hide columns | masquer les colonnes | Spalten ausblenden | ocultar columnas
+- ctrl+arrow :: Jump to the edge of the data | aller au bord des données | zum Datenrand springen | ir al borde de datos
+- ctrl+home :: Go to cell A1 | aller en A1 | zu A1 | ir a A1
+- ctrl+g :: Go To (a cell or range) | atteindre | gehe zu | ir a
+- ctrl+page down :: Next sheet | feuille suivante | nächstes Blatt | hoja siguiente
+- ctrl+page up :: Previous sheet | feuille précédente | vorheriges Blatt | hoja anterior
+- shift+f11 :: New sheet | nouvelle feuille | neues Arbeitsblatt | nueva hoja
+- alt+enter :: New line inside a cell | retour à la ligne dans la cellule | Zeilenumbruch in Zelle | salto de línea en celda
+- ctrl+enter :: Fill the selected cells with the same entry | remplir la sélection
+- f9 :: Recalculate | recalculer | neu berechnen | recalcular
+- alt+f1 :: Insert a chart of the data | graphique | Diagramm | gráfico
+- f11 :: Chart on a new sheet | graphique sur une feuille
+- ctrl+shift+& :: Outline border | bordure | Rahmen | borde
+- alt+q :: Search box for any command | rechercher | Suche | buscar
+
+@src Microsoft Support: Keyboard shortcuts in PowerPoint, checked 2026-12-18
+@set powerpoint PowerPoint
+- ctrl+m :: New slide | nouvelle diapositive | neue Folie | nueva diapositiva | شريحة جديدة
+- f5 :: Start the slide show from the beginning | diaporama depuis le début | Bildschirmpräsentation von Anfang an | presentación desde el principio
+- shift+f5 :: Start the slide show from the current slide | diaporama à partir de la diapositive actuelle | ab aktueller Folie | desde la diapositiva actual
+- esc :: End the slide show | quitter le diaporama | Präsentation beenden | terminar presentación
+- b :: Black screen during the show | écran noir | schwarzer Bildschirm | pantalla negra
+- ctrl+d :: Duplicate the slide or object | dupliquer | duplizieren | duplicar
+- ctrl+g :: Group objects | grouper | gruppieren | agrupar
+- ctrl+shift+g :: Ungroup | dissocier | Gruppierung aufheben | desagrupar
+- alt+f5 :: Presenter view | mode présentateur | Referentenansicht | vista moderador
+- ctrl+k :: Hyperlink | lien | Link | vínculo
+
+@src Microsoft Support: Keyboard shortcuts for Outlook (classic and new), checked 2026-12-18
+@set outlook Outlook
+- ctrl+n :: New email (in Mail) | nouveau message | neue E-Mail | nuevo correo
+- ctrl+shift+m :: New email from anywhere | nouveau message | neue E-Mail | nuevo mensaje
+- ctrl+r :: Reply | répondre | antworten | responder
+- ctrl+shift+r :: Reply all | répondre à tous | allen antworten | responder a todos
+- ctrl+f :: Forward (classic Outlook) | transférer | weiterleiten | reenviar
+- ctrl+enter :: Send (the guard asks) | envoyer | senden | enviar
+- ctrl+e :: Search the mailbox | rechercher | suchen | buscar
+- ctrl+q :: Mark as read | marquer comme lu | als gelesen markieren | marcar como leído
+- ctrl+u :: Mark as unread | marquer comme non lu | als ungelesen markieren | marcar como no leído
+- ctrl+1 :: Mail | courrier | E-Mail | correo
+- ctrl+2 :: Calendar | calendrier | Kalender | calendario
+- ctrl+3 :: Contacts / People | contacts | Kontakte | contactos
+- ctrl+4 :: Tasks / To Do | tâches | Aufgaben | tareas
+- ctrl+shift+a :: New appointment | nouveau rendez-vous | neuer Termin | nueva cita
+- ctrl+shift+q :: New meeting request | nouvelle réunion | neue Besprechung | nueva reunión
+- delete :: Delete the message | supprimer | löschen | eliminar
+- insert :: Flag for follow-up (classic) | indicateur de suivi | zur Nachverfolgung | marca de seguimiento
+- f9 :: Send and receive all (classic) | envoyer/recevoir | senden/empfangen | enviar y recibir
+
+@src Microsoft Support: Keyboard shortcuts for Microsoft Teams, checked 2026-12-18
+@set teams Teams
+- ctrl+e :: Search | rechercher | suchen | buscar
+- ctrl+n :: New chat | nouvelle conversation | neuer Chat | nuevo chat
+- ctrl+shift+m :: Mute or unmute in a call | couper le micro | Stummschaltung | silenciar micrófono
+- ctrl+shift+o :: Camera on or off in a call | activer la caméra | Kamera ein/aus | cámara
+- ctrl+shift+k :: Raise or lower your hand | lever la main | Hand heben | levantar la mano
+- ctrl+shift+h :: Hang up | raccrocher | auflegen | colgar
+- ctrl+shift+a :: Accept a video call | accepter un appel vidéo | Videoanruf annehmen | aceptar videollamada
+- ctrl+shift+s :: Accept an audio call | accepter un appel audio | Audioanruf annehmen | aceptar llamada
+- ctrl+shift+d :: Decline a call | refuser l'appel | Anruf ablehnen | rechazar llamada
+- ctrl+shift+x :: Expand the compose box | développer la zone de saisie | Eingabefeld erweitern | expandir cuadro de redacción
+- ctrl+1 :: Activity | activité | Aktivität | actividad
+- ctrl+2 :: Chat | conversation | Chat | chat
+- ctrl+3 :: Teams | équipes | Teams | equipos
+- ctrl+4 :: Calendar | calendrier | Kalender | calendario
+- ctrl+. :: Show all shortcuts | raccourcis clavier | Tastenkombinationen | métodos abreviados
+
+@src VS Code docs: Key Bindings (Windows default keymap), checked 2026-12-18
+@set vscode VS Code
+- ctrl+shift+p :: Command Palette (run any command) | palette de commandes | Befehlspalette | paleta de comandos
+- ctrl+p :: Quick Open a file by name | ouvrir un fichier rapidement | Datei schnell öffnen | abrir archivo rápido
+- ctrl+, :: Settings | paramètres | Einstellungen | configuración
+- ctrl+` :: Toggle the integrated terminal | terminal intégré | integriertes Terminal | terminal integrado :: commands in it need the user's OK
+- ctrl+b :: Toggle the side bar | barre latérale | Seitenleiste | barra lateral
+- ctrl+shift+e :: Explorer view | explorateur | Explorer | explorador
+- ctrl+shift+f :: Search in all files | rechercher dans les fichiers | in Dateien suchen | buscar en archivos
+- ctrl+shift+g :: Source control (git) | contrôle de code source | Quellcodeverwaltung | control de código fuente
+- ctrl+shift+x :: Extensions | extensions | Erweiterungen | extensiones
+- ctrl+shift+d :: Run and debug | exécuter et déboguer | Ausführen und Debuggen | ejecutar y depurar
+- f5 :: Start debugging | démarrer le débogage | Debuggen starten | iniciar depuración
+- ctrl+g :: Go to line | aller à la ligne | gehe zu Zeile | ir a línea
+- ctrl+/ :: Toggle line comment | commenter la ligne | Zeilenkommentar | comentar línea
+- shift+alt+f :: Format the document | mettre en forme le document | Dokument formatieren | dar formato al documento
+- f2 :: Rename symbol | renommer le symbole | Symbol umbenennen | cambiar nombre de símbolo
+- f12 :: Go to definition | atteindre la définition | Gehe zu Definition | ir a definición
+- ctrl+d :: Select the next occurrence | sélectionner l'occurrence suivante | nächstes Vorkommen | siguiente coincidencia
+- alt+up :: Move the line up | déplacer la ligne vers le haut | Zeile nach oben | mover línea arriba
+- shift+alt+down :: Copy the line down | copier la ligne vers le bas | Zeile nach unten kopieren | copiar línea abajo
+- ctrl+shift+k :: Delete the line | supprimer la ligne | Zeile löschen | eliminar línea
+- ctrl+\ :: Split the editor | fractionner l'éditeur | Editor teilen | dividir editor
+- ctrl+k z :: Zen mode | mode zen | Zen-Modus | modo zen
+- ctrl+k ctrl+t :: Change the color theme | thème de couleur | Farbdesign | tema de color
+- ctrl+n :: New file | nouveau fichier | neue Datei | nuevo archivo
+- ctrl+k ctrl+s :: Keyboard shortcuts editor | raccourcis clavier | Tastenkombinationen | atajos de teclado
+- ctrl+j :: Toggle the panel (terminal, problems) | panneau | Panel | panel
+
+@src Microsoft Support: Notepad, Paint, Photos and Terminal shortcuts, checked 2026-12-18
+@set notepad Notepad
+- ctrl+n :: New tab | nouvel onglet | neuer Tab | nueva pestaña
+- ctrl+shift+n :: New window | nouvelle fenêtre | neues Fenster | nueva ventana
+- ctrl+h :: Replace | remplacer | ersetzen | reemplazar
+- ctrl+g :: Go to line | atteindre la ligne | gehe zu Zeile | ir a línea
+- f5 :: Insert time and date | insérer l'heure et la date | Uhrzeit/Datum einfügen | insertar hora y fecha
+- ctrl+plus :: Zoom in | zoom avant | vergrößern | acercar
+- ctrl+0 :: Restore default zoom | zoom par défaut | Standardzoom | zoom predeterminado
+- ctrl+shift+s :: Save As | enregistrer sous | speichern unter | guardar como
+
+@set paint Paint
+- ctrl+e :: Image properties (canvas size in pixels) | propriétés de l'image | Bildeigenschaften | propiedades de la imagen
+- ctrl+w :: Resize and skew | redimensionner | Größe ändern | cambiar tamaño
+- ctrl+shift+x :: Crop to the selection | rogner | zuschneiden | recortar
+- ctrl+r :: Show or hide rulers | règles | Lineale | reglas
+- ctrl+g :: Show or hide gridlines | quadrillage | Gitternetzlinien | líneas de cuadrícula
+- ctrl+plus :: Zoom in | zoom avant | vergrößern | acercar
+- ctrl+page up :: Zoom in | zoom avant
+
+@set photos Photos
+- ctrl+e :: Edit the image | modifier l'image | bearbeiten | editar
+- ctrl+r :: Rotate | faire pivoter | drehen | girar
+- delete :: Delete the photo | supprimer | löschen | eliminar :: the guard asks
+- f11 :: Full screen | plein écran | Vollbild | pantalla completa
+- right :: Next photo | photo suivante | nächstes Foto | siguiente foto
+- ctrl+plus :: Zoom in | zoom avant | vergrößern | acercar
+
+@set terminal Terminal
+- ctrl+shift+t :: New tab (default profile) | nouvel onglet | neuer Tab | nueva pestaña
+- ctrl+shift+w :: Close the pane | fermer le volet | Bereich schließen | cerrar panel
+- alt+shift+plus :: Split pane vertically | fractionner verticalement | vertikal teilen | dividir verticalmente
+- alt+shift+minus :: Split pane horizontally | fractionner horizontalement | horizontal teilen | dividir horizontalmente
+- ctrl+, :: Settings | paramètres | Einstellungen | configuración
+- ctrl+shift+f :: Find | rechercher | suchen | buscar
+- ctrl+shift+p :: Command palette | palette de commandes | Befehlspalette | paleta de comandos
+
+@src Spotify Support: Keyboard shortcuts (desktop app), checked 2026-12-18
+@set spotify Spotify
+- space :: Play or pause | lecture pause | Wiedergabe Pause | reproducir pausar
+- ctrl+right :: Next track | piste suivante | nächster Titel | siguiente canción
+- ctrl+left :: Previous track | piste précédente | vorheriger Titel | canción anterior
+- ctrl+up :: Volume up | monter le volume | lauter | subir volumen
+- ctrl+down :: Volume down | baisser le volume | leiser | bajar volumen
+- ctrl+s :: Shuffle | lecture aléatoire | Zufallswiedergabe | aleatorio
+- ctrl+r :: Repeat | répéter | wiederholen | repetir
+- ctrl+k :: Search | rechercher | suchen | buscar
+- ctrl+l :: Search (older versions) | rechercher
+- alt+shift+b :: Like the song (add to Liked Songs) | ajouter aux titres likés | zu Lieblingssongs | me gusta
+- ctrl+n :: New playlist | nouvelle playlist | neue Playlist | nueva lista
+- ctrl+? :: Show all shortcuts | raccourcis clavier | Tastenkombinationen
+
+@src Discord Support: Keyboard shortcuts, checked 2026-12-18
+@set discord Discord
+- ctrl+k :: Quick switcher (jump to a server, channel or DM) | sélecteur rapide | Schnellwechsler | selector rápido
+- ctrl+shift+m :: Mute the microphone | couper le micro | Mikrofon stummschalten | silenciar micrófono
+- ctrl+shift+d :: Deafen | se mettre en sourdine | taub schalten | ensordecer
+- alt+up :: Previous channel | salon précédent | vorheriger Kanal | canal anterior
+- alt+down :: Next channel | salon suivant | nächster Kanal | siguiente canal
+- ctrl+alt+up :: Previous server | serveur précédent | vorheriger Server | servidor anterior
+- ctrl+alt+down :: Next server | serveur suivant | nächster Server | siguiente servidor
+- ctrl+f :: Search messages | rechercher | Nachrichten durchsuchen | buscar mensajes
+- escape :: Mark the channel as read | marquer comme lu | als gelesen markieren | marcar como leído
+- ctrl+/ :: Show all shortcuts | raccourcis clavier | Tastenkombinationen | atajos

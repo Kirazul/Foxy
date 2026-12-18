@@ -1,0 +1,982 @@
+; Windows Settings pages by ms-settings: URI. launch_app "ms-settings:<page>" opens the page in one step.
+; URIs: Microsoft Learn "Launch Windows Settings" (learn.microsoft.com/windows/apps/develop/launch/launch-settings),
+; checked 2026-12-18. Page names in French, German, Spanish and Arabic: Windows 11 24H2 interface.
+@src MS Learn: Launch Windows Settings (ms-settings URIs), checked 2026-12-18
+
+; ---------------------------------------------------------------- System
+== Open Settings home
+id: settings-home
+aka: open settings | windows settings | parameters app | ouvrir les paramètres | paramètres windows | Einstellungen öffnen | abrir configuración | configuración de windows | الإعدادات | افتح الإعدادات
+app: Settings
+do: ms-settings:
+note: win+i opens it too. The search box at the top of Settings finds any setting by name.
+
+== Display settings: resolution, scale, orientation, brightness
+id: settings-display
+aka: display settings | screen resolution | change resolution | scale and layout | text size zoom 125% | screen orientation rotate screen | brightness | paramètres d'affichage | écran | résolution d'écran | mise à l'échelle | luminosité | Bildschirm | Anzeigeeinstellungen | Bildschirmauflösung | Skalierung | Helligkeit | pantalla | resolución de pantalla | escala | brillo | إعدادات العرض | دقة الشاشة | سطوع الشاشة
+app: Settings
+do: ms-settings:display
+steps: System > Display (FR: Système > Écran; DE: System > Bildschirm; ES: Sistema > Pantalla). "Display resolution" (Résolution d'affichage), "Scale" (Mise à l'échelle), "Display orientation" (Orientation de l'écran), Brightness slider (Luminosité) on laptops.
+note: ms-settings:screenrotation opens the same page. A new resolution asks "Keep changes?" and reverts after 15 s unless confirmed.
+
+== Advanced display settings: refresh rate
+id: settings-display-advanced
+aka: refresh rate | 144hz | hz | advanced display | fréquence d'actualisation | paramètres d'affichage avancés | Bildwiederholfrequenz | erweiterte Anzeigeeinstellungen | frecuencia de actualización | configuración de pantalla avanzada | معدل التحديث
+app: Settings
+do: ms-settings:display-advanced
+steps: System > Display > Advanced display (Affichage avancé): "Choose a refresh rate" (Choisir une fréquence d'actualisation).
+note: On Windows 11 this URI opens System > Display; scroll to "Advanced display".
+
+== Graphics settings: GPU per app, HDR
+id: settings-graphics
+aka: graphics settings | gpu preference | high performance gpu for an app | paramètres graphiques | préférence GPU | Grafikeinstellungen | configuración de gráficos | إعدادات الرسومات
+app: Settings
+do: ms-settings:display-advancedgraphics
+steps: System > Display > Graphics: pick an app, Options, "High performance" (Performances élevées).
+
+== Default graphics settings
+id: settings-graphics-default
+aka: default graphics settings | hardware-accelerated gpu scheduling | variable refresh rate | auto hdr | paramètres graphiques par défaut | planification GPU | Standardgrafikeinstellungen
+app: Settings
+do: ms-settings:display-advancedgraphics-default
+
+== Night light: warmer colours at night
+id: settings-nightlight
+aka: night light | blue light filter | warm screen | reduce blue light | éclairage nocturne | lumière bleue | Nachtmodus | Nachtlicht | Blaulichtfilter | luz nocturna | filtro de luz azul | الإضاءة الليلية | فلتر الضوء الأزرق
+app: Settings
+do: ms-settings:nightlight
+steps: System > Display > Night light (Éclairage nocturne): "Turn on now" (Activer maintenant), Strength slider, Schedule.
+note: Also a button in quick settings (win+a).
+
+== Sound settings: output and input devices, volume
+id: settings-sound
+aka: sound settings | audio settings | speakers | headphones output | choose output device | volume | microphone input | paramètres son | son | sortie audio | haut-parleurs | Soundeinstellungen | Sound | Lautstärke | Ausgabegerät | configuración de sonido | sonido | salida de audio | altavoces | إعدادات الصوت | الصوت | السماعات
+app: Settings
+do: ms-settings:sound
+steps: System > Sound (Système > Son; System > Sound; Sistema > Sonido). Output (Sortie / Ausgabe / Salida): choose the device and its Volume. Input (Entrée / Eingabe / Entrada): choose the microphone and its Volume.
+
+== Sound devices: enable or disable audio devices
+id: settings-sound-devices
+aka: sound devices | all sound devices | disable audio device | tous les périphériques audio | appareils audio | Alle Audiogeräte | todos los dispositivos de sonido | أجهزة الصوت
+app: Settings
+do: ms-settings:sound-devices
+steps: System > Sound > All sound devices (Tous les périphériques audio): pick a device, Allow / Don't allow (Autoriser / Ne pas autoriser).
+
+== Microphone settings: default input device, input volume, test the mic
+id: settings-sound-microphone
+aka: microphone settings | default microphone | mic volume | input volume | test microphone | sound settings for the microphone | paramètres du microphone | micro | volume d'entrée | Mikrofon | Mikrofoneinstellungen | Eingangslautstärke | configuración del micrófono | micrófono | volumen de entrada | إعدادات الميكروفون | الميكروفون
+app: Settings
+do: ms-settings:sound-defaultinputproperties
+steps: Opens the properties of the default microphone: Input volume (Volume d'entrée), "Start test" (Démarrer le test), Format, Audio enhancements.
+note: To choose which microphone is used: ms-settings:sound, section Input. Apps' permission to use the microphone: ms-settings:privacy-microphone.
+
+== Speaker settings: default output device properties
+id: settings-sound-output
+aka: speaker properties | default audio output | output device properties | mono audio | spatial sound | propriétés du haut-parleur | son spatial | audio mono | Lautsprechereigenschaften | Raumklang | propiedades del altavoz | sonido espacial | خصائص السماعات
+app: Settings
+do: ms-settings:sound-defaultoutputproperties
+steps: Properties of the default speakers: Volume, Left/Right balance, Spatial sound (Son spatial), Audio enhancements.
+note: Mono audio is in ms-settings:easeofaccess-audio.
+
+== Volume mixer: volume per app and output device per app
+id: settings-volume-mixer
+aka: volume mixer | app volume | per-app volume | change volume of one app | mélangeur de volume | volume des applications | Lautstärkemixer | App-Lautstärke | mezclador de volumen | volumen de aplicaciones | خالط مستوى الصوت
+app: Settings
+do: ms-settings:apps-volume
+steps: System > Sound > Volume mixer (Mélangeur de volume; Lautstärkemixer; Mezclador de volumen): one slider per app, and its output/input device.
+note: The classic mixer: launch_app "sndvol".
+
+== Notifications settings: turn notifications on or off, per app
+id: settings-notifications
+aka: notifications | turn off notifications | stop notifications from an app | notification banners | paramètres de notification | désactiver les notifications | Benachrichtigungen | Benachrichtigungen deaktivieren | notificaciones | desactivar notificaciones | الإشعارات | إيقاف الإشعارات
+app: Settings
+do: ms-settings:notifications
+steps: System > Notifications (Système > Notifications; Benachrichtigungen; Notificaciones): main switch at the top, then one switch per app below.
+
+== Do not disturb and Focus
+id: settings-focus
+aka: do not disturb | dnd | focus session | focus assist | quiet hours | ne pas déranger | concentration | assistant de concentration | Nicht stören | Fokus | Benachrichtigungsassistent | no molestar | concentración | asistente de concentración | عدم الإزعاج | التركيز
+app: Settings
+do: ms-settings:quiethours
+steps: System > Notifications > "Do not disturb" switch (Ne pas déranger; Nicht stören; No molestar). Focus (Concentration / Fokus / Concentración) is under System > Focus.
+note: ms-settings:quietmomentsscheduled opens the "During these hours" automatic rules; ms-settings:quietmomentsgame the full-screen game rule; ms-settings:quietmomentspresentation the duplicated-display rule.
+
+== Power and sleep: when the screen turns off and the PC sleeps
+id: settings-power
+aka: power settings | sleep settings | screen timeout | turn off screen after | sleep after | power mode | best performance | battery | paramètres d'alimentation | mise en veille | délai d'extinction de l'écran | mode d'alimentation | alimentation et batterie | Energieeinstellungen | Netzbetrieb und Akku | Energiesparmodus | Bildschirm ausschalten nach | Energiemodus | energía y batería | suspensión | apagar pantalla después de | modo de energía | الطاقة والسكون | إعدادات الطاقة | وضع السكون
+app: Settings
+do: ms-settings:powersleep
+steps: System > Power & battery (Alimentation et batterie; Netzbetrieb und Akku; Energía y batería) > "Screen, sleep & hibernate timeouts" (Délais d'expiration de l'écran, de la mise en veille et de la mise en veille prolongée): choose the minutes. "Power mode" (Mode d'alimentation / Energiemodus / Modo de energía): Best performance (Performances optimales).
+note: Classic power plans and what the power button or closing the lid does: launch_app "powercfg.cpl" > "Choose what the power buttons do".
+
+== Battery saver / energy saver
+id: settings-batterysaver
+aka: battery saver | energy saver | save battery | low battery mode | économiseur de batterie | économiseur d'énergie | Energiesparmodus | Stromsparmodus | ahorro de batería | ahorro de energía | توفير البطارية | موفر الطاقة
+app: Settings
+do: ms-settings:batterysaver
+steps: System > Power & battery > Energy saver (Économiseur d'énergie): "Turn on now" / "Always use energy saver".
+note: Only on PCs with a battery. ms-settings:batterysaver-settings and ms-settings:batterysaver-usagedetails (Battery usage per app) open the related parts.
+
+== Battery usage per app
+id: settings-battery-usage
+aka: battery usage | which app drains battery | utilisation de la batterie | Akkunutzung | uso de la batería | استهلاك البطارية
+app: Settings
+do: ms-settings:batterysaver-usagedetails
+
+== Energy recommendations
+id: settings-energy-recommendations
+aka: energy recommendations | reduce carbon footprint | recommandations énergétiques | Energieempfehlungen | recomendaciones de energía
+app: Settings
+do: ms-settings:energyrecommendations
+
+== Storage: free up space, cleanup recommendations
+id: settings-storage
+aka: storage | disk space | free up space | how much space is left | clean temporary files | stockage | libérer de l'espace | espace disque | fichiers temporaires | Speicher | Speicherplatz freigeben | temporäre Dateien | almacenamiento | liberar espacio | archivos temporales | التخزين | مساحة القرص | تحرير مساحة
+app: Settings
+do: ms-settings:storagesense
+steps: System > Storage (Système > Stockage; System > Speicher; Sistema > Almacenamiento): Temporary files (Fichiers temporaires) to delete, "Cleanup recommendations" (Recommandations de nettoyage).
+note: Deleting files goes through the guard. The classic tool: launch_app "cleanmgr".
+
+== Storage Sense: automatic cleanup
+id: settings-storage-sense
+aka: storage sense | automatic cleanup | empty recycle bin automatically | assistant stockage | nettoyage automatique | Speicheroptimierung | sensor de almacenamiento | استشعار التخزين
+app: Settings
+do: ms-settings:storagepolicies
+steps: System > Storage > Storage Sense (Assistant Stockage / Speicheroptimierung / Sensor de almacenamiento): switch, schedule, how long files stay in the Recycle Bin and Downloads.
+
+== Storage recommendations
+id: settings-storage-recommendations
+aka: cleanup recommendations | large unused files | recommandations de nettoyage | Bereinigungsempfehlungen | recomendaciones de limpieza
+app: Settings
+do: ms-settings:storagerecommendations
+
+== Disks and volumes: partitions, drive letters
+id: settings-disks
+aka: disks and volumes | partitions | drive letter | format drive | rename drive | disques et volumes | lettre de lecteur | Datenträger und Volumes | Laufwerksbuchstabe | discos y volúmenes | letra de unidad | الأقراص ووحدات التخزين
+app: Settings
+do: ms-settings:disksandvolumes
+note: Formatting or deleting a volume erases data: only when the user clearly asked (the guard asks).
+
+== Default save locations: where new files are saved
+id: settings-save-locations
+aka: default save location | save new apps to drive | where new content is saved | emplacements d'enregistrement | Speicherorte | ubicaciones de guardado
+app: Settings
+do: ms-settings:savelocations
+steps: System > Storage > Advanced storage settings > "Where new content is saved" (Emplacement d'enregistrement du nouveau contenu).
+
+== Multitasking: snap windows, alt+tab, title bar shake
+id: settings-multitasking
+aka: snap windows | snap layouts | multitasking | alt tab shows edge tabs | title bar window shake | ancrer les fenêtres | multitâche | Fenster andocken | Multitasking | ajustar ventanas | multitarea | تعدد المهام | محاذاة النوافذ
+app: Settings
+do: ms-settings:multitasking
+steps: System > Multitasking (Multitâche; Multitasking; Multitarea): "Snap windows" (Ancrer les fenêtres / Fenster andocken / Ajustar ventanas), Desktops, Alt+Tab.
+
+== Clipboard settings: clipboard history and sync
+id: settings-clipboard
+aka: clipboard settings | turn on clipboard history | clear clipboard | sync clipboard across devices | presse-papiers | historique du presse-papiers | effacer le presse-papiers | Zwischenablage | Zwischenablageverlauf | portapapeles | historial del portapapeles | الحافظة | سجل الحافظة
+app: Settings
+do: ms-settings:clipboard
+steps: System > Clipboard (Système > Presse-papiers; Zwischenablage; Portapapeles): "Clipboard history" switch, "Clear clipboard data" (Effacer les données du Presse-papiers).
+note: win+v shows the history (and offers to turn it on).
+
+== Projecting to this PC
+id: settings-project
+aka: projecting to this pc | miracast receiver | cast to this pc | projection sur ce pc | Projizieren auf diesen PC | proyección en este pc | العرض على هذا الكمبيوتر
+app: Settings
+do: ms-settings:project
+note: Needs the optional feature "Wireless Display". To cast this PC to a TV: win+k.
+
+== Remote Desktop: allow remote connections to this PC
+id: settings-remotedesktop
+aka: remote desktop | enable remote desktop | rdp | allow remote connections | bureau à distance | activer le bureau à distance | Remotedesktop | escritorio remoto | سطح المكتب البعيد
+app: Settings
+do: ms-settings:remotedesktop
+steps: System > Remote Desktop (Bureau à distance): switch. Needs Windows Pro or higher.
+note: Opening remote access is a security change: only when the user asks.
+
+== About this PC: Windows version, device name, specs, rename PC
+id: settings-about
+aka: about | system information | pc specs | how much ram | processor | windows version | device name | rename this pc | product id | informations système | à propos | spécifications | renommer ce pc | Info | Systeminfo | Gerätename | Diesen PC umbenennen | información | acerca de | especificaciones | cambiar el nombre de este equipo | حول | معلومات النظام | مواصفات الجهاز | caractéristiques du pc | combien de ram | Arbeitsspeicher | wie viel RAM | Prozessor | memoria ram
+app: Settings
+do: ms-settings:about
+steps: System > About (Système > Informations système; System > Info; Sistema > Información): Device specifications (RAM, processor), Windows specifications (edition, version, OS build). "Rename this PC" (Renommer ce PC) at the top.
+note: winver shows the version and build in a small dialog; msinfo32 shows full details.
+
+== Nearby sharing and shared experiences
+id: settings-crossdevice
+aka: nearby sharing | share across devices | shared experiences | partage de proximité | expériences partagées | Umgebungsfreigabe | Geräteübergreifendes Teilen | uso compartido en proximidad | experiencias compartidas | المشاركة القريبة
+app: Settings
+do: ms-settings:crossdevice
+steps: System > Nearby sharing (Partage de proximité): Off / My devices only / Everyone nearby.
+
+== Presence sensing
+id: settings-presence
+aka: presence sensing | wake on approach | lock on leave | détection de présence | Anwesenheitserkennung | detección de presencia
+app: Settings
+do: ms-settings:presence
+note: Only on PCs with a presence sensor.
+
+== Tablet mode (Windows 10 only)
+id: settings-tabletmode
+aka: tablet mode | mode tablette | Tabletmodus | modo tableta
+app: Settings
+do: ms-settings:tabletmode
+note: Removed in Windows 11: it switches by itself on 2-in-1 PCs.
+
+== Device encryption
+id: settings-device-encryption
+aka: device encryption | encrypt drive | bitlocker | chiffrement de l'appareil | Geräteverschlüsselung | cifrado de dispositivo | تشفير الجهاز
+app: Settings
+do: ms-settings:deviceencryption
+steps: Privacy & security > Device encryption. BitLocker (Pro): Control Panel "Microsoft.BitLockerDriveEncryption".
+note: Encryption changes are security changes: only when asked; the recovery key matters.
+
+; ---------------------------------------------------------------- Bluetooth & devices
+== Bluetooth settings: turn Bluetooth on or off, pair a device
+id: settings-bluetooth
+aka: bluetooth | open bluetooth settings | turn on bluetooth | turn off bluetooth | pair headphones | connect bluetooth speaker | add a device | bluetooth and devices | paramètres bluetooth | activer le bluetooth | désactiver le bluetooth | associer un casque | ajouter un appareil | bluetooth et appareils | Bluetooth-Einstellungen | Bluetooth einschalten | Bluetooth ausschalten | Gerät koppeln | Bluetooth und Geräte | configuración de bluetooth | activar bluetooth | desactivar bluetooth | emparejar auriculares | agregar dispositivo | bluetooth y dispositivos | البلوتوث | إعدادات البلوتوث | تشغيل البلوتوث | إقران سماعة
+app: Settings
+do: ms-settings:bluetooth
+steps: Bluetooth & devices (Bluetooth et appareils; Bluetooth und Geräte; Bluetooth y dispositivos): the "Bluetooth" switch at the top; "Add device" (Ajouter un appareil / Gerät hinzufügen / Agregar dispositivo) > Bluetooth, then pick the device once it is in pairing mode.
+note: Quick settings (win+a) also has a Bluetooth button. To send a file over Bluetooth: launch_app "fsquirt".
+
+== Connected devices list
+id: settings-connected-devices
+aka: connected devices | devices list | remove a device | unpair | appareils connectés | supprimer un appareil | verbundene Geräte | Gerät entfernen | dispositivos conectados | quitar dispositivo | الأجهزة المتصلة
+app: Settings
+do: ms-settings:connecteddevices
+steps: Bluetooth & devices > Devices (Appareils): the "..." menu of a device > Remove device (Supprimer l'appareil).
+
+== Printers and scanners
+id: settings-printers
+aka: printers | add a printer | printers and scanners | default printer | print queue | remove printer | imprimantes | ajouter une imprimante | imprimantes et scanners | imprimante par défaut | file d'attente | Drucker | Drucker hinzufügen | Drucker und Scanner | Standarddrucker | impresoras | agregar impresora | impresoras y escáneres | impresora predeterminada | الطابعات | إضافة طابعة | الطابعة الافتراضية
+app: Settings
+do: ms-settings:printers
+steps: Bluetooth & devices > Printers & scanners (Imprimantes et scanners; Drucker und Scanner; Impresoras y escáneres): "Add device" (Ajouter un appareil). Click a printer for "Open print queue", "Set as default", "Print test page", "Remove".
+note: "Let Windows manage my default printer" (Autoriser Windows à gérer mon imprimante par défaut) must be off to choose a default yourself.
+
+== Mouse settings: pointer speed, primary button, scroll
+id: settings-mouse
+aka: mouse settings | mouse speed | pointer speed | primary mouse button left right | scroll lines | left handed mouse | souris | vitesse du pointeur | bouton principal | défilement | Maus | Mauszeigergeschwindigkeit | Mausgeschwindigkeit | primäre Maustaste | mouse | velocidad del puntero | botón principal | desplazamiento | الماوس | سرعة المؤشر
+app: Settings
+do: ms-settings:mousetouchpad
+steps: Bluetooth & devices > Mouse (Souris; Maus; Mouse): "Primary mouse button" (Bouton principal de la souris), "Mouse pointer speed" slider (Vitesse du pointeur de la souris), "Lines to scroll at a time".
+note: Pointer size and colour: ms-settings:easeofaccess-mousepointer. Classic mouse dialog: launch_app "main.cpl".
+
+== Touchpad settings: gestures, tap to click, scrolling direction
+id: settings-touchpad
+aka: touchpad | trackpad | tap to click | touchpad gestures | three finger swipe | scrolling direction | disable touchpad | pavé tactile | appuyer pour cliquer | gestes | sens de défilement | Touchpad | Tippen zum Klicken | Gesten | Bildlaufrichtung | panel táctil | tocar para hacer clic | gestos | dirección de desplazamiento | لوحة اللمس
+app: Settings
+do: ms-settings:devices-touchpad
+steps: Bluetooth & devices > Touchpad (Pavé tactile / Touchpad / Panel táctil): main switch, Taps (Appuis), Scroll & zoom ("Scrolling direction"), Three- and four-finger gestures.
+note: Only on PCs with a touchpad.
+
+== Typing settings: autocorrect, text suggestions, touch keyboard
+id: settings-typing
+aka: typing settings | autocorrect | text suggestions | highlight misspelled words | saisie | correction automatique | suggestions de texte | Eingabe | Autokorrektur | Textvorschläge | escritura | autocorrección | sugerencias de texto | الكتابة | التصحيح التلقائي
+app: Settings
+do: ms-settings:typing
+steps: Time & language > Typing (Heure et langue > Saisie; Zeit und Sprache > Eingabe; Hora e idioma > Escritura).
+note: ms-settings:devicestyping-hwkbtextsuggestions: text suggestions for the hardware keyboard.
+
+== Pen and Windows Ink
+id: settings-pen
+aka: pen settings | stylus | windows ink | pen button | stylet | stylo et windows ink | Stift und Windows Ink | lápiz y windows ink | القلم
+app: Settings
+do: ms-settings:pen
+note: ms-settings:pen-button: the pen shortcut button.
+
+== AutoPlay: what happens when a USB drive or phone is plugged in
+id: settings-autoplay
+aka: autoplay | usb drive opens automatically | removable drive default action | exécution automatique | lecture automatique | Automatische Wiedergabe | reproducción automática | التشغيل التلقائي
+app: Settings
+do: ms-settings:autoplay
+steps: Bluetooth & devices > AutoPlay (Exécution automatique): switch, then a default per kind of device.
+
+== USB settings: notifications for USB problems
+id: settings-usb
+aka: usb settings | usb connection errors | usb battery saver | paramètres usb | USB-Einstellungen | configuración usb
+app: Settings
+do: ms-settings:usb
+
+== Camera settings: default camera, brightness, add a network camera
+id: settings-camera
+aka: camera settings | webcam settings | default camera | webcam brightness | paramètres de la caméra | webcam | Kameraeinstellungen | configuración de la cámara | إعدادات الكاميرا
+app: Settings
+do: ms-settings:camera
+steps: Bluetooth & devices > Cameras (Caméras / Kameras / Cámaras): pick a camera for brightness, contrast, rotation, video HDR.
+note: Which apps may use the camera: ms-settings:privacy-webcam.
+
+== Phone Link: connect an Android phone or iPhone
+id: settings-mobile-devices
+aka: phone link | link my phone | connect phone to pc | mobile devices | your phone | lien avec le mobile | téléphone | Smartphone-Link | Mobilgeräte | vincular teléfono | enlace móvil | ربط الهاتف
+app: Settings
+do: ms-settings:mobile-devices
+steps: Bluetooth & devices > Mobile devices (Appareils mobiles): "Manage devices", "Phone Link" switch.
+note: ms-settings:mobile-devices-addphone starts adding a phone (opens the Phone Link app).
+
+== Touch settings
+id: settings-touch
+aka: touch settings | touch gestures | touch screen | interactions tactiles | Toucheingabe | entrada táctil
+app: Settings
+do: ms-settings:devices-touch
+
+== Wheel (Surface Dial)
+id: settings-wheel
+aka: surface dial | wheel settings | molette | Rad | rueda
+app: Settings
+do: ms-settings:wheel
+note: Only with a paired Surface Dial.
+
+; ---------------------------------------------------------------- Network & internet
+== Network and internet status
+id: settings-network
+aka: network settings | internet settings | network status | am i connected | network reset | data usage | réseau et internet | état du réseau | paramètres réseau | réinitialisation du réseau | Netzwerk und Internet | Netzwerkstatus | Netzwerkzurücksetzung | red e internet | estado de la red | restablecer red | الشبكة والإنترنت | إعدادات الشبكة | حالة الشبكة
+app: Settings
+do: ms-settings:network-status
+steps: Network & internet (Réseau et Internet; Netzwerk und Internet; Red e Internet): connection status, Properties, Data usage. Network reset is under Advanced network settings.
+note: Classic adapter list: launch_app "ncpa.cpl".
+
+== Wi-Fi settings: connect, turn Wi-Fi on or off
+id: settings-wifi
+aka: wifi | wi-fi | wireless | connect to wifi | turn on wifi | turn off wifi | available networks | wifi settings | activer le wifi | se connecter au wifi | réseaux disponibles | WLAN | WLAN einschalten | mit WLAN verbinden | verfügbare Netzwerke | wifi | conectarse a wifi | activar wifi | redes disponibles | واي فاي | الاتصال بالواي فاي | تشغيل الواي فاي
+app: Settings
+do: ms-settings:network-wifi
+steps: Network & internet > Wi-Fi: the switch; "Show available networks" (Afficher les réseaux disponibles / Verfügbare Netzwerke anzeigen / Mostrar redes disponibles), pick one, Connect (Se connecter / Verbinden / Conectar).
+note: Only on PCs with a Wi-Fi adapter. The quick list of networks: launch_app "ms-availablenetworks:" or win+a > Wi-Fi arrow. A Wi-Fi password is the user's to type.
+
+== Manage known Wi-Fi networks: forget a network
+id: settings-wifi-known
+aka: known networks | forget wifi network | saved networks | manage known networks | gérer les réseaux connus | oublier un réseau | Bekannte Netzwerke verwalten | Netzwerk entfernen | administrar redes conocidas | olvidar red | الشبكات المعروفة | نسيان الشبكة
+app: Settings
+do: ms-settings:network-wifisettings
+steps: Network & internet > Wi-Fi > Manage known networks (Gérer les réseaux connus): Forget (Oublier / Nicht speichern / Olvidar) next to the network.
+
+== Ethernet settings: IP, DNS, metered connection
+id: settings-ethernet
+aka: ethernet | wired connection | lan cable | static ip | set dns | metered connection | ethernet | connexion filaire | adresse ip | serveur dns | connexion limitée | Ethernet | kabelgebunden | DNS-Server | getaktete Verbindung | ethernet | conexión por cable | servidor dns | conexión de uso medido | إيثرنت | اتصال سلكي
+app: Settings
+do: ms-settings:network-ethernet
+steps: Network & internet > Ethernet: "IP assignment" and "DNS server assignment" > Edit (Modifier / Bearbeiten / Editar); "Metered connection" (Connexion limitée / Getaktete Verbindung / Conexión de uso medido).
+note: For Wi-Fi the same options are under Wi-Fi > the network's Properties.
+
+== Airplane mode
+id: settings-airplane
+aka: airplane mode | flight mode | turn off all wireless | mode avion | Flugzeugmodus | modo avión | وضع الطيران
+app: Settings
+do: ms-settings:network-airplanemode
+steps: Network & internet > Airplane mode (Mode Avion / Flugzeugmodus / Modo avión): switch.
+note: Also in quick settings (win+a). ms-settings:proximity opens the same page.
+
+== Mobile hotspot: share this PC's internet
+id: settings-hotspot
+aka: mobile hotspot | share internet | tethering | hotspot | point d'accès mobile | partage de connexion | Mobiler Hotspot | Internetverbindung freigeben | zona con cobertura inalámbrica móvil | punto de acceso móvil | نقطة اتصال | مشاركة الإنترنت
+app: Settings
+do: ms-settings:network-mobilehotspot
+steps: Network & internet > Mobile hotspot (Point d'accès sans fil mobile; Mobiler Hotspot; Zona con cobertura inalámbrica móvil): switch; Properties > Edit for the name and password.
+
+== VPN settings: add or connect a VPN
+id: settings-vpn
+aka: vpn | add vpn | connect vpn | vpn settings | ajouter un vpn | VPN hinzufügen | agregar vpn | الشبكة الافتراضية الخاصة | في بي إن | إضافة شبكة في بي إن | اتصال vpn
+app: Settings
+do: ms-settings:network-vpn
+steps: Network & internet > VPN: "Add VPN" (Ajouter un VPN / VPN hinzufügen / Agregar VPN), or Connect next to a saved one.
+note: Server addresses and passwords come from the user.
+
+== Proxy settings
+id: settings-proxy
+aka: proxy | proxy server | automatic proxy | paramètres du proxy | serveur proxy | Proxy | Proxyserver | proxy | servidor proxy | الوكيل | البروكسي
+app: Settings
+do: ms-settings:network-proxy
+steps: Network & internet > Proxy: "Automatically detect settings", "Use a proxy server" > Set up (Configurer / Einrichten / Configurar).
+
+== Advanced network settings: adapters, network reset
+id: settings-network-advanced
+aka: advanced network settings | network adapters | disable network adapter | network reset | reset network | paramètres réseau avancés | cartes réseau | réinitialisation du réseau | Erweiterte Netzwerkeinstellungen | Netzwerkadapter | Netzwerk zurücksetzen | configuración de red avanzada | adaptadores de red | restablecimiento de red | إعدادات الشبكة المتقدمة | إعادة تعيين الشبكة
+app: Settings
+do: ms-settings:network-advancedsettings
+steps: Network & internet > Advanced network settings (Paramètres réseau avancés): adapters (Disable/Enable), "Network reset" (Réinitialisation du réseau) at the bottom.
+note: Network reset removes all adapters and restarts the PC: only when clearly asked (the guard asks).
+
+== Cellular and SIM
+id: settings-cellular
+aka: cellular | mobile data | sim card | lte | cellulaire | données mobiles | Mobilfunk | mobile Daten | móvil | datos móviles | البيانات الخلوية
+app: Settings
+do: ms-settings:network-cellular
+note: Only on PCs with a cellular modem.
+
+== Dial-up
+id: settings-dialup
+aka: dial-up | modem connection | accès à distance | numérotation | DFÜ | acceso telefónico
+app: Settings
+do: ms-settings:network-dialup
+
+== DirectAccess
+id: settings-directaccess
+aka: directaccess | corporate network access
+app: Settings
+do: ms-settings:network-directaccess
+note: Only when DirectAccess is enabled by an organization.
+
+== Wi-Fi provisioning
+id: settings-wifi-provisioning
+aka: wi-fi provisioning | hotspot 2.0 | provisionnement wi-fi
+app: Settings
+do: ms-settings:wifi-provisioning
+
+; ---------------------------------------------------------------- Personalization
+== Personalization home
+id: settings-personalization
+aka: personalization | customize windows | personnalisation | Personalisierung | personalización | التخصيص
+app: Settings
+do: ms-settings:personalization
+
+== Change the desktop background / wallpaper
+id: settings-background
+aka: wallpaper | desktop background | change wallpaper | set picture as background | slideshow background | solid color background | fond d'écran | arrière-plan | changer le fond d'écran | Hintergrund | Hintergrundbild ändern | Desktophintergrund | fondo de pantalla | cambiar el fondo | fondo de escritorio | خلفية الشاشة | تغيير الخلفية | خلفية سطح المكتب
+app: Settings
+do: ms-settings:personalization-background
+steps: Personalization > Background (Personnalisation > Arrière-plan; Personalisierung > Hintergrund; Personalización > Fondo): "Personalize your background" (Picture / Solid color / Slideshow / Windows spotlight), then "Browse photos" (Parcourir les photos).
+note: In Photos or File Explorer, right-click an image > Set as (Définir comme) > Background works too.
+
+== Dark mode and light mode, accent colour, transparency
+id: settings-colors
+aka: dark mode | light mode | turn on dark mode | dark theme | night mode for windows | accent color | transparency effects | app mode | mode sombre | mode clair | activer le mode sombre | thème sombre | couleur d'accentuation | effets de transparence | Dunkelmodus | dunkler Modus | heller Modus | Akzentfarbe | Transparenzeffekte | modo oscuro | modo claro | tema oscuro | color de énfasis | efectos de transparencia | الوضع الداكن | الوضع الفاتح | الوضع الليلي | لون التمييز
+app: Settings
+do: ms-settings:colors
+steps: Personalization > Colors (Personnalisation > Couleurs; Personalisierung > Farben; Personalización > Colores): "Choose your mode" (Choisir votre mode / Modus auswählen / Elegir el modo) = Dark (Sombre / Dunkel / Oscuro) or Light (Clair / Hell / Claro); Custom sets Windows and apps separately. "Accent color", "Transparency effects".
+note: The mode is a drop-down (combo box): select it, then pick the item. To undo, pick the previous mode the same way. ms-settings:personalization-colors opens the same page.
+
+== Themes: change the Windows theme, desktop icons
+id: settings-themes
+aka: themes | change theme | desktop icons | show this pc icon on desktop | recycle bin icon on desktop | thèmes | icônes du bureau | afficher ce pc sur le bureau | Designs | Desktopsymbole | temas | iconos del escritorio | السمات | أيقونات سطح المكتب
+app: Settings
+do: ms-settings:themes
+steps: Personalization > Themes (Thèmes / Designs / Temas): pick a theme. "Desktop icon settings" (Paramètres des icônes du bureau / Desktopsymboleinstellungen / Configuración de iconos de escritorio) for This PC, Recycle Bin, User's files.
+
+== Lock screen: picture, Windows spotlight, screen saver
+id: settings-lockscreen
+aka: lock screen | lock screen picture | windows spotlight | screen saver | screensaver | écran de verrouillage | image de l'écran de verrouillage | économiseur d'écran | Sperrbildschirm | Bildschirmschoner | pantalla de bloqueo | protector de pantalla | شاشة القفل | شاشة التوقف
+app: Settings
+do: ms-settings:lockscreen
+steps: Personalization > Lock screen (Écran de verrouillage / Sperrbildschirm / Pantalla de bloqueo): "Personalize your lock screen"; "Screen saver" (Écran de veille / Bildschirmschoner / Protector de pantalla) link at the bottom.
+
+== Start menu settings: layout, recommended, recently opened items
+id: settings-start
+aka: start menu settings | start layout | more pins | show recently added apps | recommended files | recent items in start | paramètres de démarrer | menu démarrer | Start-Einstellungen | Startmenü | configuración de inicio | menú inicio | إعدادات قائمة ابدأ
+app: Settings
+do: ms-settings:personalization-start
+steps: Personalization > Start (Personnalisation > Démarrer; Personalisierung > Start; Personalización > Inicio): Layout, "Show recently added apps", "Show recommended files…", "Folders".
+
+== Folders next to the power button on Start
+id: settings-start-places
+aka: start folders | settings icon on start | downloads folder on start | file explorer on start | dossiers de démarrer | Ordner im Startmenü | carpetas en inicio
+app: Settings
+do: ms-settings:personalization-start-places
+steps: Personalization > Start > Folders (Dossiers / Ordner / Carpetas): switches for Settings, File Explorer, Downloads, Documents…
+
+== Taskbar settings: alignment, auto-hide, icons, system tray
+id: settings-taskbar
+aka: taskbar settings | taskbar alignment left | move start button left | center taskbar | auto hide taskbar | hide taskbar | taskbar icons | widgets button | search box on taskbar | task view button | system tray icons | barre des tâches | aligner à gauche | masquer automatiquement la barre des tâches | icônes de la barre des tâches | Taskleiste | Taskleiste links ausrichten | Taskleiste automatisch ausblenden | barra de tareas | alinear a la izquierda | ocultar automáticamente la barra de tareas | شريط المهام | إخفاء شريط المهام
+app: Settings
+do: ms-settings:taskbar
+steps: Personalization > Taskbar (Personnalisation > Barre des tâches; Personalisierung > Taskleiste; Personalización > Barra de tareas): "Taskbar items" (Search, Task view, Widgets), "Other system tray icons", "Taskbar behaviors" (Comportements de la barre des tâches): "Taskbar alignment" (Alignement: Gauche/Centre) and "Automatically hide the taskbar" (Masquer automatiquement la barre des tâches).
+note: Right-click the taskbar > Taskbar settings opens it too.
+
+== Fonts: install, see and remove fonts
+id: settings-fonts
+aka: fonts | install font | add font | remove font | polices | installer une police | Schriftarten | Schriftart installieren | fuentes | instalar fuente | الخطوط | تثبيت خط
+app: Settings
+do: ms-settings:fonts
+steps: Personalization > Fonts (Polices / Schriftarten / Fuentes): drag font files onto "Drag and drop to install", or right-click a .ttf/.otf > Install.
+note: The fonts folder: launch_app "shell:fonts".
+
+== Text input: touch keyboard, emoji panel, voice typing themes
+id: settings-text-input
+aka: text input | touch keyboard theme | emoji panel settings | saisie de texte | Texteingabe | entrada de texto
+app: Settings
+do: ms-settings:personalization-textinput
+note: ms-settings:personalization-touchkeyboard opens the touch keyboard part.
+
+== Customize the Copilot key
+id: settings-copilot-key
+aka: copilot key | customize copilot key | touche copilot | Copilot-Taste | tecla copilot
+app: Settings
+do: ms-settings:personalization-textinput-copilot-hardwarekey
+
+== Dynamic Lighting: RGB devices
+id: settings-dynamic-lighting
+aka: dynamic lighting | rgb lighting | keyboard backlight colours | éclairage dynamique | Dynamische Beleuchtung | iluminación dinámica
+app: Settings
+do: ms-settings:personalization-lighting
+
+; ---------------------------------------------------------------- Apps
+== Installed apps: uninstall, modify, repair or reset an app
+id: settings-apps
+aka: installed apps | uninstall an app | remove a program | apps and features | repair app | reset app | app size | applications installées | désinstaller une application | supprimer un programme | réparer | réinitialiser | Installierte Apps | App deinstallieren | Programm entfernen | Apps und Features | reparieren | zurücksetzen | aplicaciones instaladas | desinstalar una aplicación | quitar programa | reparar | restablecer | التطبيقات المثبتة | إلغاء تثبيت تطبيق | حذف برنامج
+app: Settings
+do: ms-settings:appsfeatures
+steps: Apps > Installed apps (Applications > Applications installées; Apps > Installierte Apps; Aplicaciones > Aplicaciones instaladas): search the app, its "..." menu > Uninstall (Désinstaller / Deinstallieren / Desinstalar), or Advanced options (Options avancées) > Repair / Reset / Terminate.
+note: Uninstalling needs the user's OK (the guard asks). Classic list: launch_app "appwiz.cpl".
+
+== Advanced options of one app (reset, permissions, background)
+id: settings-app-advanced
+aka: app advanced options | reset an app | terminate app | background app permissions | options avancées de l'application | erweiterte Optionen der App | opciones avanzadas de la aplicación
+app: Settings
+do: ms-settings:appsfeatures-app
+steps: Installed apps > the app's "..." > Advanced options. With a package family name: ms-settings:appsfeatures-app?<PFN>.
+note: Windows 11 has no global background-apps page: it is per app here ("Let this app run in background").
+
+== Default apps: default browser, mail, PDF reader, music player, by file type
+id: settings-default-apps
+aka: default apps | default browser | change default browser | make chrome default | set firefox as default | default pdf reader | default mail app | open files with | file associations | default app for file type | applications par défaut | navigateur par défaut | changer le navigateur par défaut | lecteur pdf par défaut | Standard-Apps | Standardbrowser | Standardbrowser ändern | Standard-PDF-Reader | aplicaciones predeterminadas | navegador predeterminado | cambiar el navegador predeterminado | التطبيقات الافتراضية | المتصفح الافتراضي | تغيير المتصفح الافتراضي
+app: Settings
+do: ms-settings:defaultapps
+steps: Apps > Default apps (Applications > Applications par défaut; Apps > Standard-Apps; Aplicaciones > Aplicaciones predeterminadas): search the app (e.g. Google Chrome), open it, "Set default" (Définir par défaut / Als Standard festlegen / Establecer como predeterminado) at the top, or pick a file type (.pdf, .htm, HTTPS) and choose its app.
+note: Since 2023 updates, ms-settings:defaultapps?registeredAppUser=<app name> opens one app's page directly. ms-settings:defaultbrowsersettings is deprecated on Windows 11.
+
+== Startup apps: apps that start with Windows
+id: settings-startup-apps
+aka: startup apps | stop app from starting automatically | disable startup programs | launch at login | applications de démarrage | démarrage | empêcher le démarrage automatique | Autostart | Autostart-Apps | aplicaciones de inicio | inicio automático | programas de inicio | quitar programas del inicio | تطبيقات بدء التشغيل
+app: Settings
+do: ms-settings:startupapps
+steps: Apps > Startup (Applications > Démarrage; Apps > Autostart; Aplicaciones > Inicio): one switch per app.
+note: Task Manager (ctrl+shift+esc) > Startup apps tab shows the same with impact.
+
+== Optional features: add Windows features
+id: settings-optional-features
+aka: optional features | add a feature | wireless display | rsat | fonctionnalités facultatives | ajouter une fonctionnalité | Optionale Features | características opcionales | الميزات الاختيارية
+app: Settings
+do: ms-settings:optionalfeatures
+steps: System > Optional features (Système > Fonctionnalités facultatives): "View features" to add. Classic "Turn Windows features on or off": launch_app "optionalfeatures".
+note: Installing features needs the user's OK.
+
+== Apps for websites
+id: settings-apps-websites
+aka: apps for websites | open links in app | applications pour les sites web | Apps für Websites | aplicaciones para sitios web
+app: Settings
+do: ms-settings:appsforwebsites
+
+== Offline maps
+id: settings-maps
+aka: offline maps | download maps | cartes hors connexion | Offlinekarten | mapas sin conexión
+app: Settings
+do: ms-settings:maps
+note: ms-settings:maps-downloadmaps opens the download list.
+
+== Video playback settings
+id: settings-video-playback
+aka: video playback | hdr video | battery options for video | lecture vidéo | Videowiedergabe | reproducción de vídeo
+app: Settings
+do: ms-settings:videoplayback
+
+; ---------------------------------------------------------------- Accounts
+== Your account info: picture, Microsoft account
+id: settings-yourinfo
+aka: your info | account picture | change profile picture | microsoft account | sign in with a local account instead | vos informations | photo de compte | Ihre Infos | Kontobild | tu información | imagen de cuenta | معلوماتك | صورة الحساب
+app: Settings
+do: ms-settings:yourinfo
+steps: Accounts > Your info (Comptes > Vos informations; Konten > Ihre Infos; Cuentas > Tu información): "Adjust your photo" (Choose a file / Take a photo).
+
+== Sign-in options: PIN, password, Windows Hello, dynamic lock
+id: settings-signin
+aka: sign-in options | change password | change pin | windows hello face | fingerprint | dynamic lock | require sign-in after sleep | options de connexion | changer le mot de passe | code pin | verrouillage dynamique | Anmeldeoptionen | Kennwort ändern | PIN ändern | dynamische Sperre | opciones de inicio de sesión | cambiar contraseña | bloqueo dinámico | خيارات تسجيل الدخول | تغيير كلمة المرور
+app: Settings
+do: ms-settings:signinoptions
+steps: Accounts > Sign-in options (Comptes > Options de connexion; Konten > Anmeldeoptionen; Cuentas > Opciones de inicio de sesión): PIN (Windows Hello), Password, Facial / Fingerprint recognition, "Dynamic lock" (Verrouillage dynamique).
+note: Passwords and PINs are the user's to type; Foxy never invents or enters them. ms-settings:signinoptions-dynamiclock opens Dynamic lock; ms-settings:signinoptions-launchfaceenrollment, -launchfingerprintenrollment and -launchpinenrollment start the Hello setups; ms-settings:signinoptions-launchsecuritykeyenrollment a security key.
+
+== Other users and family: add a user account
+id: settings-other-users
+aka: other users | add a user | add account | family and other users | guest account | create local account | autres utilisateurs | ajouter un utilisateur | famille | Andere Benutzer | Benutzer hinzufügen | Familie | otros usuarios | agregar usuario | familia | مستخدمون آخرون | إضافة مستخدم
+app: Settings
+do: ms-settings:otherusers
+steps: Accounts > Other users (Autres utilisateurs / Andere Benutzer / Otros usuarios) > "Add account" (Ajouter un compte / Konto hinzufügen / Agregar cuenta). Change account type: click the account > Change account type.
+note: Account changes need the user's OK. ms-settings:family-group opens Family.
+
+== Email and app accounts
+id: settings-email-accounts
+aka: email accounts | accounts used by other apps | add work account | e-mail et comptes | comptes de messagerie | E-Mail und Konten | correo electrónico y cuentas | حسابات البريد
+app: Settings
+do: ms-settings:emailandaccounts
+
+== Access work or school
+id: settings-workplace
+aka: access work or school | join domain | connect work account | intune | accès professionnel ou scolaire | Auf Arbeits- oder Schulkonto zugreifen | obtener acceso a trabajo o escuela
+app: Settings
+do: ms-settings:workplace
+note: ms-settings:workplace-provisioning and ms-settings:workplace-repairtoken are for managed PCs.
+
+== Windows backup and sync of settings
+id: settings-backup
+aka: windows backup | sync settings | remember my apps | onedrive folder backup | sauvegarde windows | synchroniser les paramètres | Windows-Sicherung | Einstellungen synchronisieren | copia de seguridad de windows | sincronizar configuración | النسخ الاحتياطي
+app: Settings
+do: ms-settings:sync
+steps: Accounts > Windows backup (Comptes > Sauvegarde Windows; Konten > Windows-Sicherung): OneDrive folder syncing, Remember my apps, Remember my preferences.
+note: ms-settings:backup is deprecated on Windows 11 and opens this page.
+
+== Set up a kiosk (assigned access)
+id: settings-kiosk
+aka: kiosk mode | assigned access | mode kiosque | Kioskmodus | modo quiosco
+app: Settings
+do: ms-settings:assignedaccess
+
+== Windows Anywhere
+id: settings-windowsanywhere
+aka: windows anywhere
+app: Settings
+do: ms-settings:windowsanywhere
+note: Only on Windows Anywhere-capable devices.
+
+== Provisioning packages
+id: settings-provisioning
+aka: provisioning package | package de configuration | Bereitstellungspaket
+app: Settings
+do: ms-settings:workplace-provisioning
+note: Only when an organization deployed a provisioning package.
+
+; ---------------------------------------------------------------- Time & language
+== Date and time: time zone, set time automatically, sync now
+id: settings-datetime
+aka: date and time | change time | time zone | set time automatically | sync clock | wrong time | daylight saving | date et heure | fuseau horaire | régler l'heure automatiquement | synchroniser l'horloge | Datum und Uhrzeit | Zeitzone | Uhrzeit automatisch festlegen | Uhr synchronisieren | fecha y hora | zona horaria | establecer hora automáticamente | sincronizar reloj | التاريخ والوقت | المنطقة الزمنية | ضبط الوقت
+app: Settings
+do: ms-settings:dateandtime
+steps: Time & language > Date & time (Heure et langue > Date et heure; Zeit und Sprache > Datum und Uhrzeit; Hora e idioma > Fecha y hora): "Set time automatically", "Set time zone automatically", "Time zone" drop-down, "Sync now" (Synchroniser maintenant / Jetzt synchronisieren / Sincronizar ahora).
+
+== Language and region: display language, add a language, keyboard layouts
+id: settings-language
+aka: language settings | change display language | windows language | add a language | add keyboard layout | azerty qwerty | input language | langue et région | changer la langue d'affichage | ajouter une langue | disposition du clavier | Sprache und Region | Anzeigesprache ändern | Sprache hinzufügen | Tastaturlayout | idioma y región | cambiar idioma de visualización | agregar idioma | distribución del teclado | اللغة والمنطقة | تغيير لغة العرض | إضافة لغة | لوحة المفاتيح العربية
+app: Settings
+do: ms-settings:regionlanguage
+steps: Time & language > Language & region (Heure et langue > Langue et région; Zeit und Sprache > Sprache und Region; Hora e idioma > Idioma y región): "Windows display language" drop-down (needs sign-out); "Add a language" (Ajouter une langue); a language's "..." > Language options > Keyboards > "Add a keyboard".
+note: win+space switches between installed keyboard layouts. ms-settings:keyboard opens the same area.
+
+== Region format: date, number and currency formats, country
+id: settings-region-format
+aka: region format | date format | 24 hour clock | decimal separator | country or region | first day of week | format régional | format de date | format 24 heures | séparateur décimal | Regionales Format | Datumsformat | formato regional | formato de fecha | formato de 24 horas | تنسيق المنطقة | تنسيق التاريخ
+app: Settings
+do: ms-settings:regionformatting
+steps: Time & language > Language & region > Region: "Country or region", "Regional format" > Change formats (Modifier les formats / Formate ändern / Cambiar formatos).
+note: Classic dialog with more options: launch_app "intl.cpl".
+
+== Advanced keyboard settings: input method switching, language bar
+id: settings-keyboard-advanced
+aka: advanced keyboard settings | override default input method | language bar | switch input shortcut | paramètres de clavier avancés | barre de langue | Erweiterte Tastatureinstellungen | configuración avanzada del teclado
+app: Settings
+do: ms-settings:keyboard-advanced
+
+== Speech settings: speech language, voices
+id: settings-speech
+aka: speech settings | text to speech voice | speech language | voix | reconnaissance vocale | Sprachausgabe | Spracherkennung | voz | reconocimiento de voz | الكلام
+app: Settings
+do: ms-settings:speech
+steps: Time & language > Speech (Heure et langue > Voix; Zeit und Sprache > Spracherkennung; Hora e idioma > Voz).
+
+== Japanese, Chinese and Korean IME settings
+id: settings-ime
+aka: ime settings | japanese ime | pinyin | wubi | korean ime | cangjie | bopomofo | quick ime
+app: Settings
+do: ms-settings:regionlanguage-jpnime
+note: Others: ms-settings:regionlanguage-chsime-pinyin (+ -domainlexicon, -keyconfig, -udp), ms-settings:regionlanguage-chsime-wubi, ms-settings:regionlanguage-chsime-wubi-udp, ms-settings:regionlanguage-korime, ms-settings:regionlanguage-bpmfime, ms-settings:regionlanguage-cangjieime, ms-settings:regionlanguage-quickime. Each needs that IME installed.
+
+; ---------------------------------------------------------------- Gaming
+== Game Bar settings
+id: settings-gamebar
+aka: game bar | xbox game bar | win+g | barre de jeu | Spieleleiste | barra de juegos | شريط الألعاب
+app: Settings
+do: ms-settings:gaming-gamebar
+note: win+g opens the Game Bar.
+
+== Captures: game recording settings
+id: settings-gamedvr
+aka: captures | game dvr | record gameplay | captures folder | enregistrement de jeu | Aufnahmen | capturas | التسجيل
+app: Settings
+do: ms-settings:gaming-gamedvr
+steps: Gaming > Captures (Jeux > Captures; Spielen > Aufnahmen; Juegos > Capturas): where clips are saved, record what happened, audio.
+note: win+alt+r starts or stops recording; the folder: launch_app "shell:Captures".
+
+== Game Mode
+id: settings-gamemode
+aka: game mode | gaming performance | mode jeu | Spielmodus | modo de juego | وضع الألعاب
+app: Settings
+do: ms-settings:gaming-gamemode
+steps: Gaming > Game Mode (Jeux > Mode Jeu; Spielen > Spielmodus; Juegos > Modo de juego): switch.
+
+== Xbox full screen experience
+id: settings-xbox-mode
+aka: xbox mode | full screen experience | mode xbox
+app: Settings
+do: ms-settings:gaming-fullscreen
+
+; ---------------------------------------------------------------- Accessibility
+== Accessibility: text size (make text bigger)
+id: settings-text-size
+aka: text size | make text bigger | bigger font everywhere | larger text | taille du texte | agrandir le texte | Textgröße | Text vergrößern | tamaño del texto | texto más grande | حجم النص | تكبير الخط
+app: Settings
+do: ms-settings:easeofaccess-display
+steps: Accessibility > Text size (Accessibilité > Taille du texte; Barrierefreiheit > Textgröße; Accesibilidad > Tamaño del texto): slider, then Apply (Appliquer / Anwenden / Aplicar).
+note: To make everything bigger (not just text): ms-settings:display > Scale.
+
+== Visual effects: transparency, animations, scrollbars always shown
+id: settings-visual-effects
+aka: visual effects | turn off animations | always show scrollbars | dismiss notifications after | effets visuels | effets d'animation | Visuelle Effekte | Animationseffekte | efectos visuales | efectos de animación | التأثيرات المرئية
+app: Settings
+do: ms-settings:easeofaccess-visualeffects
+
+== Mouse pointer and touch: pointer size and colour
+id: settings-mouse-pointer
+aka: mouse pointer size | bigger cursor | cursor color | pointer style | touch indicator | taille du pointeur | curseur plus grand | couleur du pointeur | Mauszeigergröße | Zeigerfarbe | tamaño del puntero | color del puntero | حجم مؤشر الماوس
+app: Settings
+do: ms-settings:easeofaccess-mousepointer
+steps: Accessibility > Mouse pointer and touch (Pointeur de souris et interactions tactiles): "Mouse pointer style", "Size" slider.
+
+== Text cursor: thickness and indicator
+id: settings-text-cursor
+aka: text cursor | caret thickness | text cursor indicator | curseur de texte | Textcursor | cursor de texto
+app: Settings
+do: ms-settings:easeofaccess-cursor
+
+== Magnifier
+id: settings-magnifier
+aka: magnifier | zoom the screen | screen magnifier | loupe | Bildschirmlupe | lupa | المكبر
+app: Settings
+do: ms-settings:easeofaccess-magnifier
+note: win+plus starts Magnifier and zooms in, win+minus zooms out, win+esc closes it.
+
+== Color filters: grayscale, colour blindness
+id: settings-color-filters
+aka: color filters | grayscale | black and white screen | colorblind mode | invert colors | filtres de couleur | niveaux de gris | Farbfilter | Graustufen | filtros de color | escala de grises | مرشحات الألوان | تدرج الرمادي
+app: Settings
+do: ms-settings:easeofaccess-colorfilter
+note: win+ctrl+c toggles the filter once the shortcut is turned on on this page.
+
+== Contrast themes (high contrast)
+id: settings-high-contrast
+aka: high contrast | contrast themes | thèmes de contraste | contraste élevé | Kontrastdesigns | Hoher Kontrast | temas de contraste | contraste alto | التباين العالي
+app: Settings
+do: ms-settings:easeofaccess-highcontrast
+note: left alt+left shift+print screen toggles high contrast.
+
+== Narrator: screen reader
+id: settings-narrator
+aka: narrator | screen reader | read the screen aloud | narrateur | lecteur d'écran | Sprachausgabe | Bildschirmleser | narrador | lector de pantalla | الراوي | قارئ الشاشة
+app: Settings
+do: ms-settings:easeofaccess-narrator
+note: win+ctrl+enter turns Narrator on or off. ms-settings:easeofaccess-narrator-isautostartenabled: start Narrator automatically.
+
+== Audio accessibility: mono audio, flash the screen for alerts
+id: settings-audio-accessibility
+aka: mono audio | flash screen for notifications | accessibility audio | audio mono | Monoaudio | audio mono | الصوت الأحادي
+app: Settings
+do: ms-settings:easeofaccess-audio
+
+== Captions and live captions
+id: settings-captions
+aka: captions | subtitles style | live captions | sous-titres | légendes | Untertitel | Liveuntertitel | subtítulos | subtítulos en directo | التسميات التوضيحية
+app: Settings
+do: ms-settings:easeofaccess-closedcaptioning
+note: win+ctrl+l starts live captions.
+
+== Speech recognition and voice access
+id: settings-speech-recognition
+aka: voice access | voice typing | speech recognition | dictation | accès vocal | saisie vocale | dictée | Sprachzugriff | Spracheingabe | Diktat | acceso por voz | escritura por voz | dictado | الإملاء الصوتي
+app: Settings
+do: ms-settings:easeofaccess-speechrecognition
+note: win+h starts voice typing in the focused field.
+
+== Accessibility keyboard: sticky keys, filter keys, on-screen keyboard
+id: settings-accessibility-keyboard
+aka: sticky keys | filter keys | toggle keys | on-screen keyboard | underline access keys | touches rémanentes | touches filtres | clavier visuel | Einrastfunktion | Bildschirmtastatur | teclas especiales | teclado en pantalla | المفاتيح الثابتة | لوحة المفاتيح على الشاشة
+app: Settings
+do: ms-settings:easeofaccess-keyboard
+note: The on-screen keyboard: win+ctrl+o or launch_app "osk". Pressing shift 5 times asks about sticky keys.
+
+== Accessibility mouse keys
+id: settings-accessibility-mouse
+aka: mouse keys | control mouse with keypad | touches souris | Maustasten | teclas del mouse
+app: Settings
+do: ms-settings:easeofaccess-mouse
+
+== Eye control
+id: settings-eye-control
+aka: eye control | eye tracker | contrôle oculaire | Augensteuerung | control ocular
+app: Settings
+do: ms-settings:easeofaccess-eyecontrol
+
+== Hearing devices
+id: settings-hearing-devices
+aka: hearing aids | hearing devices | appareils auditifs | Hörgeräte | audífonos
+app: Settings
+do: ms-settings:easeofaccess-hearingaids
+note: Windows 11 24H2 and later.
+
+; ---------------------------------------------------------------- Privacy & security
+== Privacy and security home
+id: settings-privacy
+aka: privacy settings | privacy and security | app permissions | confidentialité et sécurité | autorisations des applications | Datenschutz und Sicherheit | App-Berechtigungen | privacidad y seguridad | permisos de aplicaciones | الخصوصية والأمان
+app: Settings
+do: ms-settings:privacy
+note: ms-settings:privacy-general opens General (advertising ID, tracking app launches).
+
+== Microphone privacy: which apps may use the microphone
+id: settings-privacy-microphone
+aka: microphone access | allow apps to access microphone | mic permission | microphone blocked | accès au microphone | autoriser les applications à accéder au microphone | Mikrofonzugriff | acceso al micrófono | إذن الميكروفون
+app: Settings
+do: ms-settings:privacy-microphone
+steps: Privacy & security > Microphone (Confidentialité et sécurité > Microphone): "Microphone access" switch, "Let apps access your microphone", then per app.
+
+== Camera privacy: which apps may use the camera
+id: settings-privacy-camera
+aka: camera access | webcam permission | allow apps to access camera | camera blocked | accès à la caméra | Kamerazugriff | acceso a la cámara | إذن الكاميرا
+app: Settings
+do: ms-settings:privacy-webcam
+steps: Privacy & security > Camera (Caméra / Kamera / Cámara): "Camera access", then per app.
+
+== Location: location services
+id: settings-privacy-location
+aka: location services | gps | turn off location | location access | localisation | services de localisation | Standort | Ortungsdienste | ubicación | servicios de ubicación | الموقع | خدمات الموقع
+app: Settings
+do: ms-settings:privacy-location
+steps: Privacy & security > Location (Localisation / Standort / Ubicación): "Location services" switch, then per app.
+
+== Other app permissions (privacy pages)
+id: settings-privacy-other
+aka: contacts permission | calendar permission | file system access | documents access | pictures access | notifications access | phone calls permission | radios | autorisations des applications | App-Berechtigungen | permisos de aplicaciones
+app: Settings
+do: ms-settings:privacy
+note: One page per permission: ms-settings:privacy-contacts, -calendar, -callhistory, -email, -tasks, -messaging, -radios, -customdevices (other devices), -phonecalls, -notifications (user notification access), -accountinfo, -documents, -downloadsfolder, -musiclibrary, -pictures, -videos, -broadfilesystemaccess (file system), -appdiagnostics, -automaticfiledownloads, -motion, -eyetracker, -voiceactivation, -speech, -speechtyping (inking & typing personalization), -activityhistory, -feedback (diagnostics & feedback), -graphicscaptureprogrammatic, -graphicscapturewithoutborder, -backgroundspatialperception.
+
+== Diagnostics and feedback: data sent to Microsoft
+id: settings-privacy-feedback
+aka: diagnostic data | feedback frequency | telemetry | send optional diagnostic data | diagnostics et commentaires | données de diagnostic | Diagnose und Feedback | diagnósticos y comentarios | التشخيص والملاحظات
+app: Settings
+do: ms-settings:privacy-feedback
+
+== Activity history
+id: settings-privacy-activity
+aka: activity history | clear activity history | historique des activités | Aktivitätsverlauf | historial de actividades | سجل النشاط
+app: Settings
+do: ms-settings:privacy-activityhistory
+
+== Voice activation: apps that listen for keywords
+id: settings-privacy-voice
+aka: voice activation | let apps use voice activation | activation vocale | Sprachaktivierung | activación por voz
+app: Settings
+do: ms-settings:privacy-voiceactivation
+
+== Windows Security: virus scan, firewall, protection
+id: settings-windows-security
+aka: windows security | antivirus | virus scan | scan for viruses | windows defender | firewall | protection | sécurité windows | analyse antivirus | pare-feu | Windows-Sicherheit | Virenscan | seguridad de windows | examen de virus | antivirus | أمان ويندوز | فحص الفيروسات | جدار الحماية
+app: Settings
+do: ms-settings:windowsdefender
+steps: Privacy & security > Windows Security > "Open Windows Security": Virus & threat protection (Protection contre les virus et menaces) > Quick scan (Analyse rapide / Schnellüberprüfung / Examen rápido).
+note: Turning protection or the firewall off is a security change: only when the user clearly asks, and say what it exposes.
+
+== Find my device
+id: settings-findmydevice
+aka: find my device | locate my laptop | localiser mon appareil | Mein Gerät suchen | encontrar mi dispositivo | العثور على جهازي
+app: Settings
+do: ms-settings:findmydevice
+
+== For developers: developer mode, end task in taskbar, sudo
+id: settings-developers
+aka: developer mode | for developers | end task in taskbar | enable sudo | file explorer show extensions developer | espace développeurs | mode développeur | Für Entwickler | Entwicklermodus | para programadores | modo de programador | وضع المطور
+app: Settings
+do: ms-settings:developers
+steps: System > For developers (Système > Espace développeurs; System > Für Entwickler; Sistema > Para programadores): Developer Mode, "End task" in the taskbar's right-click menu, File Explorer options.
+note: Developer Mode lowers security: only when asked.
+
+== Search permissions and Windows Search indexing
+id: settings-search
+aka: search settings | search permissions | safe search | search history | indexing | searching windows | find my files | recherche | autorisations de recherche | indexation | Suche | Suchberechtigungen | Indizierung | búsqueda | permisos de búsqueda | indexación | البحث | الفهرسة
+app: Settings
+do: ms-settings:search-permissions
+note: ms-settings:search and ms-settings:search-moredetails open the other search pages. Indexing options: Control Panel "Microsoft.IndexingOptions".
+
+; ---------------------------------------------------------------- Windows Update
+== Windows Update: check for updates
+id: settings-windowsupdate
+aka: windows update | check for updates | update windows | install updates | pause updates | mise à jour windows | rechercher des mises à jour | suspendre les mises à jour | Windows Update | nach Updates suchen | Updates aussetzen | actualización de windows | buscar actualizaciones | pausar actualizaciones | تحديث ويندوز | البحث عن تحديثات | إيقاف التحديثات مؤقتا
+app: Settings
+do: ms-settings:windowsupdate
+steps: Windows Update: "Check for updates" (Rechercher des mises à jour / Nach Updates suchen / Buscar actualizaciones); "Pause updates" (Suspendre / Aussetzen / Pausar) for 1 to 5 weeks.
+note: ms-settings:windowsupdate-action starts a check at once. Installing updates may restart the PC: ask first.
+
+== Windows Update history and uninstall updates
+id: settings-update-history
+aka: update history | uninstall an update | installed updates | historique des mises à jour | désinstaller une mise à jour | Updateverlauf | Updates deinstallieren | historial de actualizaciones | desinstalar actualizaciones | سجل التحديثات
+app: Settings
+do: ms-settings:windowsupdate-history
+steps: Windows Update > Update history (Historique des mises à jour): "Uninstall updates" at the bottom.
+
+== Windows Update advanced options: active hours, optional updates, restart options
+id: settings-update-options
+aka: active hours | optional updates | driver updates | restart options | delivery optimization | heures d'activité | mises à jour facultatives | Nutzungszeit | optionale Updates | horas activas | actualizaciones opcionales | ساعات النشاط
+app: Settings
+do: ms-settings:windowsupdate-options
+note: Direct pages: ms-settings:windowsupdate-activehours, ms-settings:windowsupdate-optionalupdates (drivers), ms-settings:windowsupdate-restartoptions, ms-settings:windowsupdate-seekerondemand, ms-settings:delivery-optimization (+ -activity, -advanced).
+
+== Windows Insider Program
+id: settings-insider
+aka: windows insider | insider preview builds | programme windows insider | Windows-Insider-Programm | programa windows insider
+app: Settings
+do: ms-settings:windowsinsider
+note: ms-settings:windowsinsider-optin to join.
+
+== Recovery: reset this PC, advanced startup, go back
+id: settings-recovery
+aka: recovery | reset this pc | factory reset | advanced startup | boot to bios | go back to previous version | récupération | réinitialiser ce pc | démarrage avancé | Wiederherstellung | Diesen PC zurücksetzen | Erweiterter Start | recuperación | restablecer este pc | inicio avanzado | الاسترداد | إعادة تعيين هذا الكمبيوتر
+app: Settings
+do: ms-settings:recovery
+steps: System > Recovery (Système > Récupération; System > Wiederherstellung; Sistema > Recuperación): "Reset this PC", "Advanced startup" > Restart now.
+note: Reset and advanced startup restart or wipe the PC: never without the user's explicit OK.
+
+== Troubleshoot: other troubleshooters
+id: settings-troubleshoot
+aka: troubleshoot | troubleshooter | fix problems | audio troubleshooter | network troubleshooter | résolution des problèmes | utilitaires de résolution des problèmes | Problembehandlung | solucionar problemas | استكشاف الأخطاء وإصلاحها
+app: Settings
+do: ms-settings:troubleshoot
+steps: System > Troubleshoot > Other troubleshooters (Autres utilitaires de résolution des problèmes): Run next to Audio, Network, Printer…
+note: Windows 11 24H2 sends most troubleshooters to the Get Help app.
+
+== Activation: Windows activation state, product key
+id: settings-activation
+aka: activation | activate windows | product key | is windows activated | upgrade edition | activer windows | clé de produit | Aktivierung | Windows aktivieren | Produktschlüssel | activación | activar windows | clave de producto | التنشيط | تفعيل ويندوز
+app: Settings
+do: ms-settings:activation
+steps: System > Activation (Système > Activation; System > Aktivierung; Sistema > Activación).
+note: A product key is the user's to type.
+
+; ---------------------------------------------------------------- Mixed reality and others
+== Mixed reality settings
+id: settings-mixed-reality
+aka: mixed reality | holographic | headset display | réalité mixte | Mixed Reality | realidad mixta
+app: Settings
+do: ms-settings:holographic-headset
+note: Others: ms-settings:holographic-audio, ms-settings:privacy-holographic-environment, ms-settings:holographic-management (uninstall), ms-settings:holographic-startupandesktop. Mixed reality was removed in Windows 11 24H2.
+
+== Extras: settings added by other apps
+id: settings-extras
+aka: extras | extra settings
+app: Settings
+do: ms-settings:extras
+note: Only when apps added settings here.
+
+== Family group
+id: settings-family
+aka: family | family group | parental controls | child account | screen time for kids | famille | contrôle parental | Familie | Jugendschutz | familia | control parental | العائلة | الرقابة الأبوية
+app: Settings
+do: ms-settings:family-group
+note: Parental controls are managed online at family.microsoft.com.
+
+== Device usage: tailored suggestions
+id: settings-device-usage
+aka: device usage | how will you use this device | utilisation de l'appareil | Gerätenutzung | uso del dispositivo
+app: Settings
+do: ms-settings:deviceusage
+
+== Control Center
+id: settings-control-center
+aka: control center
+app: Settings
+do: ms-settings:controlcenter

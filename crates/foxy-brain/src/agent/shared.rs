@@ -89,7 +89,8 @@ pub(super) fn click_route(el: Option<&Element>, button: Button, count: u8, mods:
     }
     let plain = button == Button::Left && count == 1 && !mods;
     let field = FIELD_ROLES.contains(&el.role.as_str());
-    let refused = memory.stubborn.contains(&el.runtime_id) || memory.failed(app, Act::Click, Route::Uia);
+    // Controls that ignored UI Automation in an earlier task too (learned across tasks, see `learn`).
+    let refused = memory.stubborn.contains(&el.runtime_id) || memory.failed(app, Act::Click, Route::Uia) || crate::learn::needs_mouse(app, el);
     if plain && !field && !refused && !el.runtime_id.is_empty() { Route::Uia } else { Route::Borrow }
 }
 
@@ -470,10 +471,12 @@ impl Run<'_> {
             && let Some(e) = &el
         {
             let t = Instant::now();
-            match self.eyes.invoke(e) {
+            let result = if crate::learn::injected_noop(&app, e) { Ok("invoked".to_string()) } else { self.eyes.invoke(e) };
+            match result {
                 Ok(how) => {
                     self.host.debug(&format!("click {what}: UI Automation {how} in {} ms", t.elapsed().as_millis()));
                     self.desk().round_uia.push(e.runtime_id.clone());
+                    crate::learn::uia_clicked(&app, e);
                     let seen = self.observe(&before, Path::Direct);
                     return Ok(format!("{how} {what} through UI Automation (your mouse untouched); {seen}"));
                 }
@@ -481,6 +484,7 @@ impl Run<'_> {
                 Err(err) => {
                     self.host.debug(&format!("click {what}: UI Automation failed ({err:#}), using the real mouse"));
                     self.desk().memory.stubborn.insert(e.runtime_id.clone());
+                    crate::learn::uia_failed(&app, e);
                 }
             }
         }

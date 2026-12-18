@@ -15,6 +15,7 @@
 //! All coordinates are physical pixels on the virtual desktop (the app is per-monitor DPI aware v2).
 
 mod act;
+mod atlas;
 mod capture;
 mod com;
 mod ground;
@@ -26,9 +27,10 @@ mod uia;
 mod win;
 
 pub use act::{Action, Check, value_check};
+pub use atlas::MenuCommand;
 pub use capture::{capture_pixels, pixels_changed, screenshot_png, set_capture_window, thumbnail};
 pub use ground::OCR_ROLE;
 pub use marks::screenshot_marked_png;
 pub use ocr::{OcrLine, ocr};
 pub use uia::{Eyes, Inserted, SnapshotOptions, parse_number};
-pub use win::{WindowInfo, list_windows, local_time, target_window, virtual_screen};
+pub use win::{WindowInfo, list_windows, local_time, process_path, target_window, virtual_screen};

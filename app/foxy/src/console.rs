@@ -93,5 +93,10 @@ pub fn run_task(goal: &str) -> Result<i32> {
         out.tokens,
         out.seconds
     );
+    // A failed or long task is worth a short reflection now (one small model call), while nothing runs.
+    let lessons = foxy_brain::learn::reflect_pending(&client, 1);
+    if lessons > 0 {
+        println!("  learned {lessons} lesson(s) from this task (foxy learned)");
+    }
     Ok(if out.success { 0 } else { 1 })
 }

@@ -231,6 +231,25 @@ pub(crate) fn process_name(pid: u32) -> String {
     name
 }
 
+/// The full path of the program that owns a window ("C:\\Program Files\\…\\app.exe"), or "" when unknown.
+pub fn process_path(window: isize) -> String {
+    let pid = pid_of(hwnd(window));
+    // SAFETY: the handle is closed before returning; the buffer and size describe a valid writable region.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = [0u16; 1024];
+        let mut size = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size);
+        let _ = CloseHandle(handle);
+        if ok.is_err() {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..(size as usize).min(buf.len())])
+    }
+}
+
 /// [`process_name`] without the cache: opens the process.
 fn read_process_name(pid: u32) -> String {
     // SAFETY: the handle is closed before returning; the buffer and size describe a valid writable region.

@@ -1,0 +1,340 @@
+; Where common Office commands are (Microsoft 365, 2025-2026 ribbon). Tab names: English (French / German / Spanish).
+; Word tabs: File, Home, Insert, Draw, Design, Layout, References, Mailings, Review, View (Fichier, Accueil, Insertion,
+; Dessin, Création, Mise en page, Références, Publipostage, Révision, Affichage; Datei, Start, Einfügen, Zeichnen,
+; Entwurf, Layout, Referenzen, Sendungen, Überprüfen, Ansicht; Archivo, Inicio, Insertar, Dibujar, Diseño,
+; Disposición, Referencias, Correspondencia, Revisar, Vista). alt+q (the Search box) finds any command by name.
+; The typed word_* / excel_* / powerpoint_* tools are faster when they fit.
+@src Microsoft 365 Word, Excel, PowerPoint and Outlook ribbons, checked 2026-12-18
+
+; ---------------------------------------------------------------- Word
+== Word: insert a table
+id: word-table
+aka: insert table in word | add a table | insérer un tableau | Tabelle einfügen | insertar tabla | إدراج جدول
+app: Word
+steps: Insert > Table (Insertion > Tableau; Einfügen > Tabelle; Insertar > Tabla): drag the grid or "Insert Table…" for rows and columns.
+
+== Word: page numbers
+id: word-page-numbers
+aka: add page numbers | number pages | numéros de page | numéroter les pages | Seitenzahlen | números de página | ترقيم الصفحات
+app: Word
+steps: Insert > Page Number (Insertion > Numéro de page; Einfügen > Seitenzahl; Insertar > Número de página) > Top or Bottom of Page, pick a style.
+
+== Word: header and footer
+id: word-header-footer
+aka: header | footer | edit header | en-tête | pied de page | Kopfzeile | Fußzeile | encabezado | pie de página | رأس الصفحة | تذييل الصفحة
+app: Word
+steps: Insert > Header / Footer (Insertion > En-tête / Pied de page; Einfügen > Kopfzeile / Fußzeile; Insertar > Encabezado / Pie de página); or double-click the top or bottom margin. "Close Header and Footer" (Fermer l'en-tête et le pied de page) or esc.
+
+== Word: table of contents
+id: word-toc
+aka: table of contents | toc | sommaire | table des matières | Inhaltsverzeichnis | tabla de contenido | índice | جدول المحتويات
+app: Word
+steps: Uses Heading 1/2/3 styles. References > Table of Contents (Références > Table des matières; Referenzen > Inhaltsverzeichnis; Referencias > Tabla de contenido) > Automatic Table 1. Update: click it > Update Table (Mettre à jour la table).
+
+== Word: track changes and accept changes
+id: word-track-changes
+aka: track changes | accept all changes | review changes | suivi des modifications | accepter toutes les modifications | Änderungen nachverfolgen | alle Änderungen annehmen | control de cambios | aceptar todos los cambios | تتبع التغييرات
+app: Word
+do: ctrl+shift+e
+steps: Review > Track Changes (Révision > Suivi des modifications; Überprüfen > Änderungen nachverfolgen; Revisar > Control de cambios). Accept: Review > Accept > Accept All Changes (Accepter toutes les modifications).
+
+== Word: comments
+id: word-comments
+aka: add comment | new comment | delete comments | commentaire | nouveau commentaire | Kommentar | comentario | تعليق
+app: Word
+do: ctrl+alt+m
+steps: Review > New Comment (Révision > Nouveau commentaire; Überprüfen > Neuer Kommentar; Revisar > Nuevo comentario). Delete all: Review > Delete > Delete All Comments.
+
+== Word: word count
+id: word-word-count
+aka: word count | how many words | number of characters | nombre de mots | statistiques | Wörter zählen | Wortanzahl | contar palabras | عدد الكلمات
+app: Word
+do: ctrl+shift+g
+steps: Review > Word Count (Révision > Statistiques; Überprüfen > Wörter zählen; Revisar > Contar palabras); the status bar also shows the count.
+
+== Word: margins, orientation, page size, columns
+id: word-layout
+aka: margins | landscape | portrait | page orientation | page size a4 | columns | marges | orientation paysage | taille de page | colonnes | Seitenränder | Querformat | Spalten | márgenes | orientación horizontal | columnas | الهوامش | الاتجاه الأفقي
+app: Word
+steps: Layout (Mise en page; Layout; Disposición) > Margins (Marges / Seitenränder / Márgenes), Orientation (Orientation / Ausrichtung / Orientación) > Landscape (Paysage / Querformat / Horizontal), Size (Taille / Format / Tamaño), Columns (Colonnes / Spalten / Columnas), Breaks (Sauts / Umbrüche / Saltos) for section breaks.
+
+== Word: line spacing and paragraph spacing
+id: word-line-spacing
+aka: line spacing | double spacing | paragraph spacing | interligne | espacement des paragraphes | Zeilenabstand | Absatzabstand | interlineado | espaciado entre párrafos | تباعد الأسطر
+app: Word
+steps: Home > Line and Paragraph Spacing button (Accueil > Interligne et espacement de paragraphe; Start > Zeilen- und Absatzabstand; Inicio > Espaciado entre líneas y párrafos): 1.0, 1.5, 2.0, or Line Spacing Options.
+note: ctrl+1, ctrl+5, ctrl+2 set single, 1.5 and double spacing.
+
+== Word: font, size and colour
+id: word-font
+aka: change font | font size | text color | highlight text | police | taille de police | couleur du texte | surligner | Schriftart | Schriftgröße | Schriftfarbe | fuente | tamaño de fuente | color de fuente | الخط | حجم الخط
+app: Word
+steps: Select the text, Home > Font group (Accueil > Police; Start > Schriftart; Inicio > Fuente): font name box, size box (type a number), A colour, highlighter. ctrl+d opens the Font dialog.
+
+== Word: bullets and numbering
+id: word-lists
+aka: bullet list | numbered list | bullets | puces | numérotation | liste à puces | Aufzählungszeichen | Nummerierung | viñetas | numeración | قائمة نقطية | قائمة مرقمة
+app: Word
+steps: Home > Bullets / Numbering (Accueil > Puces / Numérotation; Start > Aufzählungszeichen / Nummerierung; Inicio > Viñetas / Numeración). Typing "1. " or "- " at a line start starts a list automatically.
+
+== Word: styles and headings
+id: word-styles
+aka: heading style | apply heading 1 | styles | titre 1 | style | Formatvorlage | Überschrift 1 | estilos | título 1 | نمط العنوان
+app: Word
+steps: Home > Styles gallery (Accueil > Styles; Start > Formatvorlagen; Inicio > Estilos): Normal, Heading 1 (Titre 1 / Überschrift 1 / Título 1)…
+note: ctrl+alt+1 / ctrl+alt+2 apply Heading 1 / 2.
+
+== Word: find and replace
+id: word-find-replace
+aka: find and replace | replace a word everywhere | rechercher et remplacer | remplacer | suchen und ersetzen | buscar y reemplazar | البحث والاستبدال
+app: Word
+do: ctrl+h
+steps: ctrl+h: Find what (Rechercher), Replace with (Remplacer par), Replace All (Remplacer tout / Alle ersetzen / Reemplazar todos).
+note: The word_* tools replace text directly.
+
+== Word: spelling and grammar, proofing language
+id: word-spelling
+aka: spell check | spelling and grammar | change proofing language | correct spelling | orthographe | grammaire | langue de vérification | Rechtschreibung und Grammatik | Sprache | ortografía y gramática | idioma de revisión | التدقيق الإملائي
+app: Word
+do: f7
+steps: Review > Editor / Spelling & Grammar (Révision > Éditeur / Orthographe et grammaire). Language: Review > Language > Set Proofing Language (Révision > Langue > Définir la langue de vérification).
+
+== Word: save as PDF
+id: word-export-pdf
+aka: word to pdf | save document as pdf | export pdf | enregistrer en pdf | exporter en pdf | als PDF speichern | guardar como pdf | حفظ كملف pdf
+app: Word
+steps: File > Save As (or Export > Create PDF/XPS) (Fichier > Enregistrer sous / Exporter > Créer PDF/XPS; Datei > Speichern unter / Exportieren; Archivo > Guardar como / Exportar): file type PDF, Save.
+note: f12 opens Save As directly; choose "PDF (*.pdf)" in "Save as type".
+
+== Word: insert a picture
+id: word-picture
+aka: insert image | add picture | insert photo | insérer une image | Bild einfügen | insertar imagen | إدراج صورة
+app: Word
+steps: Insert > Pictures (Insertion > Images; Einfügen > Bilder; Insertar > Imágenes) > This Device…, pick the file, Insert.
+
+== Word: watermark and page colour
+id: word-watermark
+aka: watermark | draft watermark | confidential | page color | filigrane | couleur de page | Wasserzeichen | Seitenfarbe | marca de agua | color de página | علامة مائية
+app: Word
+steps: Design > Watermark / Page Color (Création > Filigrane / Couleur de page; Entwurf > Wasserzeichen / Seitenfarbe; Diseño > Marca de agua / Color de página).
+
+== Word: mail merge
+id: word-mail-merge
+aka: mail merge | letters from excel list | publipostage | Seriendruck | combinar correspondencia | دمج المراسلات
+app: Word
+steps: Mailings > Start Mail Merge > Step-by-Step Mail Merge Wizard (Publipostage > Démarrer la fusion et le publipostage; Sendungen > Seriendruck starten; Correspondencia > Iniciar combinación de correspondencia).
+note: Finishing a merge to email sends mail: the guard asks.
+
+== Word: change text case
+id: word-change-case
+aka: uppercase | lowercase | capitalize each word | change case | majuscules | minuscules | Groß- und Kleinschreibung | mayúsculas | minúsculas | تغيير حالة الأحرف
+app: Word
+do: shift+f3
+steps: Home > Change Case (Aa) (Accueil > Modifier la casse; Start > Groß-/Kleinschreibung; Inicio > Cambiar mayúsculas y minúsculas). shift+f3 cycles UPPER / lower / Title.
+
+== Word: section break and page break
+id: word-breaks
+aka: page break | section break | new page | saut de page | saut de section | Seitenumbruch | Abschnittsumbruch | salto de página | salto de sección | فاصل الصفحات
+app: Word
+do: ctrl+enter
+steps: Layout > Breaks (Mise en page > Sauts; Layout > Umbrüche; Disposición > Saltos): Page, Column, Section Next Page.
+
+== Word: AutoSave, versions and protect a document
+id: word-autosave-protect
+aka: autosave | version history | protect document with password | restrict editing | enregistrement automatique | historique des versions | protéger le document | AutoSpeichern | Versionsverlauf | Dokument schützen | autoguardado | historial de versiones | proteger documento
+app: Word
+steps: AutoSave switch at the top left (files on OneDrive/SharePoint). File > Info > Version History; File > Info > Protect Document > Encrypt with Password / Restrict Editing.
+note: Passwords are the user's to type.
+
+; ---------------------------------------------------------------- Excel
+== Excel: freeze the top row or first column
+id: excel-freeze-panes
+aka: freeze top row | freeze panes | freeze first column | keep header visible | figer les volets | figer la ligne supérieure | Fenster fixieren | oberste Zeile fixieren | inmovilizar paneles | inmovilizar fila superior | تجميد الأجزاء | تثبيت الصف العلوي
+app: Excel
+steps: View > Freeze Panes (Affichage > Figer les volets; Ansicht > Fenster fixieren; Vista > Inmovilizar) > Freeze Top Row (Figer la ligne supérieure / Oberste Zeile fixieren / Inmovilizar fila superior), Freeze First Column, or Freeze Panes (above and left of the selected cell). Same menu > Unfreeze.
+
+== Excel: filter and sort
+id: excel-filter-sort
+aka: filter data | sort a column | sort a to z | autofilter | filtrer | trier | trier de a à z | filtern | sortieren | filtrar | ordenar | تصفية | فرز
+app: Excel
+do: ctrl+shift+l
+steps: Data > Filter (Données > Filtrer; Daten > Filtern; Datos > Filtro): arrows on the header row. Sort: Data > Sort A to Z / Z to A or Sort… for several columns.
+
+== Excel: conditional formatting
+id: excel-conditional-formatting
+aka: conditional formatting | highlight cells greater than | color scale | data bars | mise en forme conditionnelle | bedingte Formatierung | formato condicional | التنسيق الشرطي
+app: Excel
+steps: Home > Conditional Formatting (Accueil > Mise en forme conditionnelle; Start > Bedingte Formatierung; Inicio > Formato condicional) > Highlight Cells Rules, Top/Bottom, Data Bars, Color Scales; Manage Rules / Clear Rules.
+
+== Excel: pivot table
+id: excel-pivot
+aka: pivot table | summarize data | tableau croisé dynamique | PivotTable | tabla dinámica | جدول محوري
+app: Excel
+steps: Select the data, Insert > PivotTable (Insertion > Tableau croisé dynamique; Einfügen > PivotTable; Insertar > Tabla dinámica) > New Worksheet, then drag fields to Rows, Columns, Values.
+
+== Excel: insert a chart
+id: excel-chart
+aka: create chart | make a graph | bar chart | line chart | pie chart | créer un graphique | diagramme | Diagramm erstellen | crear gráfico | إنشاء مخطط
+app: Excel
+do: alt+f1
+steps: Select the data, Insert > Recommended Charts or a chart type (Insertion > Graphiques recommandés; Einfügen > Empfohlene Diagramme; Insertar > Gráficos recomendados).
+
+== Excel: remove duplicates
+id: excel-remove-duplicates
+aka: remove duplicates | delete duplicate rows | supprimer les doublons | Duplikate entfernen | quitar duplicados | إزالة التكرارات
+app: Excel
+steps: Data > Remove Duplicates (Données > Supprimer les doublons; Daten > Duplikate entfernen; Datos > Quitar duplicados), choose the columns, OK.
+
+== Excel: split text into columns
+id: excel-text-to-columns
+aka: text to columns | split column | split by comma | convertir | données convertir | Text in Spalten | texto en columnas | تحويل النص إلى أعمدة
+app: Excel
+steps: Data > Text to Columns (Données > Convertir; Daten > Text in Spalten; Datos > Texto en columnas): Delimited, pick the separator. Or Flash Fill (ctrl+e).
+
+== Excel: data validation drop-down list
+id: excel-dropdown
+aka: drop-down list in cell | data validation | dropdown | liste déroulante | validation des données | Dropdownliste | Datenüberprüfung | lista desplegable | validación de datos | قائمة منسدلة
+app: Excel
+steps: Data > Data Validation (Données > Validation des données; Daten > Datenüberprüfung; Datos > Validación de datos): Allow: List, Source: the values separated by ; (FR locale) or , .
+
+== Excel: merge cells and wrap text
+id: excel-merge-wrap
+aka: merge cells | merge and center | wrap text | fusionner les cellules | renvoyer à la ligne | Zellen verbinden | Textumbruch | combinar celdas | ajustar texto | دمج الخلايا | التفاف النص
+app: Excel
+steps: Home > Merge & Center (Accueil > Fusionner et centrer; Start > Verbinden und zentrieren; Inicio > Combinar y centrar); Home > Wrap Text (Renvoyer à la ligne automatiquement / Textumbruch / Ajustar texto).
+
+== Excel: column width and row height (autofit)
+id: excel-autofit
+aka: autofit column width | resize column | row height | ajuster la largeur de colonne | Spaltenbreite anpassen | autoajustar ancho de columna | ضبط عرض العمود
+app: Excel
+steps: Double-click the right edge of the column header; or Home > Format > AutoFit Column Width (Accueil > Format > Ajuster la largeur de colonne; Start > Format > Spaltenbreite automatisch anpassen).
+
+== Excel: number formats (currency, percent, date)
+id: excel-number-format
+aka: format as currency | percentage format | date format in excel | decimal places | format nombre | monétaire | pourcentage | Zahlenformat | Währung | Prozent | formato de número | moneda | porcentaje | تنسيق الأرقام
+app: Excel
+do: ctrl+1
+steps: Home > Number group (Accueil > Nombre; Start > Zahl; Inicio > Número): the format box, Currency, %, Increase/Decrease Decimal. ctrl+1 for all formats.
+
+== Excel: protect a sheet or workbook
+id: excel-protect
+aka: protect sheet | lock cells | protect workbook | protéger la feuille | verrouiller des cellules | Blatt schützen | proteger hoja | حماية الورقة
+app: Excel
+steps: Review > Protect Sheet / Protect Workbook (Révision > Protéger la feuille; Überprüfen > Blatt schützen; Revisar > Proteger hoja).
+note: A password is the user's to choose and type.
+
+== Excel: print area and fit to one page
+id: excel-print
+aka: print area | fit sheet on one page | print titles | zone d'impression | ajuster à une page | Druckbereich | auf einer Seite | área de impresión | ajustar a una página | منطقة الطباعة
+app: Excel
+steps: Page Layout > Print Area > Set Print Area (Mise en page > Zone d'impression; Seitenlayout > Druckbereich; Disposición de página > Área de impresión). Fit: File > Print > "Fit Sheet on One Page" (Ajuster la feuille à une page).
+
+== Excel: rename, add, hide or move a sheet
+id: excel-sheets
+aka: rename sheet | add sheet | new worksheet | hide sheet | renommer la feuille | nouvelle feuille | Blatt umbenennen | neues Blatt | cambiar nombre de hoja | nueva hoja | إعادة تسمية الورقة
+app: Excel
+steps: Double-click the sheet tab to rename; the + after the tabs adds one (shift+f11); right-click a tab > Hide / Move or Copy / Tab Color.
+
+== Excel: common function names in French, German and Spanish
+id: excel-function-names
+aka: formula names in french | sum in french excel | vlookup french | fonction somme | recherchev | si | moyenne | nb.si | SUMME | SVERWEIS | WENN | MITTELWERT | ZÄHLENWENN | SUMA | BUSCARV | SI | PROMEDIO | CONTAR.SI | localized excel functions
+app: Excel
+steps: SUM = SOMME (FR) = SUMME (DE) = SUMA (ES); AVERAGE = MOYENNE = MITTELWERT = PROMEDIO; IF = SI = WENN = SI; VLOOKUP = RECHERCHEV = SVERWEIS = BUSCARV; XLOOKUP = RECHERCHEX = XVERWEIS = BUSCARX; COUNTIF = NB.SI = ZÄHLENWENN = CONTAR.SI; COUNT = NB = ANZAHL = CONTAR; MAX/MIN same names (FR, DE: MAX/MIN; ES: MAX/MIN); TODAY = AUJOURDHUI = HEUTE = HOY; CONCAT = CONCAT; ROUND = ARRONDI = RUNDEN = REDONDEAR.
+note: French, German and Spanish Excel separate arguments with ; (comma is the decimal separator). The excel_* tools write formulas in English through COM (Formula property), which always works.
+
+== Excel: common formulas
+id: excel-formulas
+aka: sum a column | average formula | count cells | vlookup example | if formula | additionner une colonne | formule somme | Summe einer Spalte | sumar una columna | جمع عمود
+app: Excel
+steps: =SUM(A2:A100), =AVERAGE(B2:B50), =COUNTIF(C:C,"Yes"), =IF(D2>100,"High","Low"), =XLOOKUP(E2,A:A,B:B), =VLOOKUP(E2,A:B,2,FALSE), =TEXT(A2,"dd/mm/yyyy"). alt+= inserts SUM for the cells above.
+
+; ---------------------------------------------------------------- PowerPoint
+== PowerPoint: change slide size (16:9, 4:3)
+id: ppt-slide-size
+aka: slide size | 4:3 | widescreen | taille des diapositives | Foliengröße | tamaño de diapositiva | حجم الشريحة
+app: PowerPoint
+steps: Design > Slide Size (Création > Taille des diapositives; Entwurf > Foliengröße; Diseño > Tamaño de diapositiva).
+
+== PowerPoint: transitions and animations
+id: ppt-transitions
+aka: slide transition | add animation | fade transition | transitions | animations | Übergänge | Animationen | transiciones | animaciones | انتقالات الشرائح | حركات
+app: PowerPoint
+steps: Transitions tab (Transitions / Übergänge / Transiciones): pick one, "Apply To All". Animations tab (Animations / Animationen / Animaciones): select an object, pick an effect; Animation Pane for order.
+
+== PowerPoint: slide master and themes
+id: ppt-master
+aka: slide master | change theme | design ideas | designer | masque des diapositives | thème | Folienmaster | Design | patrón de diapositivas | tema | الشريحة الرئيسية
+app: PowerPoint
+steps: View > Slide Master (Affichage > Masque des diapositives; Ansicht > Folienmaster; Vista > Patrón de diapositivas). Themes: Design tab. Designer: Home > Designer.
+
+== PowerPoint: speaker notes and presenter view
+id: ppt-notes
+aka: speaker notes | presenter view | notes pane | notes du présentateur | mode présentateur | Notizen | Referentenansicht | notas del orador | vista moderador | ملاحظات المتحدث
+app: PowerPoint
+steps: View > Notes (Affichage > Commentaires; Ansicht > Notizen; Vista > Notas) shows the notes pane. Presenter view: Slide Show > "Use Presenter View", or alt+f5.
+
+== PowerPoint: export to PDF or video
+id: ppt-export
+aka: powerpoint to pdf | save presentation as video | export mp4 | exporter en pdf | exporter en vidéo | als Video exportieren | exportar como vídeo | تصدير فيديو
+app: PowerPoint
+steps: File > Export (Fichier > Exporter; Datei > Exportieren; Archivo > Exportar) > Create PDF/XPS Document or Create a Video.
+
+== PowerPoint: insert video, audio, or a picture
+id: ppt-insert-media
+aka: insert video | add music to presentation | insert image | insérer une vidéo | insérer un son | Video einfügen | insertar vídeo | إدراج فيديو
+app: PowerPoint
+steps: Insert > Video / Audio / Pictures (Insertion > Vidéo / Audio / Images; Einfügen > Video / Audio / Bilder; Insertar > Vídeo / Audio / Imágenes) > This Device.
+
+; ---------------------------------------------------------------- Outlook
+== Outlook: email signature
+id: outlook-signature
+aka: email signature | add signature | signature outlook | signature électronique | E-Mail-Signatur | firma de correo | توقيع البريد
+app: Outlook
+steps: New Outlook: Settings (gear) > Account > Signatures. Classic Outlook: File > Options > Mail > Signatures… (Fichier > Options > Courrier > Signatures; Datei > Optionen > E-Mail > Signaturen; Archivo > Opciones > Correo > Firmas).
+
+== Outlook: automatic replies (out of office)
+id: outlook-out-of-office
+aka: out of office | automatic replies | vacation reply | absence du bureau | réponses automatiques | Abwesenheitsnotiz | automatische Antworten | respuestas automáticas | fuera de la oficina | الرد التلقائي
+app: Outlook
+steps: New Outlook: Settings > Account > Automatic replies. Classic: File > Automatic Replies (Fichier > Réponses automatiques; Datei > Automatische Antworten; Archivo > Respuestas automáticas).
+note: Turning it on sends replies to everyone who writes: only when asked.
+
+== Outlook: rules to sort mail
+id: outlook-rules
+aka: email rules | move emails automatically | règles | règles de courrier | Regeln | reglas | قواعد البريد
+app: Outlook
+steps: New Outlook: Settings > Mail > Rules > Add new rule. Classic: Home > Rules > Manage Rules & Alerts (Accueil > Règles > Gérer les règles et les alertes).
+note: Rules that forward mail send data out: only when asked (standing rules need the user's OK).
+
+== Outlook: schedule a send / delay delivery
+id: outlook-schedule-send
+aka: schedule send | send later | delay delivery | planifier l'envoi | différer la remise | Senden planen | Übermittlung verzögern | programar envío | retrasar entrega | جدولة الإرسال
+app: Outlook
+steps: New Outlook: the arrow next to Send > Schedule send. Classic: Options > Delay Delivery (Options > Différer la remise; Optionen > Übermittlung verzögern).
+
+== Outlook: attach a file
+id: outlook-attach
+aka: attach file | add attachment | joindre un fichier | pièce jointe | Datei anhängen | adjuntar archivo | إرفاق ملف
+app: Outlook
+steps: In the message: Insert (or Message) > Attach File (Joindre un fichier / Datei anfügen / Adjuntar archivo) > Browse this PC.
+note: outlook_draft can take attachments directly.
+
+== Outlook: new meeting or appointment
+id: outlook-meeting
+aka: new meeting | schedule meeting | calendar appointment | nouvelle réunion | rendez-vous | Besprechung | Termin | nueva reunión | cita | اجتماع جديد
+app: Outlook
+do: ctrl+shift+q
+steps: Calendar (ctrl+2) > New event / New Meeting (Nouvel événement / Nouvelle réunion). Sending an invitation needs the user's OK.
+
+== Outlook: empty Deleted Items or Junk
+id: outlook-empty-deleted
+aka: empty deleted items | empty junk | vider les éléments supprimés | courrier indésirable | Gelöschte Elemente leeren | vaciar elementos eliminados | إفراغ العناصر المحذوفة
+app: Outlook
+steps: Right-click "Deleted Items" (Éléments supprimés / Gelöschte Elemente / Elementos eliminados) > Empty folder.
+note: Permanent: the guard asks.
+
+== Outlook: Focused Inbox on or off
+id: outlook-focused-inbox
+aka: focused inbox | other tab | boîte de réception prioritaire | Posteingang mit Relevanz | bandeja de entrada prioritarios
+app: Outlook
+steps: New Outlook: Settings > Mail > Layout > Focused Inbox. Classic: View > Show Focused Inbox.

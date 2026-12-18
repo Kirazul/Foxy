@@ -15,9 +15,25 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 pub fn schema() -> Value {
     let mut tools = pc_schema();
-    // Typed app APIs (Office, files): only for the apps installed on this PC.
     if let Some(list) = tools.as_array_mut() {
+        // Typed app APIs (Office, files): only for the apps installed on this PC.
         list.extend(foxy_apps::describe_available().into_iter().map(|t| t.schema));
+        // Foxy's knowledge (built-in, the PC itself, the user's guides, the web) unless turned off.
+        if crate::knowledge::enabled() {
+            list.push(crate::knowledge::tool_schema());
+            list.push(crate::knowledge::settings_schema());
+        }
+        list.push(tool(
+            "run_workflow",
+            "Replay a workflow that worked before (its id is shown with the plan), step by step: each step's control \
+            is found again on the current screen and the screen is checked after it. It stops and hands back where \
+            the screen differs, a value is missing or text must be typed; then continue yourself.",
+            json!({
+                "id": { "type": "string", "description": "the workflow id (8 characters)" },
+                "value": { "type": "string", "description": "the value for {1}, e.g. the app or word of this request" }
+            }),
+            &["id"],
+        ));
     }
     tools
 }

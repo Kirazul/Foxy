@@ -4,7 +4,9 @@
 //! pointer and leaves the user's mouse, keyboard and window in front alone whenever he can.
 
 mod act;
+mod live;
 mod pulse;
+mod replay;
 mod shared;
 
 pub use act::run_tool;
@@ -195,6 +197,7 @@ fn auto_shots_from_env() -> AutoShots {
 /// Tools that change something on the PC. In read-only mode (`FOXY_READ_ONLY=1`) they are refused.
 const ACTING_TOOLS: &[&str] = &[
     "click", "type_text", "press_keys", "scroll", "launch_app", "focus_window", "set_value", "drag", "draw", "hover", "clipboard", "window",
+    "run_workflow",
 ];
 
 fn read_only_from_env() -> bool {
@@ -208,18 +211,35 @@ fn read_only_from_env() -> bool {
 pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, takeover: &Takeover) -> Outcome {
     let pulse = pulse::Pulse::new(host);
     let token = takeover.token();
+    crate::learn::begin(goal, &host.earlier());
     let mut outcome = std::thread::scope(|s| {
         s.spawn(|| pulse.watch(&token));
         let o = run_steps(goal, client, eyes, host, takeover, &pulse);
         pulse.finish(o.success);
         o
     });
-    if let Some(during) = pulse.stalled() {
+    let stalled = pulse.stalled();
+    if let Some(during) = &stalled {
         outcome.success = false;
-        outcome.summary = tf(Msg::Stuck, &[("what", &during)]);
+        outcome.summary = tf(Msg::Stuck, &[("what", during)]);
     }
+    crate::learn::finish(learn_end(&outcome, token.load(Ordering::SeqCst)), outcome.steps, outcome.seconds, outcome.tokens, stalled.is_some());
     crate::clocks::task(goal, &outcome);
     outcome
+}
+
+/// How a task ended, for learning from it.
+fn learn_end(o: &Outcome, cancelled: bool) -> crate::learn::End {
+    use crate::learn::End;
+    if o.success {
+        End::Success
+    } else if cancelled || o.summary == t(Msg::StoppedTakeover) || o.summary == t(Msg::Stopped) {
+        End::Stopped
+    } else if o.steps == 0 {
+        End::Error
+    } else {
+        End::Failed
+    }
 }
 
 /// What the stream of one model answer came to.
@@ -373,11 +393,24 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     // A question that needs no PC is answered with little thinking.
     let light = sure(router::Route::Answer, 0.6) || sure(router::Route::Chat, 0.6);
     let mut tips_sent = HashSet::new();
-    // Procedural memory: a plan that worked for a similar request before (a hint, checked against the screen).
+    let mut lessons_sent = std::collections::BTreeSet::new();
+    // What Foxy knows for this request, most specific first: lessons from earlier tasks, a workflow that worked
+    // before (a hint, checked against the screen), then the knowledge base and the user's own guides.
     let skills = crate::skills::Skills::open();
-    if let Some(hint) = skills.as_ref().and_then(|s| s.lookup(goal, "", "")) {
-        messages.push(json!({ "role": "user", "content": hint }));
+    let known: Vec<String> = [crate::learn::for_task(goal), skills.as_ref().and_then(|s| s.lookup(goal, "", "")), knowledge::first_turn(goal)]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !known.is_empty() {
+        messages.push(json!({ "role": "user", "content": known.join("\n\n") }));
     }
+    // Nothing local knows this request well: the web is asked in the background (generic words only) and its
+    // answer joins the conversation when it arrives.
+    let mut web_pending = (!light).then(|| knowledge::web_background(goal)).flatten();
+    if web_pending.is_some() {
+        host.say("Looking it up…");
+    }
+    let mut atlas_sent = std::collections::BTreeSet::new();
     let mut plan: Vec<crate::skills::Step> = Vec::new();
     let remember = |plan: &[crate::skills::Step], scene: &Scene| {
         if let Some(s) = &skills {
@@ -400,6 +433,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
             return end(false, t(Msg::StoppedTakeover).into(), step - 1, tokens);
         }
         while let Some(said) = host.interjection() {
+            crate::learn::said(&said);
             messages.push(interjection_message(&said));
         }
         host.pose(Pose::Think);
@@ -495,7 +529,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     continue;
                 }
                 // The first tool of the task reads the screen first (lazy perception); opening an app needs none.
-                if !matches!(call.name.as_str(), "done" | "launch_app") && !run.looked && run.look().is_err() {
+                if !matches!(call.name.as_str(), "done" | "launch_app" | "settings") && !run.looked && run.look().is_err() {
                     results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
                     continue;
                 }
@@ -574,6 +608,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                 }
                 let result = if run.cancelled() { Err(Cancelled.into()) } else { run.execute(call) };
                 action_clocks.push((call.name.clone(), acting.elapsed().as_millis() as u64));
+                crate::learn::action(&call.name, target.as_ref(), &run.scene.process, &result.as_ref().map(String::clone).map_err(|e| format!("{e:#}")));
                 action_ms += acting.elapsed().as_millis();
                 if result.is_ok() && call.name != "done" {
                     plan.push(crate::skills::step(&call.name, &call.arguments, target.as_ref(), text.trim()));
@@ -689,6 +724,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         let same = acted && run.scene.fingerprint() == before && !pixels_moved();
         if acted {
             unchanged_steps = if same { unchanged_steps + 1 } else { 0 };
+            crate::learn::round(same);
         }
         if let Some(d) = run.desk.as_mut()
             && d.end_round(same)
@@ -715,11 +751,17 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
             note = Some(BUDGET);
         }
         messages.extend(app_tips(&run.scene, &mut tips_sent));
+        messages.extend(crate::learn::for_app(&run.scene.process, goal, &mut lessons_sent).map(|l| json!({ "role": "user", "content": l })));
+        messages.extend(run.atlas_note(&mut atlas_sent, goal));
+        if let Some(found) = web_pending.take_if(|h| h.is_finished()).and_then(|h| h.join().ok().flatten()) {
+            messages.push(json!({ "role": "user", "content": found }));
+        }
         plain = Some(run.scene.fingerprint());
         run.add_ocr();
         messages.push(screen_message(&run.scene, note));
         messages.extend(run.shot_message(auto_shots));
         said.extend(host.interjection());
+        said.iter().for_each(|t| crate::learn::said(t));
         messages.extend(said.iter().map(|t| interjection_message(t)));
     }
     end(false, tf(Msg::TooManySteps, &[("n", &MAX_STEPS)]), MAX_STEPS, tokens)
@@ -749,6 +791,8 @@ fn phase_of(call: &ToolCall) -> TaskStatus {
         "launch_app" => TaskStatus::WaitingForApp { what: format!("opening {}", call.arguments["name"].as_str().unwrap_or("the app")) },
         "ask_user" => TaskStatus::WaitingForYou { why: UserWait::Question },
         "look" | "see_screen" | "read_text" => TaskStatus::Looking,
+        "knowledge" if call.arguments["web"].as_bool() == Some(true) => TaskStatus::Acting { what: "looking it up on the web".into() },
+        "knowledge" => TaskStatus::Acting { what: "looking it up".into() },
         name => TaskStatus::Acting { what: name.replace('_', " ") },
     }
 }
@@ -1672,6 +1716,9 @@ impl Run<'_> {
                     None => self.set_text(&el, &value),
                 }
             }
+            "knowledge" => Ok(self.knowledge_tool(a)),
+            "settings" => Ok(knowledge::settings_tool(a)),
+            "run_workflow" => self.run_workflow(a),
             "read_text" => {
                 self.host.pose(Pose::Curious);
                 self.host.say(t(Msg::ReadingWindow));

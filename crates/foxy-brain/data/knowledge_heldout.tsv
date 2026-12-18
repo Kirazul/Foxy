@@ -1,0 +1,190 @@
+settings-nightlight	en	make my screen warmer in the evening so it doesnt hurt my eyes
+settings-bluetooth	en	how do I pair my new wireless earbuds with the laptop
+settings-apps|windows-appwiz|run:appwiz.cpl|folder:shell:changeremoveprogramsfolder|control:control_/name_microsoft.programsandfeatures	en	how do i uninstal spotify from this pc
+settings-startup-apps|windows-startup-folder|folder:shell:startup	en	stop discord from launching every time I boot up
+settings-default-apps|control:control_/name_microsoft.defaultprograms	en	make chrome my default browser
+settings-about|run:winver|windows-winver|run:msinfo32|windows-msinfo|control:control_/name_microsoft.system	en	which version of windows am I running?
+settings-lockscreen	en	change the picture that shows before I log in
+settings-colors	en	switch everything to dark mode please
+settings-mouse|control:control_/name_microsoft.mouse|run:main.cpl	en	my cursor moves way too slow, can you speed it up
+settings-wifi-known	en	forget the coffee shop wifi so it stops auto connecting
+settings-vpn	en	where do I add my work vpn
+settings-notifications	en	turn off those annoying popups from apps in the corner
+settings-storage|run:cleanmgr|windows-cleanmgr|settings-storage-sense|settings-storage-recommendations	en	my C drive is almost full, how do I free up space
+settings-datetime|control:control_/name_microsoft.dateandtime|run:timedate.cpl	en	the clock is in the wrong time zone, fix it
+vscode-extension|vscode:ctrl+shift+x	en	install the python extension in vs code
+settings-signin	en	I want to log in with a pin instead of my password
+settings-windowsupdate	en	are there any updates for windows?
+settings-recovery	en	factory reset my computer
+settings-text-size|settings-display	en	everything on screen is tiny, make the text larger
+explorer-hidden-files|explorer-folder-options|control:control_/name_microsoft.folderoptions	en	how can I see hidden files in a folder
+explorer-unzip	en	extract this zip I just downloaded
+windows-snip|win:win+shift+s|run:ms-screenclip:|win:print_screen	en	grab a screenshot of only a part of my screen
+windows-screen-record|win:win+shift+r	en	record a video of what I'm doing on screen
+windows-task-manager|win:ctrl+shift+esc|run:taskmgr	en	an app is frozen and won't close, how do I kill it
+windows-ip-address	en	whats my ip adress
+windows-device-manager|run:devmgmt.msc|control:control_/name_microsoft.devicemanager|run:hdwwiz.cpl	en	I need to update a driver, open the hardware list
+windows-env-vars|run:systempropertiesadvanced	en	add a folder to my PATH variable
+folder:shell:downloads|explorer-known-folders	en	open the folder where my downloaded stuff goes
+vlc-basics	en	add subtitles to the movie I'm watching in vlc
+run:regedit	en	open regedit
+win:win+l|windows-power-actions	en	what's the shortcut to lock my computer quickly
+browser:ctrl+shift+t	en	I closed a tab by accident, bring it back
+win:ctrl+shift+v	en	paste text without the formatting
+word-page-numbers	en	number the pages at the bottom of my word doc
+excel-freeze-panes	en	keep the header row visible when I scroll down in excel
+outlook-out-of-office	en	set up an auto reply in outlook while I'm on vacation
+ppt-slide-size	en	make my powerpoint slides widescreen
+web:https://www.youtube.com/results?search_query=<words>	en	find lofi beats videos on youtube
+web:https://www.google.com/maps/dir/?api=1&origin=<from>&destination=<to>&travelmode=driving	en	how do I drive from my place to the airport, show me the route
+notepad-font	en	change the font in notepad to consolas
+settings-background	fr	comment je change le fond d'écran ?
+windows-brightness|settings-display|win:win+a|windows-quick-settings	fr	baisse la luminosité de l'écran stp
+settings-airplane|windows-quick-settings|win:win+a	fr	mettre le pc en mode avion
+settings-hotspot	fr	partager la connexion internet de mon ordi avec mon téléphone
+settings-power|windows-power-options|control:control_/name_microsoft.poweroptions|run:powercfg.cpl	fr	l'écran s'éteint trop vite, je veux qu'il reste allumé plus longtemps
+settings-privacy-microphone	fr	empêcher les applis d'accéder à mon micro
+settings-other-users|windows-switch-user	fr	créer un compte pour mon fils sur cet ordinateur
+windows-rename-pc|settings-about|run:sysdm.cpl	fr	comment renommer mon ordinateur ?
+windows-clipboard-history|win:win+v|settings-clipboard	fr	où retrouver ce que j'ai copié avant ?
+windows-emoji|win:win+.	fr	comment insérer un émoji dans mon message
+windows-voice-typing|win:win+h	fr	je veux dicter mon texte à voix haute au lieu de taper
+windows-virtual-desktops|win:win+ctrl+d	fr	ajouter un deuxième bureau virtuel
+windows-snap|win:win+left|win:win+right|win:win+z|settings-multitasking	fr	mettre deux fenêtres côte à côte sur l'écran
+windows-default-output|settings-sound|settings-sound-output|windows-sound-cpl|run:mmsys.cpl|control:control_/name_microsoft.sound	fr	le son sort des enceintes, je veux qu'il passe par mon casque
+explorer-recycle-empty	fr	vider la corbeille
+explorer-recycle-restore|folder:shell:recyclebinfolder	fr	j'ai supprimé un fichier par erreur, comment le récupérer ?
+explorer-zip	fr	compresser ces photos en un seul fichier zip
+folder:shell:personal|explorer-known-folders	fr	ouvre mon dossier Documents
+control:control|run:control|folder:shell:controlpanelfolder	fr	ouvrir le panneau de config
+windows-event-viewer|run:eventvwr.msc	fr	où voir les journaux d'erreurs du système ?
+run:taskschd.msc	fr	lancer le planificateur de tâches
+win:win+d|windows-show-desktop|win:win+m	fr	raccourci clavier pour revenir au bureau
+win:f2|explorer-rename	fr	quelle touche pour renommer un fichier rapidement
+word-layout	fr	mettre ma page Word en format paysage
+word-toc	fr	générer un sommaire automatique dans Word
+excel-pivot	fr	faire un tableau croisé dynamique sur Excel
+excel-remove-duplicates	fr	enlever les doublons de ma liste dans excel
+outlook-signature	fr	ajouter une signature automatique à mes mails Outlook
+web:https://www.leboncoin.fr/recherche?text=<words>	fr	cherche un vélo d'occasion sur leboncoin
+web:https://www.google.com/search?q=weather+<place>	fr	quel temps fera-t-il à Marseille demain ?
+settings-display|run:desk.cpl	de	Wie stelle ich die Bildschirmauflösung um?
+settings-display-advanced	de	Bildwiederholrate auf 144 Hz hochstellen
+settings-taskbar	de	Taskleiste automatisch ausblenden lassen
+settings-start	de	im Startmenü sollen die zuletzt geöffneten Dateien nicht mehr angezeigt werden
+settings-printers|control:control_/name_microsoft.devicesandprinters|folder:shell:printersfolder	de	neuen Drucker hinzufügen
+settings-touchpad	de	Antippen zum Klicken beim Touchpad aktivieren
+settings-focus|windows-quick-settings	de	Nicht stören einschalten, ich hab gleich ein Meeting
+settings-batterysaver	de	Akku ist fast leer, Stromsparmodus an
+settings-battery-usage	de	welche App frisst am meisten Akku?
+settings-privacy-location	de	Standortzugriff für alle Apps abschalten
+settings-windows-security	de	den Rechner auf Viren scannen
+settings-windows-security|control:control_/name_microsoft.windowsfirewall|run:firewall.cpl|run:wf.msc	de	wo finde ich die Firewall-Einstellungen?
+windows-system-restore|run:systempropertiesprotection|control:control_/name_microsoft.recovery	de	einen Wiederherstellungspunkt anlegen bevor ich was installiere
+windows-defrag|run:dfrgui	de	Festplatte defragmentieren
+teams:ctrl+shift+m	de	Tastenkürzel, um mich im Teams-Anruf stummzuschalten
+spotify-settings	de	Spotify soll in besserer Klangqualität streamen
+windows-run-as-admin	de	wie starte ich ein Programm mit Adminrechten
+windows-winget-install	de	VLC über die Kommandozeile installieren
+explorer-map-drive	de	Netzlaufwerk vom NAS einbinden
+explorer-file-extensions|explorer-folder-options|control:control_/name_microsoft.folderoptions	de	Dateiendungen wie .exe anzeigen lassen
+explorer-copy-path|explorer:ctrl+shift+c	de	den vollständigen Pfad einer Datei kopieren
+folder:shell:appdata|run:%appdata%|folder:shell:local_appdata	de	AppData-Ordner öffnen
+folder:shell:screenshots	de	wo werden meine Bildschirmfotos gespeichert?
+windows-services|run:services.msc	de	Diensteverwaltung öffnen
+run:diskmgmt.msc|settings-disks	de	ich will eine neue Partition anlegen, wo geht das
+win:ctrl+shift+esc|windows-task-manager|win:ctrl+alt+del	de	Tastenkombi für den Taskmanager
+browser-private|browser:ctrl+shift+n|firefox:ctrl+shift+p	de	ein Inkognitofenster im Browser aufmachen
+word-track-changes|word:ctrl+shift+e	de	Änderungsverfolgung in Word einschalten
+ppt-export|windows-print-to-pdf	de	meine PowerPoint-Präsentation als PDF speichern
+web:https://www.google.com/travel/flights?q=<words>	de	günstige Flüge nach Mallorca suchen
+settings-colors	es	cambiar el color de acento de windows
+windows-wifi-connect|settings-wifi|run:ms-availablenetworks:|windows-quick-settings|win:win+a	es	conectarme a la red wifi de la oficina
+settings-ethernet|windows-ncpa|run:ncpa.cpl	es	cambiar el DNS de la conexión por cable
+settings-network-advanced|windows-flush-dns	es	internet no funciona, quiero restablecer la red
+settings-proxy|control:control_/name_microsoft.internetoptions|run:inetcpl.cpl	es	dónde configuro el proxy
+settings-sound-microphone|windows-microphone-choose	es	quiero probar si mi micrófono funciona
+settings-volume-mixer|run:sndvol	es	bajar el volumen de chrome sin tocar el de spotify
+settings-autoplay|control:control_/name_microsoft.autoplay	es	qué pasa cuando conecto un pendrive, quiero que no se abra nada
+settings-region-format|control:control_/name_microsoft.regionandlanguage|run:intl.cpl	es	poner la fecha en formato día/mes/año
+settings-fonts|folder:shell:fonts|control:control_/name_microsoft.fonts	es	cómo instalo una tipografía que descargué
+settings-gamemode	es	activar el modo juego para que vaya más fluido
+settings-captions|windows-live-captions|win:win+ctrl+l	es	activar subtítulos en directo para lo que suena en el pc
+settings-magnifier|run:magnify|win:win+plus|windows-magnifier-keys	es	usar la lupa para agrandar una parte de la pantalla
+windows-osk|run:osk|win:win+ctrl+o|settings-accessibility-keyboard	es	sacar el teclado en pantalla, se me rompió una tecla
+settings-accessibility-keyboard	es	desactivar lo que sale cuando pulso shift cinco veces
+windows-dxdiag|run:dxdiag|windows-msinfo|run:msinfo32|settings-about|windows-device-manager|run:devmgmt.msc	es	¿qué tarjeta gráfica tengo?
+windows-change-password|settings-signin	es	cambiar la contraseña de mi usuario
+explorer-open-in-terminal	es	abrir una terminal directamente en esta carpeta
+explorer-search-files|explorer:ctrl+e|windows-start-search	es	no encuentro un archivo, ¿cómo lo busco en el ordenador?
+folder:shell:programfiles|folder:shell:programfilesx86	es	abrir la carpeta Archivos de programa
+folder:shell:startup|windows-startup-folder|folder:shell:common_startup|settings-startup-apps	es	quiero que un programa se abra solo al encender el ordenador
+discord:ctrl+shift+m|discord-voice	es	silenciar mi micro en discord
+win:alt+tab|win:win+tab	es	atajo para cambiar de una ventana a otra
+browser:ctrl+plus|browser-zoom	es	agrandar la página en el navegador, la letra se ve muy pequeña
+excel-merge-wrap	es	combinar varias celdas en una en excel
+excel-dropdown	es	crear una lista desplegable en una celda de excel
+word-watermark	es	poner una marca de agua que diga BORRADOR en word
+powerpoint:ctrl+d	es	duplicar esta diapositiva en powerpoint
+web:https://www.booking.com/searchresults.html?ss=<place>	es	buscar hotel en Barcelona para el finde
+web:https://www.google.com/search?q=<amount>+<from>+to+<to>	es	cuántos euros son 100 dólares
+settings-language	ar	كيف أغير لغة الويندوز إلى العربية؟
+settings-datetime|run:timedate.cpl|control:control_/name_microsoft.dateandtime	ar	أريد ضبط الساعة تلقائياً لأنها متأخرة
+settings-bluetooth|windows-quick-settings|win:win+a	ar	شغّل البلوتوث
+settings-about|windows-msinfo|run:msinfo32|control:control_/name_microsoft.system	ar	كيف أعرف مواصفات جهازي؟ المعالج والرام
+settings-activation	ar	تفعيل الويندوز بمفتاح المنتج
+settings-update-options|settings-windowsupdate	ar	أوقف التحديثات التلقائية لمدة أسبوع
+settings-update-history|folder:shell:appupdatesfolder	ar	إزالة تحديث نزل أمس وسبب مشاكل
+settings-backup|control:control_/name_microsoft.filehistory|control:control_/name_microsoft.backupandrestore	ar	عمل نسخة احتياطية من ملفاتي
+settings-mouse-pointer	ar	كبّر مؤشر الماوس لأني لا أراه جيداً
+settings-narrator|run:narrator|win:win+ctrl+enter|windows-narrator-key	ar	شغل قارئ الشاشة ليقرأ لي النصوص
+settings-color-filters|win:win+ctrl+c	ar	أريد الشاشة بالأبيض والأسود
+settings-remotedesktop|run:systempropertiesremote	ar	السماح بالاتصال بهذا الكمبيوتر عن بعد
+run:mstsc	ar	أريد الاتصال بسطح مكتب جهاز آخر عن بعد
+settings-mobile-devices	ar	ربط هاتفي الأندرويد بالكمبيوتر
+run:%temp%|settings-storage|run:cleanmgr|windows-cleanmgr	ar	حذف الملفات المؤقتة
+windows-resmon|run:resmon|windows-task-manager|run:taskmgr	ar	أي برنامج يستهلك الشبكة والقرص الآن؟
+folder:shell:my_pictures|explorer-known-folders	ar	افتح مجلد الصور
+folder:shell:desktop|explorer-known-folders|folder:shell:thispcdesktopfolder	ar	افتح مجلد سطح المكتب في مستكشف الملفات
+folder:shell:recyclebinfolder	ar	افتح سلة المهملات
+control:control_/name_microsoft.credentialmanager|folder:shell:credentialmanager	ar	أين يحفظ ويندوز كلمات المرور وبيانات الدخول؟
+run:calc|windows-calculator	ar	افتح الحاسبة
+windows-clock|run:ms-clock:	ar	اضبط منبه الساعة السابعة صباحاً
+win:ctrl+c	ar	ما هو اختصار النسخ؟
+win:ctrl+z	ar	اختصار التراجع عن آخر خطوة
+word-word-count|word:ctrl+shift+g	ar	كم عدد الكلمات في مستند الوورد؟
+word:ctrl+b	ar	اختصار لجعل الخط عريضاً في وورد
+excel:alt+=|excel-formulas	ar	جمع عمود أرقام بسرعة في الإكسل
+browser-clear-data|browser:ctrl+shift+delete	ar	امسح سجل التصفح والكوكيز من المتصفح
+web:https://translate.google.com/?sl=auto&tl=<lang>&text=<words>&op=translate	ar	ترجم هذه الجملة من الإنجليزية إلى العربية
+web:https://speed.cloudflare.com	ar	قِس سرعة الإنترنت عندي
+-	en	what's the capital of australia
+-	en	write me a short poem about autumn leaves
+-	en	what is 17 times 23
+-	en	text Sarah that I'm running 10 minutes late
+-	en	tell me a joke
+-	en	type "see you tomorrow" in this box
+-	fr	raconte-moi une blague
+-	fr	qui a gagné la coupe du monde 2018 ?
+-	fr	écris un petit poème sur la mer
+-	fr	envoie un message à Julien pour lui dire que j'arrive
+-	fr	combien font 45 divisé par 9
+-	fr	tape « bonjour tout le monde »
+-	de	Wie geht's dir heute?
+-	de	Wer hat die Relativitätstheorie entwickelt?
+-	de	Schreib mir ein Gedicht über den Winter
+-	de	Schick Anna eine Nachricht, dass ich später komme
+-	de	Was ist die Wurzel aus 144?
+-	de	Schreib „Vielen Dank“ in das Textfeld
+-	es	¿cuántos años tiene el universo?
+-	es	cuéntame un chiste
+-	es	escríbeme un poema de amor
+-	es	mándale un mensaje a Carlos diciendo que llego tarde
+-	es	cuánto es 12 por 8
+-	es	escribe "hola mundo"
+-	ar	كيف حالك اليوم؟
+-	ar	من هو مؤلف رواية البؤساء؟
+-	ar	اكتب لي قصيدة عن الوطن
+-	ar	أرسل رسالة إلى أحمد أني سأتأخر
+-	ar	كم يساوي ٢٥ ضرب ٤؟
+-	ar	اكتب "مرحبا بالجميع"

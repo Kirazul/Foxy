@@ -1,0 +1,334 @@
+settings-bluetooth	en	open bluetooth settings
+settings-bluetooth	en	turn on bluetooth
+settings-bluetooth|settings-connected-devices	en	pair my airpods with the laptop
+settings-sound-microphone|settings-sound|windows-microphone-choose	en	open the sound settings for the microphone
+settings-colors	en	turn on dark mode
+settings-colors	en	switch windows back to light mode
+explorer-hidden-files	en	show hidden files in explorer
+explorer-hidden-files	en	hide hidden files again
+notepad-font	en	set notepad's font size
+folder:shell:downloads|explorer-known-folders	en	open the downloads folder
+settings-default-apps	en	where do I change the default browser
+settings-default-apps	en	make firefox my default browser
+settings-display	en	change the screen resolution
+settings-display	en	make everything bigger on screen scale 150
+settings-nightlight	en	enable night light
+settings-wifi|windows-wifi-connect|windows-wifi-toggle	en	connect to wifi
+settings-wifi-known	en	forget a wifi network
+settings-hotspot	en	share my internet with my phone hotspot
+settings-vpn	en	add a vpn connection
+settings-airplane	en	turn on airplane mode
+settings-printers	en	add a printer
+settings-printers|windows-print-queue	en	cancel a stuck print job
+settings-mouse	en	change mouse pointer speed
+settings-mouse-pointer	en	make the cursor bigger
+settings-touchpad	en	disable tap to click on the touchpad
+settings-background	en	change my wallpaper
+settings-lockscreen	en	change the lock screen picture
+settings-taskbar	en	move the start button to the left
+settings-taskbar	en	auto hide the taskbar
+settings-startup-apps|windows-startup-folder	en	stop spotify from starting when windows starts
+settings-apps|windows-appwiz	en	uninstall a program
+settings-windowsupdate	en	check for windows updates
+settings-windowsupdate	en	pause updates for a week
+settings-update-history	en	uninstall the last windows update
+settings-about|windows-winver|windows-msinfo	en	how much ram does this pc have
+settings-about|windows-rename-pc	en	rename this computer
+settings-storage|settings-storage-recommendations|windows-cleanmgr	en	free up disk space
+settings-notifications	en	turn off notifications from teams
+settings-focus	en	turn on do not disturb
+settings-power|windows-power-options	en	change when the screen turns off
+settings-batterysaver	en	turn on battery saver
+settings-datetime	en	change the time zone
+settings-language	en	change the windows display language to french
+settings-language|settings-keyboard-advanced	en	add an arabic keyboard layout
+settings-clipboard|windows-clipboard-history|win:win+v	en	turn on clipboard history
+windows-snip|win:win+shift+s	en	take a screenshot of part of the screen
+windows-screen-record|win:win+shift+r	en	record my screen
+windows-virtual-desktops|win:win+ctrl+d	en	create a new virtual desktop
+windows-snap|win:win+left	en	put two windows side by side
+windows-task-manager|win:ctrl+shift+esc|run:taskmgr	en	close a frozen app
+windows-emoji|win:win+.	en	insert an emoji
+settings-privacy-microphone	en	allow apps to use my microphone
+settings-privacy-camera	en	the camera is blocked for zoom
+settings-windows-security	en	run a virus scan
+windows-winget-install|windows-store	en	install vlc
+explorer-file-extensions	en	show file extensions
+explorer-zip	en	zip this folder
+explorer-unzip	en	extract a zip file
+explorer-recycle-restore	en	restore a file i deleted
+explorer-new-folder|explorer:ctrl+shift+n	en	make a new folder
+word-toc	en	add a table of contents in word
+word-page-numbers	en	number the pages in my word document
+excel-freeze-panes	en	freeze the top row in excel
+excel-remove-duplicates	en	remove duplicate rows in excel
+excel-pivot	en	create a pivot table
+ppt-slide-size	en	change slide size to 4:3 in powerpoint
+outlook-signature	en	add an email signature in outlook
+outlook-out-of-office	en	set an out of office reply
+browser-clear-data|browser:ctrl+shift+delete	en	clear the browser cache
+browser-private|browser:ctrl+shift+n	en	open an incognito window
+browser:ctrl+shift+t	en	reopen the tab I just closed
+web:https://www.youtube.com/results?search_query=<words>	en	search youtube for lofi music
+web:https://www.google.com/maps/dir/?api=1&origin=<from>&destination=<to>&travelmode=driving	en	directions from paris to lyon
+web:https://www.chess.com/play/computer	en	play chess against the computer on chess.com
+settings-remotedesktop	en	enable remote desktop
+settings-recovery	en	factory reset this pc
+settings-optional-features	en	add an optional windows feature
+windows-device-manager|run:devmgmt.msc|control:control_/name_microsoft.devicemanager	en	update the graphics driver
+windows-ip-address	en	what is my ip address
+settings-colors	fr	activer le mode sombre
+settings-colors	fr	remettre le thème clair
+settings-bluetooth	fr	ouvre les paramètres bluetooth
+settings-bluetooth	fr	active le bluetooth
+settings-sound-microphone|settings-sound|windows-microphone-choose	fr	ouvrir les paramètres son du micro
+settings-sound|windows-default-output	fr	changer la sortie audio vers le casque
+explorer-hidden-files	fr	afficher les fichiers cachés dans l'explorateur
+explorer-hidden-files	fr	masquer de nouveau les éléments cachés
+notepad-font	fr	changer la taille de police du bloc-notes
+folder:shell:downloads|explorer-known-folders	fr	ouvre le dossier téléchargements
+settings-default-apps	fr	où changer le navigateur par défaut
+settings-default-apps	fr	mettre chrome comme navigateur par défaut
+settings-display	fr	changer la résolution de l'écran
+settings-nightlight	fr	activer l'éclairage nocturne
+settings-wifi|windows-wifi-connect|windows-wifi-toggle	fr	se connecter au wifi
+settings-wifi-known	fr	oublier un réseau wi-fi
+settings-printers	fr	ajouter une imprimante
+settings-mouse	fr	régler la vitesse de la souris
+settings-background	fr	changer le fond d'écran
+settings-taskbar	fr	masquer automatiquement la barre des tâches
+settings-taskbar	fr	aligner la barre des tâches à gauche
+settings-startup-apps	fr	empêcher une application de se lancer au démarrage
+settings-apps|windows-appwiz	fr	désinstaller un logiciel
+settings-windowsupdate	fr	rechercher des mises à jour
+settings-about|windows-msinfo	fr	voir les caractéristiques de mon pc
+settings-storage|windows-cleanmgr|settings-storage-recommendations	fr	libérer de l'espace disque
+settings-notifications	fr	désactiver les notifications
+settings-focus	fr	activer ne pas déranger
+settings-power|windows-power-options	fr	changer le délai de mise en veille
+settings-datetime	fr	changer le fuseau horaire
+settings-language	fr	ajouter une langue
+settings-clipboard|windows-clipboard-history|win:win+v	fr	historique du presse-papiers
+windows-snip|win:win+shift+s	fr	faire une capture d'écran
+windows-virtual-desktops|win:win+ctrl+d	fr	créer un nouveau bureau virtuel
+windows-task-manager|win:ctrl+shift+esc|run:taskmgr	fr	ouvrir le gestionnaire des tâches
+windows-emoji|win:win+.	fr	insérer un émoji
+settings-privacy-microphone	fr	autoriser l'accès au microphone
+settings-privacy-camera	fr	autoriser les applications à utiliser la caméra
+settings-windows-security	fr	lancer une analyse antivirus
+explorer-file-extensions	fr	afficher les extensions des fichiers
+explorer-zip	fr	compresser un dossier en zip
+explorer-unzip	fr	extraire un fichier zip
+explorer-recycle-restore	fr	restaurer un fichier supprimé de la corbeille
+explorer-recycle-empty	fr	vider la corbeille
+word-toc	fr	insérer une table des matières dans word
+word-track-changes	fr	activer le suivi des modifications
+excel-freeze-panes	fr	figer la première ligne dans excel
+excel-filter-sort|excel:ctrl+shift+l	fr	filtrer un tableau excel
+excel-function-names	fr	comment s'appelle recherchev en anglais
+ppt-transitions	fr	ajouter une transition entre les diapositives
+outlook-out-of-office	fr	mettre une réponse automatique d'absence
+browser-clear-data|browser:ctrl+shift+delete	fr	effacer l'historique de navigation et les cookies
+web:https://www.youtube.com/results?search_query=<words>	fr	chercher une vidéo sur youtube
+web:https://www.amazon.com/s?k=<words>	fr	chercher un casque sur amazon
+settings-hotspot	fr	partager ma connexion avec un point d'accès mobile
+settings-recovery	fr	réinitialiser ce pc
+settings-text-size	fr	agrandir la taille du texte
+windows-print-to-pdf|windows-print	fr	enregistrer une page en pdf
+settings-airplane	fr	activer le mode avion
+windows-project|win:win+p	fr	dupliquer l'écran sur le projecteur
+windows-show-desktop|win:win+d	fr	afficher le bureau
+settings-colors	de	Dunkelmodus aktivieren
+settings-colors	de	wieder hellen Modus einschalten
+settings-bluetooth	de	Bluetooth einschalten
+settings-bluetooth	de	Bluetooth-Einstellungen öffnen
+settings-sound-microphone|settings-sound|windows-microphone-choose	de	Soundeinstellungen für das Mikrofon öffnen
+explorer-hidden-files	de	versteckte Dateien im Explorer anzeigen
+explorer-hidden-files	de	ausgeblendete Elemente wieder verstecken
+notepad-font	de	Schriftgröße im Editor ändern
+folder:shell:downloads|explorer-known-folders	de	Downloads-Ordner öffnen
+settings-default-apps	de	Standardbrowser ändern
+settings-display	de	Bildschirmauflösung ändern
+settings-nightlight	de	Nachtmodus einschalten
+settings-wifi|windows-wifi-connect|windows-wifi-toggle	de	mit dem WLAN verbinden
+settings-printers	de	Drucker hinzufügen
+settings-mouse	de	Mausgeschwindigkeit ändern
+settings-background	de	Hintergrundbild ändern
+settings-taskbar	de	Taskleiste automatisch ausblenden
+settings-startup-apps	de	Autostart Programme deaktivieren
+settings-apps|windows-appwiz	de	Programm deinstallieren
+settings-windowsupdate	de	nach Updates suchen
+settings-about|windows-msinfo	de	wie viel Arbeitsspeicher hat mein PC
+settings-storage|windows-cleanmgr|settings-storage-recommendations	de	Speicherplatz freigeben
+settings-notifications	de	Benachrichtigungen deaktivieren
+settings-focus	de	Nicht stören einschalten
+settings-power|windows-power-options	de	Bildschirm ausschalten nach 10 Minuten
+settings-datetime	de	Zeitzone ändern
+settings-language	de	Anzeigesprache ändern
+settings-clipboard|windows-clipboard-history|win:win+v	de	Zwischenablageverlauf einschalten
+windows-snip|win:win+shift+s	de	Screenshot von einem Bereich machen
+windows-virtual-desktops|win:win+ctrl+d	de	neuen virtuellen Desktop erstellen
+windows-task-manager|win:ctrl+shift+esc|run:taskmgr	de	Task-Manager öffnen
+settings-privacy-microphone	de	Mikrofonzugriff für Apps erlauben
+settings-privacy-camera	de	Kamerazugriff erlauben
+settings-windows-security	de	Virenscan starten
+explorer-file-extensions	de	Dateinamenerweiterungen anzeigen
+explorer-zip	de	Ordner als ZIP komprimieren
+explorer-unzip	de	ZIP-Datei entpacken
+explorer-recycle-restore	de	gelöschte Datei aus dem Papierkorb wiederherstellen
+word-page-numbers	de	Seitenzahlen in Word einfügen
+word-toc	de	Inhaltsverzeichnis in Word erstellen
+excel-freeze-panes	de	oberste Zeile in Excel fixieren
+excel-remove-duplicates	de	Duplikate in Excel entfernen
+excel-function-names	de	SVERWEIS auf Englisch
+outlook-signature	de	E-Mail-Signatur in Outlook einrichten
+browser-clear-data|browser:ctrl+shift+delete	de	Browserdaten löschen
+browser-private|browser:ctrl+shift+n	de	Inkognito-Fenster öffnen
+web:https://www.google.com/maps/dir/?api=1&origin=<from>&destination=<to>&travelmode=driving	de	Route von Berlin nach München berechnen
+settings-hotspot	de	mobilen Hotspot einschalten
+settings-recovery	de	diesen PC zurücksetzen
+settings-airplane	de	Flugzeugmodus aktivieren
+settings-vpn	de	VPN hinzufügen
+settings-lockscreen	de	Sperrbildschirm Bild ändern
+settings-text-size	de	Text vergrößern
+settings-gamemode	de	Spielmodus aktivieren
+windows-snap|win:win+left	de	zwei Fenster nebeneinander anordnen
+windows-emoji|win:win+.	de	Emoji einfügen
+settings-colors	es	activar el modo oscuro
+settings-colors	es	volver al modo claro
+settings-bluetooth	es	activar bluetooth
+settings-bluetooth	es	abrir la configuración de bluetooth
+settings-sound-microphone|settings-sound|windows-microphone-choose	es	abrir la configuración de sonido del micrófono
+explorer-hidden-files	es	mostrar archivos ocultos en el explorador
+explorer-hidden-files	es	volver a ocultar los elementos ocultos
+notepad-font	es	cambiar el tamaño de fuente del bloc de notas
+folder:shell:downloads|explorer-known-folders	es	abrir la carpeta de descargas
+settings-default-apps	es	cambiar el navegador predeterminado
+settings-display	es	cambiar la resolución de pantalla
+settings-nightlight	es	activar la luz nocturna
+settings-wifi|windows-wifi-connect|windows-wifi-toggle	es	conectarse a una red wifi
+settings-printers	es	agregar una impresora
+settings-mouse	es	cambiar la velocidad del puntero
+settings-background	es	cambiar el fondo de pantalla
+settings-taskbar	es	ocultar automáticamente la barra de tareas
+settings-startup-apps	es	quitar programas del inicio
+settings-apps|windows-appwiz	es	desinstalar una aplicación
+settings-windowsupdate	es	buscar actualizaciones de windows
+settings-about|windows-msinfo	es	ver las especificaciones de mi pc
+settings-storage|windows-cleanmgr|settings-storage-recommendations	es	liberar espacio en el disco
+settings-notifications	es	desactivar las notificaciones
+settings-focus	es	activar no molestar
+settings-datetime	es	cambiar la zona horaria
+settings-language	es	cambiar el idioma de windows
+settings-clipboard|windows-clipboard-history|win:win+v	es	ver el historial del portapapeles
+windows-snip|win:win+shift+s	es	hacer una captura de pantalla
+windows-virtual-desktops|win:win+ctrl+d	es	crear un escritorio virtual
+windows-task-manager|win:ctrl+shift+esc|run:taskmgr	es	abrir el administrador de tareas
+settings-privacy-microphone	es	permitir acceso al micrófono
+settings-windows-security	es	hacer un examen de virus
+explorer-file-extensions	es	mostrar las extensiones de archivo
+explorer-zip	es	comprimir una carpeta en zip
+explorer-unzip	es	descomprimir un archivo zip
+explorer-recycle-restore	es	restaurar un archivo de la papelera
+word-toc	es	insertar una tabla de contenido en word
+word-page-numbers	es	poner números de página en word
+excel-freeze-panes	es	inmovilizar la fila superior en excel
+excel-pivot	es	crear una tabla dinámica
+excel-function-names	es	cómo se dice buscarv en inglés
+outlook-out-of-office	es	configurar respuestas automáticas en outlook
+browser-clear-data|browser:ctrl+shift+delete	es	borrar los datos de navegación
+browser-private|browser:ctrl+shift+n	es	abrir una ventana de incógnito
+web:https://www.youtube.com/results?search_query=<words>	es	buscar en youtube canciones de shakira
+settings-hotspot	es	activar la zona con cobertura inalámbrica móvil
+settings-recovery	es	restablecer este pc
+settings-airplane	es	activar el modo avión
+settings-vpn	es	agregar una vpn
+settings-text-size	es	hacer el texto más grande
+settings-gamemode	es	activar el modo de juego
+windows-snap|win:win+left	es	poner dos ventanas lado a lado
+windows-emoji|win:win+.	es	insertar un emoji
+settings-mouse-pointer	es	cambiar el tamaño del puntero del mouse
+settings-colors	ar	تفعيل الوضع الداكن
+settings-colors	ar	الرجوع إلى الوضع الفاتح
+settings-bluetooth	ar	تشغيل البلوتوث
+settings-bluetooth	ar	افتح إعدادات البلوتوث
+settings-sound-microphone|settings-sound|windows-microphone-choose	ar	افتح إعدادات الصوت للميكروفون
+explorer-hidden-files	ar	إظهار الملفات المخفية
+folder:shell:downloads|explorer-known-folders	ar	افتح مجلد التنزيلات
+settings-default-apps	ar	تغيير المتصفح الافتراضي
+settings-display	ar	تغيير دقة الشاشة
+settings-nightlight	ar	تشغيل الإضاءة الليلية
+settings-wifi|windows-wifi-connect|windows-wifi-toggle	ar	الاتصال بشبكة واي فاي
+settings-printers	ar	إضافة طابعة
+settings-mouse	ar	تغيير سرعة مؤشر الماوس
+settings-background	ar	تغيير خلفية الشاشة
+settings-taskbar	ar	إخفاء شريط المهام تلقائيا
+settings-startup-apps	ar	إيقاف تطبيقات بدء التشغيل
+settings-apps|windows-appwiz	ar	إلغاء تثبيت برنامج
+settings-windowsupdate	ar	البحث عن تحديثات ويندوز
+settings-about|windows-msinfo	ar	معرفة مواصفات الجهاز
+settings-storage|windows-cleanmgr|settings-storage-recommendations	ar	تحرير مساحة على القرص
+settings-notifications	ar	إيقاف الإشعارات
+settings-focus	ar	تفعيل عدم الإزعاج
+settings-datetime	ar	تغيير المنطقة الزمنية
+settings-language	ar	تغيير لغة العرض في ويندوز
+settings-clipboard|windows-clipboard-history|win:win+v	ar	سجل الحافظة
+windows-snip|win:win+shift+s	ar	أخذ لقطة شاشة
+windows-task-manager|win:ctrl+shift+esc|run:taskmgr	ar	فتح مدير المهام
+settings-privacy-microphone	ar	السماح للتطبيقات باستخدام الميكروفون
+settings-windows-security	ar	فحص الفيروسات
+explorer-file-extensions	ar	إظهار امتدادات الملفات
+explorer-zip	ar	ضغط مجلد إلى ملف مضغوط
+explorer-unzip	ar	فك ضغط ملف zip
+explorer-recycle-restore	ar	استعادة ملف محذوف من سلة المحذوفات
+explorer-recycle-empty	ar	إفراغ سلة المحذوفات
+settings-hotspot	ar	تشغيل نقطة اتصال لمشاركة الإنترنت
+settings-airplane	ar	تشغيل وضع الطيران
+settings-vpn	ar	إضافة شبكة في بي إن
+settings-recovery	ar	إعادة تعيين هذا الكمبيوتر
+settings-text-size	ar	تكبير حجم النص
+windows-emoji|win:win+.	ar	إدراج إيموجي
+windows-volume|win:volumemute	ar	كتم الصوت
+settings-power|windows-power-options	ar	تغيير وقت السكون
+settings-lockscreen	ar	تغيير صورة شاشة القفل
+excel-freeze-panes	ar	تجميد الصف العلوي في إكسل
+word-toc	ar	إدراج جدول المحتويات في وورد
+browser-clear-data|browser:ctrl+shift+delete	ar	مسح بيانات التصفح
+browser-private|browser:ctrl+shift+n	ar	فتح نافذة تصفح متخفي
+settings-camera|settings-privacy-camera	ar	إعدادات الكاميرا
+settings-family	ar	الرقابة الأبوية
+settings-gamebar|win:win+g	ar	فتح شريط الألعاب
+settings-mouse-pointer	ar	تكبير مؤشر الماوس
+windows-print|win:ctrl+p	ar	طباعة المستند
+settings-activation	ar	تفعيل ويندوز
+-	en	write a haiku about foxes
+-	en	what is 17 times 23
+-	en	tell me a joke
+-	en	who won the world cup in 2018
+-	en	summarize this article for me
+-	en	reply to Sarah's last message saying I'll be late
+-	en	hi foxy how are you
+-	en	what's the capital of australia
+-	en	draw a cat in the canvas
+-	en	type hello world
+-	fr	écris un poème sur l'automne
+-	fr	combien font 12 fois 12
+-	fr	raconte-moi une blague
+-	fr	bonjour foxy
+-	fr	quelle est la capitale du canada
+-	fr	résume cette page
+-	fr	réponds à Marie que j'arrive
+-	de	schreib ein Gedicht über den Winter
+-	de	wie viel ist 15 mal 4
+-	de	erzähl mir einen Witz
+-	de	hallo wie geht es dir
+-	de	was ist die Hauptstadt von Spanien
+-	es	escribe un poema sobre el mar
+-	es	cuánto es 8 por 9
+-	es	cuéntame un chiste
+-	es	hola qué tal
+-	es	cuál es la capital de perú
+-	ar	اكتب قصيدة عن البحر
+-	ar	كم يساوي ٧ ضرب ٨
+-	ar	مرحبا كيف حالك
+-	ar	ما هي عاصمة اليابان

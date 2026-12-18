@@ -1,0 +1,219 @@
+; Procedures inside popular apps: Notepad, browsers, Spotify, Teams, Discord, VS Code, Paint, Photos, Snipping Tool.
+@src Current app versions on Windows 11 24H2, checked 2026-12-18
+
+; ---------------------------------------------------------------- Notepad
+== Notepad: change the font size or font
+id: notepad-font
+aka: notepad font size | bigger text in notepad | change notepad font | police du bloc-notes | taille de police bloc-notes | Editor Schriftgröße | Editor Schriftart | tamaño de fuente del bloc de notas | حجم خط المفكرة
+app: Notepad
+steps: Notepad's Settings: the gear at the top right (Paramètres / Einstellungen / Configuración). Under Appearance or "Font" (Police / Schriftart / Fuente): expand it, then Family, Style and Size (Taille / Größe / Tamaño) drop-downs. Changes apply at once; close Settings with the back arrow or ctrl+w.
+note: ctrl+plus / ctrl+minus only zoom the view (ctrl+0 resets); the Size setting is the real font size.
+
+== Notepad: word wrap, dark theme, spell check
+id: notepad-settings
+aka: notepad word wrap | notepad dark mode | notepad spell check | open notepad settings | retour automatique à la ligne | thème bloc-notes | Zeilenumbruch Editor | ajuste de línea | التفاف النص في المفكرة
+app: Notepad
+steps: Word wrap: View > Word wrap (Affichage > Retour automatique à la ligne; Ansicht > Zeilenumbruch; Ver > Ajuste de línea). Theme, spelling, "When Notepad starts": Settings (gear, top right).
+
+== Notepad: save a file with a name and folder
+id: notepad-save-as
+aka: save notepad file | save as txt | enregistrer le fichier texte | Textdatei speichern | guardar archivo de texto | حفظ ملف نصي
+app: Notepad
+do: ctrl+shift+s
+steps: ctrl+s (first save) or ctrl+shift+s opens Save As: type_text the full path in "File name" (Nom du fichier / Dateiname / Nombre de archivo) and \n.
+
+; ---------------------------------------------------------------- Browsers
+== Browser: settings pages by address (Chrome, Edge)
+id: browser-settings-pages
+aka: chrome settings | edge settings | browser settings | paramètres de chrome | paramètres d'edge | Chrome-Einstellungen | configuración de chrome | إعدادات المتصفح
+app: Web browser
+do: chrome://settings
+steps: Type in the address bar (ctrl+l): chrome://settings (Chrome), edge://settings (Edge), about:preferences (Firefox). Each settings page has a search box at the top: type what you look for (e.g. "search engine", "cookies").
+
+== Browser: clear browsing data, cache and cookies
+id: browser-clear-data
+aka: clear cache | clear cookies | clear history | delete browsing data | effacer les données de navigation | vider le cache | Browserdaten löschen | Cache leeren | borrar datos de navegación | borrar caché | مسح ذاكرة التخزين المؤقت
+app: Web browser
+do: ctrl+shift+delete
+steps: ctrl+shift+delete opens "Clear browsing data": pick the time range and boxes, then Clear data (Effacer les données / Daten löschen / Borrar datos).
+note: Clearing cookies signs the user out of sites: confirm what to clear.
+
+== Browser: change the default search engine
+id: browser-search-engine
+aka: change search engine | use google instead of bing | default search engine | moteur de recherche par défaut | Standardsuchmaschine | motor de búsqueda predeterminado | محرك البحث الافتراضي
+app: Web browser
+do: chrome://settings/search
+steps: Chrome: chrome://settings/search > "Search engine used in the address bar". Edge: edge://settings > search "search engine" > "Address bar and search" > Search engine. Firefox: about:preferences#search > Default Search Engine.
+
+== Browser: see or delete saved passwords
+id: browser-passwords
+aka: saved passwords | password manager | mots de passe enregistrés | gespeicherte Passwörter | contraseñas guardadas | كلمات المرور المحفوظة
+app: Web browser
+do: chrome://password-manager/passwords
+steps: Chrome: chrome://password-manager/passwords. Edge: edge://wallet/passwords. Firefox: about:logins.
+note: Foxy never reads out, copies or types saved passwords; the user does that.
+
+== Browser: extensions / add-ons
+id: browser-extensions
+aka: extensions | add-ons | remove extension | install extension | extensions chrome | modules complémentaires | Erweiterungen | extensiones | complementos | الإضافات
+app: Web browser
+do: chrome://extensions
+steps: Chrome: chrome://extensions. Edge: edge://extensions. Firefox: about:addons. Each has Remove and an on/off switch.
+note: Installing extensions needs the user's OK.
+
+== Browser: history and downloads pages
+id: browser-history-downloads
+aka: browser history | download list | where did my download go | historique de navigation | téléchargements du navigateur | Browserverlauf | Downloads im Browser | historial del navegador | descargas del navegador | سجل المتصفح
+app: Web browser
+do: ctrl+h
+steps: History: ctrl+h (chrome://history, edge://history, Firefox ctrl+shift+h). Downloads: ctrl+j (chrome://downloads, edge://downloads, Firefox ctrl+shift+y).
+
+== Browser: bookmarks / favorites
+id: browser-bookmarks
+aka: bookmark this page | add to favorites | show bookmarks bar | ajouter aux favoris | barre de favoris | Lesezeichen | Favoritenleiste | marcadores | favoritos | الإشارات المرجعية
+app: Web browser
+do: ctrl+d
+steps: ctrl+d bookmarks the page; ctrl+shift+b shows the bar; ctrl+shift+o (Chrome, Edge) or ctrl+shift+o (Firefox library) manages them.
+
+== Browser: open a private / incognito window
+id: browser-private
+aka: incognito | private window | inprivate | navigation privée | fenêtre inprivate | Inkognito | privates Fenster | incógnito | ventana privada | تصفح خاص
+app: Web browser
+do: ctrl+shift+n
+steps: Chrome and Edge: ctrl+shift+n. Firefox: ctrl+shift+p.
+
+== Browser: allow or block notifications, camera, microphone for a site
+id: browser-site-permissions
+aka: site permissions | allow camera for website | block notifications from site | autorisations du site | Website-Berechtigungen | permisos del sitio | أذونات الموقع
+app: Web browser
+steps: Click the icon left of the address (padlock or "View site information") > Site settings / Permissions. All sites: chrome://settings/content, edge://settings/content, about:preferences#privacy > Permissions.
+
+== Browser: zoom a page
+id: browser-zoom
+aka: zoom in page | make page bigger | text too small on website | zoomer la page | Seite vergrößern | ampliar página | تكبير الصفحة
+app: Web browser
+do: ctrl+plus
+steps: ctrl+plus / ctrl+minus; ctrl+0 back to 100 %.
+
+== Browser: translate a page
+id: browser-translate
+aka: translate this page | translate website | traduire la page | Seite übersetzen | traducir página | ترجمة الصفحة
+app: Web browser
+steps: Chrome: right-click the page > "Translate to <language>", or the translate icon in the address bar. Edge: the translate icon in the address bar. Firefox: the translation icon in the address bar.
+
+== Browser: open a downloaded file or its folder
+id: browser-open-download
+aka: open downloaded file | show in folder | ouvrir le fichier téléchargé | afficher dans le dossier | im Ordner anzeigen | mostrar en carpeta | فتح الملف الذي تم تنزيله
+app: Web browser
+do: ctrl+j
+steps: ctrl+j, then the file name (opens it) or "Show in folder". The folder itself: launch_app "shell:Downloads".
+note: Opening a downloaded program or script runs it: the guard asks.
+
+== Browser: set the home page and startup pages
+id: browser-startup
+aka: homepage | startup page | open specific page on start | page d'accueil | page de démarrage | Startseite | página de inicio | الصفحة الرئيسية
+app: Web browser
+steps: Chrome: chrome://settings/onStartup. Edge: edge://settings/startHomeNTP. Firefox: about:preferences#home.
+
+; ---------------------------------------------------------------- Media and chat apps
+== Spotify desktop: search and play a song
+id: spotify-play
+aka: play a song on spotify | spotify search | play playlist | jouer une chanson sur spotify | auf Spotify abspielen | reproducir en spotify | تشغيل أغنية على سبوتيفاي
+app: Spotify
+do: ctrl+k
+steps: ctrl+k opens Search: type_text the song or artist and \n, then double-click the track or click the Play button of the top result.
+note: launch_app "spotify:search:<words>" opens a search directly in the desktop app.
+
+== Spotify: change the audio output or quality
+id: spotify-settings
+aka: spotify settings | audio quality | spotify output device | paramètres spotify | Spotify-Einstellungen | configuración de spotify
+app: Spotify
+steps: Profile picture (top right) > Settings (Paramètres / Einstellungen / Configuración): Audio quality, Playback. Output device: the speaker icon at the bottom right ("Connect to a device").
+
+== Teams: start a chat or a call
+id: teams-chat-call
+aka: message someone on teams | call on teams | teams new chat | envoyer un message teams | appeler sur teams | Teams-Chat | Teams anrufen | chatear en teams | llamar en teams
+app: Teams
+do: ctrl+n
+steps: ctrl+n new chat: type the person's name in "To", pick them, write in the box at the bottom, enter sends. Calls: the video or phone icon at the top right of the chat.
+note: Sending and calling act in the user's name: the guard asks.
+
+== Teams: change camera, microphone, speaker
+id: teams-devices
+aka: teams microphone | teams camera settings | teams audio devices | périphériques teams | Teams Geräte | dispositivos de teams
+app: Teams
+steps: "..." next to the profile picture > Settings > Devices (Appareils / Geräte / Dispositivos): Audio devices, Speaker, Microphone, Camera. During a call: More > Settings > Device settings.
+
+== Discord: join a voice channel and mute
+id: discord-voice
+aka: discord voice channel | mute on discord | deafen | rejoindre un salon vocal | Sprachkanal beitreten | unirse a canal de voz
+app: Discord
+steps: Click the voice channel (speaker icon) to join; the mic button at the bottom left mutes (ctrl+shift+m), the headphones deafen (ctrl+shift+d); the red phone leaves.
+
+== Discord: settings (audio, notifications)
+id: discord-settings
+aka: discord settings | discord microphone | user settings discord | paramètres discord | Discord-Einstellungen | configuración de discord
+app: Discord
+steps: The gear next to the user name at the bottom left (User Settings): Voice & Video, Notifications, Appearance; esc closes.
+
+== VS Code: open a folder and the terminal
+id: vscode-open-folder
+aka: open folder in vs code | open project | vs code terminal | ouvrir un dossier dans vs code | Ordner öffnen | abrir carpeta
+app: VS Code
+do: ctrl+k ctrl+o
+steps: File > Open Folder (ctrl+k ctrl+o). Terminal: ctrl+` (commands need the user's OK). From a terminal: "code <folder>".
+
+== VS Code: install an extension
+id: vscode-extension
+aka: install vs code extension | add extension | installer une extension | Erweiterung installieren | instalar extensión
+app: VS Code
+do: ctrl+shift+x
+steps: ctrl+shift+x, type the name in the search box, Install.
+note: Installing needs the user's OK.
+
+== VS Code: change theme or font size
+id: vscode-theme
+aka: vs code dark theme | vs code font size | change theme vs code | thème vs code | taille de police vs code | Farbdesign | Schriftgröße | tema de vs code | tamaño de fuente
+app: VS Code
+do: ctrl+k ctrl+t
+steps: Theme: ctrl+k ctrl+t. Font size: ctrl+, then search "font size" (Editor: Font Size). ctrl+plus / ctrl+minus zoom the whole window.
+
+== Paint: resize an image
+id: paint-resize
+aka: resize image | make picture smaller | change image size | redimensionner une image | Bildgröße ändern | cambiar tamaño de imagen | تغيير حجم الصورة
+app: Paint
+do: ctrl+w
+steps: Open the image in Paint, ctrl+w (Image > Resize and skew): By Percentage or Pixels, "Maintain aspect ratio", OK; ctrl+s saves.
+
+== Photos: crop, rotate, edit a picture
+id: photos-edit
+aka: crop photo | rotate picture | edit image | rogner une photo | faire pivoter | Foto zuschneiden | drehen | recortar foto | girar | قص الصورة
+app: Photos
+do: ctrl+e
+steps: Open the photo, Edit (ctrl+e): Crop, Rotate, Adjustment, Filter, Markup; "Save as copy" or Save.
+
+== Snipping Tool: delay a screenshot
+id: snipping-delay
+aka: screenshot with delay | timer screenshot | capture différée | verzögerter Screenshot | captura con retraso
+app: Snipping Tool
+do: snippingtool
+steps: Open Snipping Tool, the clock (Delay) drop-down: 3, 5 or 10 seconds, then New.
+
+== Steam: install or launch a game
+id: steam-launch-game
+aka: launch game on steam | steam library | install game | lancer un jeu steam | Spiel starten | iniciar juego en steam
+app: Steam
+steps: Library (Bibliothèque / Bibliothek / Biblioteca), pick the game, Play or Install.
+note: launch_app "steam://rungameid/<appid>" starts a game by id. Buying needs the user.
+
+== VLC: open a file, subtitles, speed
+id: vlc-basics
+aka: vlc subtitles | play video vlc | playback speed | sous-titres vlc | Untertitel | subtítulos vlc
+app: VLC
+steps: ctrl+o opens a file; Subtitle menu > Add Subtitle File; [ and ] slow down / speed up; space play/pause; f full screen.
+
+== OneDrive: pause syncing, free up space
+id: onedrive-sync
+aka: pause onedrive | onedrive sync | free up space onedrive | always keep on this device | suspendre la synchronisation | Synchronisierung anhalten | pausar sincronización | إيقاف مزامنة ون درايف
+app: OneDrive
+steps: The OneDrive cloud icon in the system tray > gear > Pause syncing (2, 8, 24 hours). In File Explorer, right-click a OneDrive file > "Free up space" or "Always keep on this device".
