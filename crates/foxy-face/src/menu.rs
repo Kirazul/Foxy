@@ -442,7 +442,9 @@ impl Menu {
         } else {
             self.dib.px().copy_from_slice(&self.frame);
         }
+        let started = Instant::now();
         let _ = self.dib.present(self.hwnd, self.pos.0, self.pos.1, (255.0 * e) as u8);
+        crate::perf::frame("menu", started);
         t < 1.0
     }
 

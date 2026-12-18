@@ -364,4 +364,6 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DoGuide, "위치를 알려 드릴게요"),
     (DoWorkflow, "저장된 작업 흐름 재생 중"),
     (DoWorking, "작업 중"),
+    (StatusStillWorking, "아직 작업 중…"),
+    (ElapsedSecs, "{n}초"),
 ];

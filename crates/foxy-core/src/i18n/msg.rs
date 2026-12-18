@@ -134,4 +134,6 @@ messages! {
     DoGuide,
     DoWorkflow,
     DoWorking,
+    StatusStillWorking,
+    ElapsedSecs,
 }

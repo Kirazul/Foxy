@@ -365,4 +365,6 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DoGuide, "為你指出位置"),
     (DoWorkflow, "正在重播已儲存的流程"),
     (DoWorking, "處理中"),
+    (StatusStillWorking, "仍在處理…"),
+    (ElapsedSecs, "{n} 秒"),
 ];

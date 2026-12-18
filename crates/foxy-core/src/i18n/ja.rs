@@ -364,4 +364,6 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DoGuide, "場所をお見せします"),
     (DoWorkflow, "保存した手順を再生中"),
     (DoWorking, "作業中"),
+    (StatusStillWorking, "まだ作業中です…"),
+    (ElapsedSecs, "{n} 秒"),
 ];

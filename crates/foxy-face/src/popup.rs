@@ -215,6 +215,57 @@ fn header_status(a: Activity, until: &str, steps: u32, step: &str, live: Option<
     }
 }
 
+/// The header's status line as painted, and the change in progress.
+#[derive(Default)]
+struct StatusLine {
+    now: Option<String>,
+    prev: Option<String>,
+    kind: &'static str,
+    changed: Option<Instant>,
+    slide: bool,
+}
+
+impl StatusLine {
+    /// Show `line` (of a phase of `kind`); a change starts the transition.
+    fn set(&mut self, line: Option<String>, kind: &'static str) {
+        if line == self.now {
+            return;
+        }
+        // The model's thoughts follow each other: they crossfade in place; anything else slides.
+        self.slide = !(kind == "reasoning" && self.kind == "reasoning" && self.now.is_some() && line.is_some());
+        self.prev = std::mem::replace(&mut self.now, line);
+        self.kind = kind;
+        self.changed = Some(Instant::now());
+    }
+}
+
+trait Since {
+    fn elapsed(&self) -> Duration;
+}
+
+impl Since for Option<Instant> {
+    /// Long ago when never.
+    fn elapsed(&self) -> Duration {
+        self.map_or(Duration::from_secs(3600), |t| t.elapsed())
+    }
+}
+
+/// Model phases: sent and waiting, thinking, writing the next step.
+fn model_phase(kind: &str) -> bool {
+    matches!(kind, "thinking" | "reasoning" | "writing")
+}
+
+/// Pure: the elapsed time next to a model phase that has lasted `secs`, from 3 s on ("· 7 s").
+fn elapsed_note(kind: &str, secs: u64) -> Option<String> {
+    (model_phase(kind) && secs >= 3).then(|| format!("· {}", i18n::tf(Msg::ElapsedSecs, &[("n", &secs)])))
+}
+
+/// Pure: past 15 s of waiting on the service or of writing, the line says so gently ("Still working on it…"); the
+/// model's own thoughts are always shown as they are, and only the watchdog ever says "stalled".
+fn gentle_line(kind: &str, secs: u64, line: String) -> String {
+    if matches!(kind, "thinking" | "writing") && secs >= 15 { t(Msg::StatusStillWorking).to_string() } else { line }
+}
+
 /// Pure: what the task's phase says about the state fox: (thinking, waiting for you, the line to show). None
 /// when there is no phase yet (the pose decides then).
 fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<String>)> {
@@ -388,6 +439,13 @@ struct Popup {
     paused: bool,
     /// The running task's newest phase (Thinking, Looking, Acting, …), cleared when it ends.
     task_status: Option<foxy_core::TaskStatus>,
+    /// The kind of the task's phase and when it began (the elapsed time of a long model call).
+    phase_since: (&'static str, Instant),
+    /// The header's status line as painted, the one before it, when it changed and whether it slides (a new kind
+    /// of phase) or only fades (the model's next line of thought).
+    line: StatusLine,
+    /// When the newest status arrived, until it is painted (the status latency measure).
+    status_at: Option<Instant>,
     /// How the last task ended, and when.
     outcome: Option<(bool, Instant)>,
     /// Steps of the running task, and the latest one's words.
@@ -523,6 +581,9 @@ pub fn init() -> anyhow::Result<()> {
             pose: foxy_core::Pose::Peek,
             paused: false,
             task_status: None,
+            phase_since: ("", Instant::now()),
+            line: StatusLine::default(),
+            status_at: None,
             outcome: None,
             steps: 0,
             step_text: String::new(),
@@ -1049,6 +1110,11 @@ pub fn set_pose(pose: foxy_core::Pose) {
 /// The running task's phase changed: the state fox and its line follow it.
 pub fn set_task_status(status: foxy_core::TaskStatus) {
     with(|p| {
+        let now = Instant::now();
+        if status.kind() != p.phase_since.0 {
+            p.phase_since = (status.kind(), now);
+        }
+        p.status_at = Some(now);
         p.task_status = (!matches!(status, foxy_core::TaskStatus::Finished { .. })).then_some(status);
         if p.visible {
             p.invalidate_icon();
@@ -2033,7 +2099,9 @@ impl Popup {
     // --- Painting ----------------------------------------------------------------------------------------------
 
     /// Paint the whole window. False when nothing could be drawn (the guard then asks again).
-    fn paint(&mut self, dc: windows::Win32::Graphics::Gdi::HDC) -> bool {
+    /// Paint the window; `dirty` is the area Windows asks for (the rest of the frame is not shown, so the
+    /// conversation is only drawn when it is in it: the state fox's frames redraw only the header).
+    fn paint(&mut self, dc: windows::Win32::Graphics::Gdi::HDC, dirty: RECT) -> bool {
         if self.card {
             self.ensure_layout();
         }
@@ -2152,13 +2220,52 @@ impl Popup {
             text::draw_line(dcm, fonts.semi.0, "Foxy", name, t.text, DT_LEFT);
             // A status line only when it says something; the fox itself shows the rest.
             let live = phase(self.task_status.as_ref().filter(|_| self.busy)).and_then(|(_, _, line)| line);
-            if let (Some(st), Some(status)) = (r.head_status, header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref())) {
+            let (kind, since) = self.phase_since;
+            let secs = if self.busy && self.task_status.is_some() { since.elapsed().as_secs() } else { 0 };
+            let status = header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref()).map(|l| gentle_line(kind, secs, l));
+            self.line.set(status, kind);
+            if let Some(st) = r.head_status {
                 let color = match a {
                     Activity::Listening | Activity::Waiting if t.dark => ACCENT,
                     Activity::Listening | Activity::Waiting => ACCENT_PRESSED,
                     _ => t.secondary,
                 };
-                text::draw_line(dcm, fonts.label.0, &status, st, color, DT_LEFT | DT_END_ELLIPSIS);
+                // The new line slides up into place as the old one leaves (a new phase), or they crossfade (the
+                // model's next thought), over 180 ms; the bar behind is the header's surface.
+                let k = (self.line.changed.elapsed().as_secs_f64() / 0.18).min(1.0);
+                let e = crate::anim::EASE_OUT.ease(k) as f32;
+                let rise = if self.line.slide { p(7.0) } else { 0.0 };
+                let bg = t.surface;
+                let lh = st.bottom - st.top;
+                let shift = |r: RECT, dy: f32| RECT { top: r.top + dy as i32, bottom: r.top + dy as i32 + lh, ..r };
+                let _clip = text::Clip::new(dcm, st);
+                if k < 1.0
+                    && let Some(old) = &self.line.prev
+                {
+                    text::draw_line(dcm, fonts.label.0, old, shift(st, -rise * e), theme::mix(color, bg, e), DT_LEFT | DT_END_ELLIPSIS);
+                }
+                if let Some(cur) = &self.line.now {
+                    let note = elapsed_note(kind, secs);
+                    let note_w = note.as_deref().map_or(0, |n| {
+                        let _s = text::Select::font(dcm, fonts.label.0);
+                        text::width(dcm, n) + p(6.0) as i32
+                    });
+                    let line_w = {
+                        let _s = text::Select::font(dcm, fonts.label.0);
+                        text::width(dcm, cur)
+                    };
+                    let at = shift(st, rise * (1.0 - e));
+                    let fg = theme::mix(bg, color, e);
+                    let text_rc = RECT { right: (st.right - note_w).max(st.left), ..at };
+                    text::draw_line(dcm, fonts.label.0, cur, text_rc, fg, DT_LEFT | DT_END_ELLIPSIS);
+                    if let Some(n) = note {
+                        let x = (st.left + line_w + p(6.0) as i32).min(text_rc.right + p(6.0) as i32);
+                        text::draw_line(dcm, fonts.label.0, &n, RECT { left: x, ..at }, theme::mix(bg, t.muted, e), DT_LEFT);
+                    }
+                }
+                if let Some(at) = self.status_at.take() {
+                    crate::perf::frame("status", at);
+                }
             }
             if let Some(m) = r.mode {
                 let label = RECT { left: m.left + p(12.0) as i32, top: m.top, right: m.right - p(26.0) as i32, bottom: m.bottom };
@@ -2175,7 +2282,12 @@ impl Popup {
                 }
             }
         }
-        if let Some(lr) = r.log {
+        if let Some(lr) = r.log
+            && lr.left < dirty.right
+            && dirty.left < lr.right
+            && lr.top < dirty.bottom
+            && dirty.top < lr.bottom
+        {
             self.paint_log(&mut dib, lr);
         }
         // The fox's tooltip: what he is doing, in words.
@@ -2927,8 +3039,11 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let mut ps = PAINTSTRUCT::default();
             // SAFETY: standard paint cycle on our own window.
             let dc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let started = Instant::now();
             let done = with(|p| {
-                let ok = p.paint(dc);
+                let ok = p.paint(dc, ps.rcPaint);
+                // The frame's full area: a chat open shows as one large frame.
+                crate::perf::frame(if p.card { "chat" } else { "bar" }, started);
                 p.chips = CHIPS.with(|c| c.borrow().clone());
                 ok
             })
@@ -3345,6 +3460,27 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_model_calls_show_their_time_and_never_look_stuck() {
+        assert_eq!(elapsed_note("thinking", 2), None, "nothing before 3 s");
+        assert_eq!(elapsed_note("reasoning", 7).as_deref(), Some("· 7 s"));
+        assert_eq!(elapsed_note("acting", 30), None, "only model phases count time");
+        assert_eq!(gentle_line("thinking", 14, "Asking the AI…".into()), "Asking the AI…");
+        assert_eq!(gentle_line("thinking", 16, "Asking the AI…".into()), t(Msg::StatusStillWorking));
+        assert_eq!(gentle_line("reasoning", 40, "Thinking: compare".into()), "Thinking: compare", "thoughts stay");
+        let mut l = StatusLine::default();
+        l.set(Some("Asking the AI…".into()), "thinking");
+        assert!(l.slide && l.prev.is_none());
+        l.set(Some("Thinking: a".into()), "reasoning");
+        assert!(l.slide, "a new phase slides");
+        l.set(Some("Thinking: b".into()), "reasoning");
+        assert!(!l.slide, "the next thought crossfades in place");
+        assert_eq!(l.prev.as_deref(), Some("Thinking: a"));
+        let at = l.changed;
+        l.set(Some("Thinking: b".into()), "reasoning");
+        assert_eq!(l.changed, at, "the same line is no change");
+    }
 
     #[test]
     fn offsets_round_trip() {

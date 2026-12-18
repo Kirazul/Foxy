@@ -364,4 +364,6 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DoGuide, "Nerede olduğunu gösteriyorum"),
     (DoWorkflow, "Kayıtlı bir akış yeniden oynatılıyor"),
     (DoWorking, "Çalışıyor"),
+    (StatusStillWorking, "Hâlâ üzerinde çalışıyor…"),
+    (ElapsedSecs, "{n} sn"),
 ];

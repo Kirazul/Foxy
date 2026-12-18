@@ -277,6 +277,8 @@ fn fox_tour(theme: &str, dir: &str) -> anyhow::Result<i32> {
         std::env::set_var("FOXY_CHAT_HISTORY", "off");
         std::env::set_var("FOXY_SHOW_IN_CAPTURE", "1");
     }
+    // Driven from a shell: never the Alt tap that unlocks the foreground (it would reach the user's window).
+    foxy_face::no_input_injection();
     let me = std::process::id();
     let mut c = Checks(Vec::new());
     let (tx, _rx) = std::sync::mpsc::channel();

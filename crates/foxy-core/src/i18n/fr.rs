@@ -366,4 +366,6 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DoGuide, "Je vous montre où"),
     (DoWorkflow, "Rejoue un enchaînement enregistré"),
     (DoWorking, "Au travail"),
+    (StatusStillWorking, "Toujours en cours…"),
+    (ElapsedSecs, "{n} s"),
 ];
