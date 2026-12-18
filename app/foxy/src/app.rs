@@ -35,7 +35,7 @@ use windows::Win32::System::Threading::CreateMutexW;
 
 use crate::{config, models, relaunch};
 
-mod interrupts;
+pub(crate) mod interrupts;
 use foxy_brain::interrupt::control::{Control, Gate, HoldBy, Source};
 use interrupts::{apply, interject, send_view};
 

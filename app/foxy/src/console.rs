@@ -147,7 +147,8 @@ fn interjections(lines: Vec<(Duration, String)>, control: Arc<Control>, takeover
                     Effect::Start(x) => next.lock().unwrap_or_else(PoisonError::into_inner).push(x),
                     Effect::SideAnswer(side, q) => {
                         let local = match side {
-                            Side::Time | Side::Date => Some(format!("{:?}", std::time::SystemTime::now())),
+                            Side::Time => Some(crate::app::interrupts::clock(false)),
+                            Side::Date => Some(crate::app::interrupts::clock(true)),
                             _ => None,
                         };
                         match local {

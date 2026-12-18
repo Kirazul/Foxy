@@ -215,7 +215,7 @@ pub fn idle_words(face: &Face, shared: &Arc<Shared>, text: &str, source: Source)
 }
 
 /// The local time or date, as Windows writes it for the user.
-fn clock(date: bool) -> String {
+pub(crate) fn clock(date: bool) -> String {
     use windows::Win32::Globalization::{DATE_LONGDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
     use windows::core::PCWSTR;
     let mut buf = [0u16; 128];
