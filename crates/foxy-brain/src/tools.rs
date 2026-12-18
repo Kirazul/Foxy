@@ -18,6 +18,10 @@ pub fn schema() -> Value {
     if let Some(list) = tools.as_array_mut() {
         // Typed app APIs (Office, files): only for the apps installed on this PC.
         list.extend(foxy_apps::describe_available().into_iter().map(|t| t.schema));
+        // Reaching items of virtualized lists comes with awareness (off with FOXY_AWARE=0, to compare).
+        if !crate::environment::enabled() {
+            list.retain(|t| t["function"]["name"] != "find_item");
+        }
         // Foxy's knowledge (built-in, the PC itself, the user's guides, the web) unless turned off.
         if crate::knowledge::enabled() {
             list.push(crate::knowledge::tool_schema());
@@ -141,8 +145,14 @@ fn pc_schema() -> Value {
             "id": { "type": "integer" },
             "value": { "type": "string" }
         }), &["id", "value"]),
-        tool("read_text", "Read your window's text: a page's or document's whole text, also what is scrolled away, else \
-            OCR of the pixels. Long pages come in parts: pass the offset it gives.", json!({
+        tool("find_item", "Bring a list item into view by name, even far out of view (virtualized lists, big folders): \
+            id of the list or one of its items; select true also selects it.", json!({
+            "id": { "type": "integer" },
+            "name": { "type": "string" },
+            "select": { "type": "boolean" }
+        }), &["id", "name"]),
+        tool("read_text", "Read your window's text: a terminal's exact text, a page's or document's whole text, also \
+            what is scrolled away, else OCR of the pixels. Long pages come in parts: pass the offset it gives.", json!({
             "offset": { "type": "integer" }
         }), &[]),
         tool("look", "Read the element table of your window (cheap, no picture).", json!({}), &[]),
@@ -150,9 +160,10 @@ fn pc_schema() -> Value {
             colours); boxes on it are numbered with element ids. zoom: an element id to see at full resolution.", json!({
             "zoom": { "type": "integer" }
         }), &[]),
-        tool("wait", "Wait seconds, or better until text appears (until_text), is gone (until_gone), or the pixels of an \
-            area change (until_changed: element id or [x, y, w, h]).", json!({
+        tool("wait", "Wait seconds, or better until text appears (until_text), is gone (until_gone), the pixels of an \
+            area change (until_changed: element id or [x, y, w, h]), or the app is ready for input (until_ready).", json!({
             "seconds": { "type": "number" },
+            "until_ready": { "type": "boolean" },
             "until_text": { "type": "string" },
             "until_gone": { "type": "string" },
             "until_changed": { "description": "element id or [x, y, w, h]" },

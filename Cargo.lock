@@ -508,6 +508,7 @@ dependencies = [
  "anyhow",
  "foxy-core",
  "png",
+ "serde_json",
  "windows",
 ]
 

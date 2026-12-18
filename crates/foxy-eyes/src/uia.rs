@@ -167,6 +167,7 @@ impl Eyes {
         if w.minimized {
             return Ok(self.note_scene(w, "window is minimized"));
         }
+        crate::framework::wake_accessibility(h);
         let woke = self.nudge_chromium(h);
         let mut cands = self.read_tree(h, &w)?;
         // A Chromium page woken just now builds its tree in the background: wait for it rather than showing the
@@ -292,7 +293,7 @@ impl Eyes {
     }
 
     /// The live UIA element behind an element of the latest scene, found again by its RuntimeId.
-    fn live(&self, e: &Element) -> Result<IUIAutomationElement> {
+    pub(crate) fn live(&self, e: &Element) -> Result<IUIAutomationElement> {
         if e.runtime_id.is_empty() {
             bail!("element #{} can't be found again (it has no UI Automation id)", e.id);
         }

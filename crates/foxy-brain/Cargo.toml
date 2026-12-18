@@ -18,7 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 ureq = { version = "3.6.0", features = ["json", "native-tls"] }
 # Live knowledge from this PC: the registry (protocols, apps) and localized resource strings (Settings search).
-windows = { version = "0.101.0", features = ["Foundation", "Foundation_Collections", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_WinRT", "Win32_UI_Shell"] }
+windows = { version = "0.101.0", features = ["Foundation", "Foundation_Collections", "Networking_Connectivity", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_WinRT", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # The live examples' own windows (typing torture's Win32 edit window, closing Paint).

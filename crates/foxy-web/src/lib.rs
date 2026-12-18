@@ -7,6 +7,7 @@ mod b64;
 pub mod browser;
 pub mod cdp;
 pub mod dom;
+pub mod engine;
 mod js;
 pub mod page;
 pub mod snap;

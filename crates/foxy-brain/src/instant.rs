@@ -186,7 +186,8 @@ pub fn parse(text: &str) -> Option<Vec<ToolCall>> {
         // One app by name; "open the first link" or "open Word and write…" need the model.
         let simple = app.split_whitespace().count() <= 3
             && !app.split_whitespace().any(|w| any(w, &["and", "et", "und", "y", "then", "puis", "dann", "luego", "first", "premier", "erste", "primer", "this", "ce", "cette", "diesen", "este", "link", "lien"]));
-        let name = simple.then(|| known_app(app)).flatten()?;
+        // "my browser", "mon navigateur": the browser the user really uses (see `environment`).
+        let name = simple.then(|| known_app(app).map(str::to_string).or_else(|| crate::environment::resolve_launch(app))).flatten()?;
         vec![call("launch_app", json!({ "name": name }))]
     };
     *LAST.lock().unwrap_or_else(|p| p.into_inner()) = Some(calls.clone());

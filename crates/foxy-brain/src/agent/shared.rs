@@ -337,6 +337,8 @@ impl Desk {
 /// What the screen looked like before an action, to say what it changed.
 pub(super) struct Marks {
     print: u64,
+    /// Where the change bus was (None when it isn't running).
+    bus: Option<foxy_eyes::bus::Mark>,
     window: (String, String, String),
     focus: Option<String>,
 }
@@ -394,14 +396,21 @@ impl Run<'_> {
 
     pub(super) fn marks(&self) -> Marks {
         let focus = self.scene.elements.iter().find(|e| e.focused).map(label);
-        Marks { print: self.scene.fingerprint(), window: window_key(&self.scene), focus }
+        let bus = foxy_eyes::bus::running().then(foxy_eyes::bus::mark);
+        Marks { print: self.scene.fingerprint(), bus, window: window_key(&self.scene), focus }
     }
 
     /// Lets the screen settle briefly (at most 300 ms) after an action and says what changed and how sure Foxy is.
     pub(super) fn observe(&mut self, before: &Marks, path: Path) -> String {
         let start = Instant::now();
         let mut changed = false;
-        while start.elapsed() < EFFECT_WAIT {
+        // Woken by the change bus when it runs; else read every 60 ms.
+        match self.effect_events(before.bus, before.print, EFFECT_WAIT) {
+            Some(Ok(c)) => changed = c,
+            Some(Err(_)) => return "unverified: couldn't read the screen".into(),
+            None => {}
+        }
+        while !changed && before.bus.is_none() && start.elapsed() < EFFECT_WAIT {
             std::thread::sleep(Duration::from_millis(60));
             if self.look().is_err() {
                 return "unverified: couldn't read the screen".into();
@@ -411,6 +420,7 @@ impl Run<'_> {
                 break;
             }
         }
+        self.host.debug(&format!("effect: changed {changed} after {} ms ({})", start.elapsed().as_millis(), if before.bus.is_some() { "events" } else { "polling" }));
         let window = (window_key(&self.scene) != before.window).then(|| self.scene.window_title.clone());
         let focus = self.scene.elements.iter().find(|e| e.focused).map(label).filter(|f| Some(f) != before.focus.as_ref());
         describe_effect(changed, window.as_deref(), focus.as_deref(), path)

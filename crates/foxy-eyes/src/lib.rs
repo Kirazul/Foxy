@@ -14,20 +14,31 @@
 //!
 //! All coordinates are physical pixels on the virtual desktop (the app is per-monitor DPI aware v2).
 
+//! - [`framework`] tells what an app is built with (Win32, WPF, Electron, Qt, a game, a terminal, a remote
+//!   desktop…) and how to see and drive it; [`Eyes::find_item`] reaches items of virtualized lists;
+//!   [`terminal`] reads terminals' exact text; [`readiness`] says whether an app is ready for input; [`bus`] hears
+//!   the moment an app changes (WinEvents and DXGI dirty rectangles) during a task.
+
 mod act;
 mod atlas;
+pub mod bus;
 mod capture;
 mod com;
+pub mod framework;
 mod ground;
+mod items;
 mod marks;
 mod ocr;
+pub mod readiness;
 mod roles;
 mod select;
+pub mod terminal;
 mod uia;
 mod win;
 
 pub use act::{Action, Check, value_check};
 pub use atlas::MenuCommand;
+pub use framework::{AppTech, Tech};
 pub use capture::{capture_pixels, pixels_changed, screenshot_png, set_capture_window, thumbnail};
 pub use ground::OCR_ROLE;
 pub use marks::screenshot_marked_png;
