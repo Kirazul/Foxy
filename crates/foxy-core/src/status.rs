@@ -118,12 +118,15 @@ pub enum ControlPhase {
 }
 
 /// What the face shows of the interruption state: the phase, the requests lined up (oldest first; each gets ✕
-/// and "Do now"), and the request a Resume chip would pick up again after a stop.
+/// and "Do now"), the request a Resume button would pick up again after a stop, and the running task's request
+/// (what "Paused" or "You took over" is about).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlView {
     pub phase: ControlPhase,
     pub queue: Vec<String>,
     pub resumable: Option<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
 }
 
 #[cfg(test)]

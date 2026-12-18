@@ -128,9 +128,9 @@ enum Hot {
     /// Under your last message: send it again, or put it back in the input to change it.
     Retry(u64),
     Edit(u64),
-    /// Over the log while a task is paused, taken over or stopped: "▶ Resume" / "▶ Give back".
+    /// The control strip's button while a task is paused, taken over or stopped: "Resume" / "Give back".
     Resume,
-    /// A queued request (its label), its "Do now" and its ✕.
+    /// A queued request's row in the control strip, its "Do now" and its ✕.
     Queued(usize),
     DoNow(usize),
     Unqueue(usize),
@@ -329,6 +329,231 @@ fn resize_edge(x: i32, y: i32, w: i32, h: i32, b: i32) -> Option<u32> {
     })
 }
 
+// --- The control strip: Resume / Give back and the queue, docked under the full chat's header -----------------
+
+/// What the strip's state row says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StripState {
+    /// "Wait": an amber dot, "Paused", the task, and Resume.
+    Paused,
+    /// The user clicked while Foxy worked: a hand, "You took over", and Give back.
+    TookOver,
+    /// Stopped a moment ago and still resumable: "Stopped", the task, and an outlined Resume.
+    Stopped,
+}
+
+/// Pure: the strip's state row for an interruption state (None: no row).
+fn strip_state(c: &foxy_core::ControlView) -> Option<StripState> {
+    use foxy_core::ControlPhase as P;
+    match c.phase {
+        P::Paused => Some(StripState::Paused),
+        P::TookOver => Some(StripState::TookOver),
+        P::Idle if c.resumable.is_some() => Some(StripState::Stopped),
+        _ => None,
+    }
+}
+
+/// Pure: the strip has something to show.
+fn strip_shows(c: &foxy_core::ControlView) -> bool {
+    strip_state(c).is_some() || !c.queue.is_empty()
+}
+
+/// Pure: the task a state row is about, on one line (a resumed task's own note after its request is left out).
+fn strip_goal(c: &foxy_core::ControlView, s: StripState) -> Option<String> {
+    let g = if s == StripState::Stopped { c.resumable.as_deref() } else { c.goal.as_deref() }?;
+    let line = g.lines().map(str::trim).find(|l| !l.is_empty())?;
+    Some(line.to_string())
+}
+
+/// The strip lists this many queued requests, then "+N more".
+const STRIP_ROWS: usize = 3;
+/// How long the strip takes to open or close, in ms.
+const STRIP_MS: f64 = 180.0;
+/// A button's tooltip shows after the pointer rests on it this long.
+const TIP_DELAY: Duration = Duration::from_millis(450);
+
+/// The strip's sizes in pixels at one DPI, with the widths of its measured buttons.
+#[derive(Clone, Copy, Debug)]
+struct StripMetrics {
+    /// The content column's inset from the card's edges (the log's own inset).
+    pad_x: i32,
+    /// Above the first line and below the last.
+    pad_y: i32,
+    state_h: i32,
+    button_h: i32,
+    /// Resume / Give back: padding, glyph, gap, label.
+    button_w: i32,
+    /// Between the state row and "Up next".
+    gap: i32,
+    caption_h: i32,
+    row_h: i32,
+    /// A row's hover highlight reaches this far past the content column; also the badge-to-text gap.
+    row_pad: i32,
+    badge: i32,
+    action_h: i32,
+    action_gap: i32,
+    do_now_w: i32,
+    more_h: i32,
+}
+
+impl StripMetrics {
+    /// `button_label_w`: the state button's label, `do_now_label_w`: "Do now", both measured in pixels.
+    fn new(dpi: u32, button_label_w: i32, do_now_label_w: i32) -> StripMetrics {
+        let p = |d: f64| win::scale(d, dpi);
+        StripMetrics {
+            pad_x: p(16.0),
+            pad_y: p(8.0),
+            state_h: p(36.0),
+            button_h: p(28.0),
+            button_w: p(12.0) + p(12.0) + p(6.0) + button_label_w + p(14.0),
+            gap: p(4.0),
+            caption_h: p(24.0),
+            row_h: p(32.0),
+            row_pad: p(8.0),
+            badge: p(18.0),
+            action_h: p(24.0),
+            action_gap: p(2.0),
+            do_now_w: do_now_label_w + p(20.0),
+            more_h: p(24.0),
+        }
+    }
+}
+
+/// The state row: its indicator (dot or glyph), its words, its button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StripStateRow {
+    kind: StripState,
+    icon: RECT,
+    text: RECT,
+    button: RECT,
+}
+
+/// One queued request: the whole row (its hover highlight), its number, its words (shorter while the row is
+/// hovered and its buttons show), "Do now" and ✕.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StripRow {
+    row: RECT,
+    badge: RECT,
+    text: RECT,
+    text_hover: RECT,
+    do_now: RECT,
+    remove: RECT,
+}
+
+/// The control strip laid out in client pixels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct StripLayout {
+    /// The whole strip; its last pixel row is the hairline divider, and the log starts at its bottom.
+    area: RECT,
+    state: Option<StripStateRow>,
+    /// "Up next".
+    caption: Option<RECT>,
+    rows: Vec<StripRow>,
+    /// "+N more" and N.
+    more: Option<(RECT, usize)>,
+}
+
+/// Pure: the control strip across the card from `left` to `right`, starting at `top`: the state row (indicator,
+/// words, its button at the right), then "Up next" with at most [`STRIP_ROWS`] queued requests and "+N more",
+/// then the hairline divider. Zero height when there is nothing to show.
+fn strip_layout(left: i32, top: i32, right: i32, state: Option<StripState>, queued: usize, m: &StripMetrics) -> StripLayout {
+    let mut l = StripLayout { area: RECT { left, top, right, bottom: top }, ..Default::default() };
+    if state.is_none() && queued == 0 {
+        return l;
+    }
+    let (x0, x1) = (left + m.pad_x, right - m.pad_x);
+    let mut y = top + m.pad_y;
+    if let Some(kind) = state {
+        let cy = y + m.state_h / 2;
+        let bt = cy - m.button_h / 2;
+        let button = RECT { left: (x1 - m.button_w).max(x0), top: bt, right: x1, bottom: bt + m.button_h };
+        let it = cy - m.badge / 2;
+        let icon = RECT { left: x0, top: it, right: x0 + m.badge, bottom: it + m.badge };
+        let tx = icon.right + m.row_pad;
+        let text = RECT { left: tx, top: y, right: (button.left - m.row_pad).max(tx), bottom: y + m.state_h };
+        l.state = Some(StripStateRow { kind, icon, text, button });
+        y += m.state_h;
+        if queued > 0 {
+            y += m.gap;
+        }
+    }
+    if queued > 0 {
+        l.caption = Some(RECT { left: x0, top: y, right: x1, bottom: y + m.caption_h });
+        y += m.caption_h;
+        let tx = x0 + m.badge + m.row_pad;
+        for _ in 0..queued.min(STRIP_ROWS) {
+            let cy = y + m.row_h / 2;
+            let bt = cy - m.badge / 2;
+            let at = cy - m.action_h / 2;
+            let remove = RECT { left: x1 - m.action_h, top: at, right: x1, bottom: at + m.action_h };
+            let dr = remove.left - m.action_gap;
+            let do_now = RECT { left: dr - m.do_now_w, top: at, right: dr, bottom: at + m.action_h };
+            let text = RECT { left: tx, top: y, right: x1, bottom: y + m.row_h };
+            l.rows.push(StripRow {
+                row: RECT { left: x0 - m.row_pad, top: y, right: x1 + m.row_pad, bottom: y + m.row_h },
+                badge: RECT { left: x0, top: bt, right: x0 + m.badge, bottom: bt + m.badge },
+                text,
+                text_hover: RECT { right: (do_now.left - m.row_pad).max(tx), ..text },
+                do_now,
+                remove,
+            });
+            y += m.row_h;
+        }
+        if queued > STRIP_ROWS {
+            l.more = Some((RECT { left: tx, top: y, right: x1, bottom: y + m.more_h }, queued - STRIP_ROWS));
+            y += m.more_h;
+        }
+    }
+    l.area.bottom = y + m.pad_y + 1;
+    l
+}
+
+impl StripLayout {
+    /// The same layout moved down by `dy` pixels.
+    fn shifted(&self, dy: i32) -> StripLayout {
+        let mv = |r: RECT| RECT { top: r.top + dy, bottom: r.bottom + dy, ..r };
+        StripLayout {
+            area: mv(self.area),
+            state: self.state.map(|s| StripStateRow { icon: mv(s.icon), text: mv(s.text), button: mv(s.button), ..s }),
+            caption: self.caption.map(mv),
+            rows: self
+                .rows
+                .iter()
+                .map(|r| StripRow {
+                    row: mv(r.row),
+                    badge: mv(r.badge),
+                    text: mv(r.text),
+                    text_hover: mv(r.text_hover),
+                    do_now: mv(r.do_now),
+                    remove: mv(r.remove),
+                })
+                .collect(),
+            more: self.more.map(|(r, n)| (mv(r), n)),
+        }
+    }
+
+    /// Pure: what a click at (x, y) hits: the state button, a queued row's ✕ or "Do now", or the row itself.
+    fn hit(&self, x: i32, y: i32) -> Option<Hot> {
+        let inside = |r: RECT| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        if self.state.is_some_and(|s| inside(s.button)) {
+            return Some(Hot::Resume);
+        }
+        let (i, r) = self.rows.iter().enumerate().find(|(_, r)| inside(r.row))?;
+        Some(if inside(r.remove) {
+            Hot::Unqueue(i)
+        } else if inside(r.do_now) {
+            Hot::DoNow(i)
+        } else {
+            Hot::Queued(i)
+        })
+    }
+}
+
+/// Pure: the strip's height `k` (0..=1, eased) of the way from `from` to `to` pixels.
+fn strip_height(from: i32, to: i32, k: f64) -> i32 {
+    from + ((to - from) as f64 * k.clamp(0.0, 1.0)).round() as i32
+}
+
 /// What a drag in the log selects by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Drag {
@@ -343,6 +568,10 @@ struct Fonts {
     ui: Font,
     semi: Font,
     label: Font,
+    /// Button labels (Resume, Give back).
+    label_semi: Font,
+    /// The queue's number badges.
+    small: Font,
     serif: Font,
     icons: Font,
     /// The mic and stop glyphs.
@@ -371,6 +600,8 @@ struct Rects {
     icon: (i32, i32, i32),
     /// The header's status line.
     head_status: Option<RECT>,
+    /// The control strip as shown now (under the header, above the log; shorter while it opens or closes).
+    strip: Option<RECT>,
 }
 
 /// The log laid out for one width, DPI and set of messages.
@@ -463,6 +694,15 @@ struct Popup {
     status_at: Option<Instant>,
     /// The interruption state: phase, queue, resumable task (see [`set_control`]).
     control: foxy_core::ControlView,
+    /// What the control strip shows: the interruption state, or while the strip closes, the last one it showed.
+    strip_view: foxy_core::ControlView,
+    /// The strip's height when it last began to change, and when (None: settled).
+    strip_anim: Option<(i32, Instant)>,
+    /// The strip laid out (client pixels) at its full height and placed where it shows now.
+    strip: StripLayout,
+    /// When the pointer came onto what it is over, and whether that button's tooltip shows.
+    hover_at: Instant,
+    tip_up: bool,
     /// How the last task ended, and when.
     outcome: Option<(bool, Instant)>,
     /// Steps of the running task, and the latest one's words.
@@ -550,71 +790,7 @@ pub fn init() -> anyhow::Result<()> {
     // While it steps aside for Foxy's pointer it is open but meant to be off screen.
     guard::register(hwnd, "chat", guard::Kind::Painted, || with(|p| p.visible && !p.click_through), || hide(false));
     STATE.with(|s| {
-        *s.borrow_mut() = Some(Popup {
-            hwnd,
-            edit,
-            dpi: 0,
-            fonts: None,
-            theme: theme::DARK,
-            brush: HBRUSH::default(),
-            card: false,
-            busy: false,
-            mic: Mic::Off,
-            until: LISTENING,
-            font_lang: win::font_key(),
-            note: None,
-            level: 0.0,
-            visible: false,
-            has_text: false,
-            prev_fg: HWND::default(),
-            mon: None,
-            log: Log::default(),
-            log_ver: 0,
-            cache: None,
-            scroll: 0,
-            scroll_max: Cell::new(0),
-            unseen: false,
-            avatar: None,
-            rects: Rects::default(),
-            hover: None,
-            pressed: None,
-            pulse_since: Instant::now(),
-            history: Vec::new(),
-            recall: None,
-            last_tap: None,
-            click_through: false,
-            hero: None,
-            chat_avatar: None,
-            chips: Vec::new(),
-            sel: None,
-            drag: None,
-            clicks: (None, 0, 0, 0),
-            pending_link: None,
-            log_focus: false,
-            hover_item: None,
-            copied: None,
-            input_lines: 1,
-            was_active: false,
-            fg_at_open: HWND::default(),
-            tracking_leave: false,
-            pose: foxy_core::Pose::Peek,
-            paused: false,
-            control: foxy_core::ControlView::default(),
-            task_status: None,
-            target: None,
-            phase_since: ("", Instant::now()),
-            line: StatusLine::default(),
-            status_at: None,
-            outcome: None,
-            steps: 0,
-            step_text: String::new(),
-            shown: (Activity::Idle, Instant::now()),
-            mode: crate::Mode::default(),
-            hover_icon: false,
-            heads: Vec::new(),
-            mono: None,
-            page_settings: false,
-        })
+        *s.borrow_mut() = Some(Popup::new(hwnd, edit));
     });
     load_history();
     // Warm up fonts and layout for the primary monitor so the first open is instant.
@@ -1155,11 +1331,19 @@ pub fn set_task_status(status: foxy_core::TaskStatus) {
     ui::wake();
 }
 
-/// Where an interruptible task stands (chips above the input: Resume / Give back, the queue).
+/// Where an interruptible task stands (the full chat's control strip: Resume / Give back, the queue). The strip
+/// opens and closes smoothly while the full chat shows; when it closes it keeps showing what it said until it is
+/// gone.
 pub fn set_control(view: foxy_core::ControlView) {
     with(|p| {
         if p.control != view {
+            let animate = p.visible && p.card;
+            let shown = p.rects.strip.map_or(0, |r| r.bottom - r.top);
+            if strip_shows(&view) || !animate {
+                p.strip_view = view.clone();
+            }
             p.control = view;
+            p.strip_anim = animate.then(|| (shown, Instant::now()));
             p.relayout();
         }
     });
@@ -1225,6 +1409,26 @@ pub fn tick() -> bool {
         let animating = a.animated() && !p.page_settings;
         if animating {
             p.invalidate_icon();
+        }
+        // The control strip opening or closing: the log follows it frame by frame.
+        if let Some((_, at)) = p.strip_anim {
+            if at.elapsed().as_secs_f64() * 1000.0 >= STRIP_MS {
+                p.strip_anim = None;
+                p.strip_view = p.control.clone();
+            } else {
+                more = true;
+            }
+            p.layout();
+            p.invalidate();
+        }
+        // A strip button's tooltip, once the pointer has rested on it.
+        if p.tip_text().is_some() && !p.tip_up {
+            if p.hover_at.elapsed() >= TIP_DELAY {
+                p.tip_up = true;
+                p.invalidate();
+            } else {
+                more = true;
+            }
         }
         more || animating || p.note.is_some() || p.copied.is_some() || p.outcome.is_some()
     })
@@ -1362,6 +1566,80 @@ fn copy_to_clipboard(text: &str) -> bool {
 }
 
 impl Popup {
+    /// The popup's state for its window and input, before fonts, theme and layout.
+    fn new(hwnd: HWND, edit: HWND) -> Popup {
+        Popup {
+            hwnd,
+            edit,
+            dpi: 0,
+            fonts: None,
+            theme: theme::DARK,
+            brush: HBRUSH::default(),
+            card: false,
+            busy: false,
+            mic: Mic::Off,
+            until: LISTENING,
+            font_lang: win::font_key(),
+            note: None,
+            level: 0.0,
+            visible: false,
+            has_text: false,
+            prev_fg: HWND::default(),
+            mon: None,
+            log: Log::default(),
+            log_ver: 0,
+            cache: None,
+            scroll: 0,
+            scroll_max: Cell::new(0),
+            unseen: false,
+            avatar: None,
+            rects: Rects::default(),
+            hover: None,
+            pressed: None,
+            pulse_since: Instant::now(),
+            history: Vec::new(),
+            recall: None,
+            last_tap: None,
+            click_through: false,
+            hero: None,
+            chat_avatar: None,
+            chips: Vec::new(),
+            sel: None,
+            drag: None,
+            clicks: (None, 0, 0, 0),
+            pending_link: None,
+            log_focus: false,
+            hover_item: None,
+            copied: None,
+            input_lines: 1,
+            was_active: false,
+            fg_at_open: HWND::default(),
+            tracking_leave: false,
+            pose: foxy_core::Pose::Peek,
+            paused: false,
+            control: foxy_core::ControlView::default(),
+            strip_view: foxy_core::ControlView::default(),
+            strip_anim: None,
+            strip: StripLayout::default(),
+            hover_at: Instant::now(),
+            tip_up: false,
+            task_status: None,
+            target: None,
+            phase_since: ("", Instant::now()),
+            line: StatusLine::default(),
+            status_at: None,
+            outcome: None,
+            steps: 0,
+            step_text: String::new(),
+            shown: (Activity::Idle, Instant::now()),
+            mode: crate::Mode::default(),
+            hover_icon: false,
+            heads: Vec::new(),
+            mono: None,
+            page_settings: false,
+        }
+    }
+
     fn activity(&self) -> Activity {
         let outcome = self.outcome.filter(|(_, at)| self.busy || at.elapsed() < OUTCOME_FOR).map(|(ok, _)| ok);
         let (thinking, waiting) = match phase(self.task_status.as_ref().filter(|_| self.busy)) {
@@ -1459,6 +1737,8 @@ impl Popup {
             ui: Font::ui(14.0, 400, dpi),
             semi: Font::ui(14.0, 600, dpi),
             label: Font::ui(13.0, 400, dpi),
+            label_semi: Font::ui(13.0, 600, dpi),
+            small: Font::ui(11.0, 600, dpi),
             serif: Font::serif(14.5, 400, dpi),
             icons: Font::icons(12.0, dpi),
             glyph: Font::icons(15.0, dpi),
@@ -1634,7 +1914,23 @@ impl Popup {
             let name_x = p(16.0) + p(28.0) + p(10.0);
             let st_left = name_x + self.text_width(|f| &f.semi, "Foxy") + p(10.0);
             r.head_status = (mode.left - p(8.0) > st_left + p(24.0)).then_some(RECT { left: st_left, top: header.top, right: mode.left - p(8.0), bottom: header.bottom });
-            r.log = Some(RECT { left: p(16.0), top: header.bottom, right: w - p(16.0), bottom: composer.top - p(8.0) });
+            // The control strip takes its own room under the header; the log starts below it.
+            let full = self.strip_full(w, header.bottom);
+            let full_h = full.area.bottom - full.area.top;
+            let target = if strip_shows(&self.control) { full_h } else { 0 };
+            let shown = match self.strip_anim {
+                Some((from, at)) => {
+                    let k = (at.elapsed().as_secs_f64() * 1000.0 / STRIP_MS).min(1.0);
+                    strip_height(from, target, crate::anim::EASE_OUT.ease(k))
+                }
+                None => target,
+            };
+            // A short card (or a tall input) always keeps some of the log: the strip then shows its top part.
+            let shown = shown.clamp(0, (composer.top - p(8.0) - header.bottom - p(60.0)).max(0));
+            // While it opens or closes, the content slides in from under the header: its bottom (the divider) leads.
+            self.strip = full.shifted(if self.strip_anim.is_some() { shown - full_h } else { 0 });
+            r.strip = (shown > 0).then_some(RECT { left: 0, top: header.bottom, right: w, bottom: header.bottom + shown });
+            r.log = Some(RECT { left: p(16.0), top: header.bottom + shown, right: w - p(16.0), bottom: composer.top - p(8.0) });
         }
         let left = if self.card { composer.left + inset + p(2.0) } else { r.avatar.0 + av + p(10.0) };
         let lines = self.input_lines.clamp(1, MAX_INPUT_LINES);
@@ -1784,8 +2080,8 @@ impl Popup {
         if !self.card {
             return None;
         }
-        if let Some((_, hot, _)) = self.control_chips().into_iter().find(|(r, _, _)| inside(Some(*r))) {
-            return Some(hot);
+        if inside(self.rects.strip) {
+            return self.strip.hit(x, y);
         }
         if self.log.entries.is_empty() {
             return self.chips.iter().position(|c| inside(Some(*c))).map(Hot::Suggestion);
@@ -2002,45 +2298,29 @@ impl Popup {
         Some(RECT { left, top, right: left + s, bottom: top + s })
     }
 
-    /// "↓ New messages", centred over the bottom of the log (client coordinates).
-    /// The interruption chips along the top of the full chat's log (client rects, what a click does, the label):
-    /// Resume or Give back while paused, taken over, or just stopped; each queued request with Do now and ✕.
-    fn control_chips(&self) -> Vec<(RECT, Hot, String)> {
-        use foxy_core::ControlPhase as P;
-        let Some(lr) = self.rects.log.filter(|_| self.card) else { return Vec::new() };
-        let c = &self.control;
-        let mut items: Vec<(Hot, String)> = Vec::new();
-        match c.phase {
-            P::Paused => items.push((Hot::Resume, format!("▶  {}", t(Msg::ResumeTask)))),
-            P::TookOver => items.push((Hot::Resume, format!("▶  {}", t(Msg::GiveBack)))),
-            P::Idle if c.resumable.is_some() => {
-                let goal = foxy_core::clip(c.resumable.as_deref().unwrap_or_default(), 28);
-                items.push((Hot::Resume, format!("▶  {}: {goal}", t(Msg::ResumeTask))));
-            }
-            _ => {}
-        }
-        let n = c.queue.len();
-        for (i, q) in c.queue.iter().enumerate().take(3) {
-            let label = format!("{}: {}", t(Msg::QueueTitle), foxy_core::clip(q, 28));
-            items.push((Hot::Queued(i), if n > 1 { format!("{label} ({})", i + 1) } else { label }));
-            items.push((Hot::DoNow(i), t(Msg::DoNow).to_string()));
-            items.push((Hot::Unqueue(i), "✕".to_string()));
-        }
-        let (h, gap, pad) = (self.px(26.0), self.px(6.0), self.px(10.0));
-        let (mut x, mut y) = (lr.left + self.px(10.0), lr.top + self.px(8.0));
-        let mut out = Vec::new();
-        for (hot, label) in items {
-            let w = self.text_width(|f| &f.label, &label) + 2 * pad;
-            if x + w > lr.right - self.px(10.0) && x > lr.left + self.px(10.0) {
-                x = lr.left + self.px(10.0);
-                y += h + gap;
-            }
-            out.push((RECT { left: x, top: y, right: (x + w).min(lr.right - self.px(10.0)), bottom: y + h }, hot, label));
-            x += w + gap;
-        }
-        out
+    /// The control strip for what it shows now, at its full height, across a card `w` wide from `top`.
+    fn strip_full(&self, w: i32, top: i32) -> StripLayout {
+        let v = &self.strip_view;
+        let state = strip_state(v);
+        let label = match state {
+            Some(StripState::TookOver) => t(Msg::GiveBack),
+            _ => t(Msg::ResumeTask),
+        };
+        let bw = if state.is_some() { self.text_width(|f| &f.label_semi, label) } else { 0 };
+        let m = StripMetrics::new(self.dpi, bw, self.text_width(|f| &f.label, t(Msg::DoNow)));
+        strip_layout(0, top, w, state, v.queue.len(), &m)
     }
 
+    /// The tooltip of the strip button under the pointer, and where the button is.
+    fn tip_text(&self) -> Option<(RECT, &'static str)> {
+        match self.hover? {
+            Hot::DoNow(i) => self.strip.rows.get(i).map(|r| (r.do_now, t(Msg::DoNowTip))),
+            Hot::Unqueue(i) => self.strip.rows.get(i).map(|r| (r.remove, t(Msg::UnqueueTip))),
+            _ => None,
+        }
+    }
+
+    /// "↓ New messages", centred over the bottom of the log (client coordinates).
     fn pill_rect(&self) -> Option<RECT> {
         if !(self.card && self.unseen && self.scroll > 0) {
             return None;
@@ -2401,6 +2681,12 @@ impl Popup {
         {
             self.paint_log(&mut dib, lr);
         }
+        if self.card {
+            self.paint_strip(&mut dib);
+            if let Some((anchor, tip)) = self.tip_text().filter(|_| self.tip_up) {
+                self.paint_tip(&mut dib, anchor, tip);
+            }
+        }
         // The fox's tooltip: what he is doing, in words.
         if self.hover_icon && self.card {
             let tip = i18n::t(a.tip());
@@ -2706,6 +2992,172 @@ impl Popup {
         }
     }
 
+    /// The control strip under the header: the state row (amber dot "Paused", a hand "You took over", or
+    /// "Stopped", with the task and its button), then "Up next" with the queued requests (Do now and ✕ on hover)
+    /// and the hairline divider. Painted whole into its own DIB, then the part that shows is copied in, so it
+    /// slides out from under the header as it opens.
+    fn paint_strip(&self, dib: &mut Dib) {
+        let (Some(fonts), Some(clip)) = (self.fonts.as_ref(), self.rects.strip) else { return };
+        let sl = &self.strip;
+        let (sw, sh) = (sl.area.right - sl.area.left, sl.area.bottom - sl.area.top);
+        let Some(mut s) = Dib::new(sw, sh).filter(|_| sh > 0 && sw > 0) else { return };
+        let t = self.theme;
+        let p = |d: f64| win::scale(d, self.dpi) as f32;
+        let (bw, bh) = (s.w, s.h);
+        // Strip-local rects.
+        let (ox, oy) = (sl.area.left, sl.area.top);
+        let o = |r: RECT| RECT { left: r.left - ox, top: r.top - oy, right: r.right - ox, bottom: r.bottom - oy };
+        let rf = |r: RECT| RectF::new(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        let pressed = |hot: Hot| self.pressed == Some(hot) && self.hover == Some(hot);
+        // Text on the accent: the near-black ink, readable on Foxy orange in both themes.
+        let ink = theme::LIGHT.text;
+        let accent_text = if t.dark { ACCENT } else { ACCENT_PRESSED };
+        let hover_fill = theme::mix(t.surface, t.border, if t.dark { 0.55 } else { 0.5 });
+        let row_hot = |i: usize| matches!(self.hover, Some(Hot::Queued(j) | Hot::DoNow(j) | Hot::Unqueue(j)) if j == i);
+        gfx::clear(s.px(), t.surface);
+        // Shapes first.
+        if let Some(st) = sl.state {
+            let b = o(st.button);
+            let ic = o(st.icon);
+            let (cx, cy) = ((ic.left + ic.right) as f32 / 2.0, (ic.top + ic.bottom) as f32 / 2.0);
+            match st.kind {
+                StripState::Paused => gfx::fill_circle(s.px(), bw, bh, cx, cy, p(4.0), AMBER, 1.0),
+                StripState::Stopped => {
+                    let q = p(4.0);
+                    gfx::fill_round_rect(s.px(), bw, bh, RectF::new(cx - q, cy - q, 2.0 * q, 2.0 * q), p(1.5), t.muted, 1.0);
+                }
+                StripState::TookOver => {}
+            }
+            let hot = self.hover == Some(Hot::Resume);
+            if st.kind == StripState::Stopped {
+                // Secondary: outlined, a soft fill on hover.
+                if hot {
+                    gfx::fill_round_rect(s.px(), bw, bh, rf(b), p(8.0), if pressed(Hot::Resume) { t.border } else { hover_fill }, 1.0);
+                }
+                gfx::stroke_round_rect(s.px(), bw, bh, rf(b), p(8.0), 1.0, if hot { theme::mix(t.border, t.muted, 0.5) } else { t.border }, 1.0);
+            } else {
+                let fill = if pressed(Hot::Resume) { ACCENT_PRESSED } else if hot { ACCENT_HOVER } else { ACCENT };
+                gfx::fill_round_rect(s.px(), bw, bh, rf(b), p(8.0), fill, 1.0);
+            }
+        }
+        for (i, r) in sl.rows.iter().enumerate() {
+            if row_hot(i) {
+                gfx::fill_round_rect(s.px(), bw, bh, rf(o(r.row)), p(8.0), hover_fill, 1.0);
+                for hot in [Hot::DoNow(i), Hot::Unqueue(i)] {
+                    if self.hover == Some(hot) {
+                        let at = if hot == Hot::DoNow(i) { r.do_now } else { r.remove };
+                        let fill = if pressed(hot) { theme::mix(t.border, t.muted, 0.35) } else { t.border };
+                        gfx::fill_round_rect(s.px(), bw, bh, rf(o(at)), p(6.0), fill, 1.0);
+                    }
+                }
+            }
+            let bg = if row_hot(i) { hover_fill } else { t.surface };
+            let b = o(r.badge);
+            let (cx, cy) = ((b.left + b.right) as f32 / 2.0, (b.top + b.bottom) as f32 / 2.0);
+            let badge = theme::mix(bg, t.border, if row_hot(i) { 1.0 } else { 0.9 });
+            gfx::fill_circle(s.px(), bw, bh, cx, cy, (b.right - b.left) as f32 / 2.0, badge, 1.0);
+        }
+        // The hairline under the strip, across the whole card like the header's.
+        gfx::fill_rect(s.px(), bw, bh, 0, sh - 1, sw, 1, t.border);
+        // Then the words and glyphs.
+        let dc = s.dc;
+        let width = |font: windows::Win32::Graphics::Gdi::HFONT, text: &str| {
+            let _s = text::Select::font(dc, font);
+            text::width(dc, text)
+        };
+        if let Some(st) = sl.state {
+            let (label, button) = match st.kind {
+                StripState::Paused => (i18n::t(Msg::ControlPaused), i18n::t(Msg::ResumeTask)),
+                StripState::TookOver => (i18n::t(Msg::ControlTookOver), i18n::t(Msg::GiveBack)),
+                StripState::Stopped => (i18n::t(Msg::ControlStopped), i18n::t(Msg::ResumeTask)),
+            };
+            // You took over: the pointer is yours.
+            if st.kind == StripState::TookOver {
+                text::draw_line(dc, fonts.icons.0, "\u{E8B0}", o(st.icon), t.secondary, DT_CENTER);
+            }
+            // "Paused · the task", the task taking what room is left, ellipsised.
+            let tr = o(st.text);
+            let lw = width(fonts.label_semi.0, label).min(tr.right - tr.left);
+            text::draw_line(dc, fonts.label_semi.0, label, RECT { right: tr.left + lw + 2, ..tr }, t.secondary, DT_LEFT);
+            if let Some(goal) = strip_goal(&self.strip_view, st.kind) {
+                let dot_l = tr.left + lw + p(6.0) as i32;
+                let dot_w = width(fonts.label.0, "·");
+                if dot_l + dot_w + p(6.0) as i32 + p(24.0) as i32 <= tr.right {
+                    text::draw_line(dc, fonts.label.0, "·", RECT { left: dot_l, right: dot_l + dot_w + 2, ..tr }, t.muted, DT_LEFT);
+                    let gl = dot_l + dot_w + p(6.0) as i32;
+                    text::draw_line(dc, fonts.label.0, &goal, RECT { left: gl, ..tr }, t.text, DT_LEFT | DT_END_ELLIPSIS);
+                }
+            }
+            // The button: play glyph and label, centred together.
+            let b = o(st.button);
+            let (fg, glyph_c) = if st.kind == StripState::Stopped { (t.text, accent_text) } else { (ink, ink) };
+            let (gw, gap) = (p(12.0) as i32, p(6.0) as i32);
+            let bl = width(fonts.label_semi.0, button).min(b.right - b.left - gw - gap - p(16.0) as i32).max(0);
+            let x = b.left + ((b.right - b.left) - (gw + gap + bl)) / 2;
+            text::draw_line(dc, fonts.icons.0, "\u{F5B0}", RECT { left: x, right: x + gw, top: b.top + 1, bottom: b.bottom + 1 }, glyph_c, DT_CENTER);
+            let label_rc = RECT { left: x + gw + gap, right: x + gw + gap + bl + 2, ..b };
+            text::draw_line(dc, fonts.label_semi.0, button, label_rc, fg, DT_LEFT | DT_END_ELLIPSIS);
+        }
+        if let Some(c) = sl.caption {
+            text::draw_line(dc, fonts.label.0, i18n::t(Msg::UpNext), o(c), t.muted, DT_LEFT | DT_END_ELLIPSIS);
+        }
+        for (i, (r, q)) in sl.rows.iter().zip(&self.strip_view.queue).enumerate() {
+            let hot = row_hot(i);
+            text::draw_line(dc, fonts.small.0, &(i + 1).to_string(), o(r.badge), if hot { t.text } else { t.secondary }, DT_CENTER);
+            let words = q.replace(['\n', '\r', '\t'], " ");
+            text::draw_line(dc, fonts.label.0, words.trim(), o(if hot { r.text_hover } else { r.text }), t.text, DT_LEFT | DT_END_ELLIPSIS);
+            if hot {
+                let dn = self.hover == Some(Hot::DoNow(i));
+                let c = if dn { t.text } else { t.secondary };
+                text::draw_line(dc, fonts.label.0, i18n::t(Msg::DoNow), o(r.do_now), c, DT_CENTER | DT_END_ELLIPSIS);
+                let x = self.hover == Some(Hot::Unqueue(i));
+                let xr = o(r.remove);
+                let c = if x { t.text } else { t.secondary };
+                text::draw_line(dc, fonts.icons.0, "\u{E711}", RECT { top: xr.top + 1, bottom: xr.bottom + 1, ..xr }, c, DT_CENTER);
+            }
+        }
+        if let Some((m, n)) = sl.more {
+            text::draw_line(dc, fonts.label.0, &i18n::tf(Msg::QueueMore, &[("n", &n)]), o(m), t.muted, DT_LEFT | DT_END_ELLIPSIS);
+        }
+        // Only what shows now: the strip's bottom part while it slides out from under the header.
+        let top = clip.top.max(sl.area.top);
+        let bottom = clip.bottom.min(sl.area.bottom);
+        if bottom <= top {
+            return;
+        }
+        let from = (top - sl.area.top) as usize * sw as usize;
+        let to = (bottom - sl.area.top) as usize * sw as usize;
+        let img = Image { w: sw, h: bottom - top, px: s.px()[from..to].to_vec() };
+        let (w, h) = (dib.w, dib.h);
+        gfx::copy(dib.px(), w, h, &img, sl.area.left, top);
+        // Cut short (a short card): the hairline still closes it.
+        if bottom < sl.area.bottom {
+            gfx::fill_rect(dib.px(), w, h, 0, bottom - 1, w, 1, t.border);
+        }
+    }
+
+    /// A small tooltip under `anchor`, right-aligned with it and kept inside the window.
+    fn paint_tip(&self, dib: &mut Dib, anchor: RECT, tip: &str) {
+        let Some(fonts) = self.fonts.as_ref() else { return };
+        let t = self.theme;
+        let p = |d: f64| win::scale(d, self.dpi);
+        let tw = {
+            let _s = text::Select::font(dib.dc, fonts.label.0);
+            text::width(dib.dc, tip)
+        } + p(20.0);
+        let tw = tw.min(dib.w - 2 * p(8.0));
+        let left = (anchor.right - tw).clamp(p(8.0), (dib.w - p(8.0) - tw).max(p(8.0)));
+        let top = anchor.bottom + p(6.0);
+        let rc = RECT { left, top, right: left + tw, bottom: top + p(26.0) };
+        let rf = RectF::new(rc.left as f32, rc.top as f32, tw as f32, (rc.bottom - rc.top) as f32);
+        let (bw, bh) = (dib.w, dib.h);
+        gfx::shadow(dib.px(), bw, bh, rf, p(6.0) as f32, p(2.0) as f32, p(8.0) as f32, 0x000000, if t.dark { 0.35 } else { 0.12 });
+        gfx::fill_round_rect(dib.px(), bw, bh, rf, p(6.0) as f32, t.raised, 1.0);
+        gfx::stroke_round_rect(dib.px(), bw, bh, rf, p(6.0) as f32, 1.0, t.border, 1.0);
+        let inner = RECT { left: rc.left + p(10.0), right: rc.right - p(10.0), ..rc };
+        text::draw_line(dib.dc, fonts.label.0, tip, inner, t.text, DT_LEFT | DT_END_ELLIPSIS);
+    }
+
     fn paint_log(&self, dib: &mut Dib, lr: RECT) {
         let (lw, lh) = (lr.right - lr.left, lr.bottom - lr.top);
         let (Some(fonts), Some(mut log)) = (self.fonts.as_ref(), Dib::new(lw, lh)) else { return };
@@ -2726,22 +3178,6 @@ impl Popup {
             gfx::fill_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, if hot { theme::mix(t.raised, t.border, 0.6) } else { t.raised }, 1.0);
             gfx::stroke_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, 1.0, t.border, 1.0);
             text::draw_line(log.dc, fonts.label.0, &format!("↓  {}", i18n::t(Msg::NewMessages)), r, t.text, DT_CENTER);
-        }
-        // Resume / Give back and the queue, over the top of the log.
-        for (cr, hot, label) in self.control_chips() {
-            let t = self.theme;
-            let r = RECT { left: cr.left - lr.left, top: cr.top - lr.top, right: cr.right - lr.left, bottom: cr.bottom - lr.top };
-            let rf = RectF::new(r.left as f32 + 0.5, r.top as f32 + 0.5, (r.right - r.left) as f32 - 1.0, (r.bottom - r.top) as f32 - 1.0);
-            // The queued request itself is a label, not a button.
-            let label_only = matches!(hot, Hot::Queued(_));
-            let over = !label_only && self.hover == Some(hot);
-            let primary = hot == Hot::Resume;
-            let (bw, bh) = (log.w, log.h);
-            let fill = if over { theme::mix(t.raised, t.border, 0.6) } else { t.raised };
-            gfx::fill_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, fill, 1.0);
-            gfx::stroke_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, 1.0, if primary || over { ACCENT } else { t.border }, 1.0);
-            let color = if label_only { t.secondary } else { t.text };
-            text::draw_line(log.dc, fonts.label.0, &label, r, color, DT_CENTER | DT_END_ELLIPSIS);
         }
         let img = Image { w: log.w, h: log.h, px: log.px().to_vec() };
         let (w, h) = (dib.w, dib.h);
@@ -3273,12 +3709,20 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 }
                 let h = p.hit(x, y);
                 let item = p.to_content(x, y).and_then(|(_, cy)| p.cached().and_then(|l| l.item_at(cy)).map(|it| it.id));
+                if h != p.hover {
+                    p.hover_at = Instant::now();
+                    p.tip_up = false;
+                }
                 if h != p.hover || item != p.hover_item {
                     p.hover = h;
                     p.hover_item = item;
                     p.invalidate();
                 }
             });
+            // A strip button's tooltip comes after a moment.
+            if with(|p| p.tip_text().is_some() && !p.tip_up).unwrap_or(false) {
+                ui::wake();
+            }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -3430,7 +3874,8 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 Default,
             }
             let c = with(|p| {
-                if p.hit(x, y).is_some() {
+                // A queued request's row is not a button itself (its Do now and ✕ are).
+                if p.hit(x, y).is_some_and(|h| !matches!(h, Hot::Queued(_))) {
                     return C::Hand;
                 }
                 if p.drag.is_some() {
@@ -3758,5 +4203,270 @@ mod tests {
         assert!(!steps_aside(true, true, false), "only when it is over the chat");
         assert!(!steps_aside(false, true, true), "only while Foxy works");
         assert!(!steps_aside(true, false, true));
+    }
+
+    fn view(phase: foxy_core::ControlPhase, queued: usize) -> foxy_core::ControlView {
+        foxy_core::ControlView {
+            phase,
+            queue: (0..queued).map(|i| format!("request {i}")).collect(),
+            resumable: (phase == foxy_core::ControlPhase::Idle).then(|| "write an email to Sarah".into()),
+            goal: (phase != foxy_core::ControlPhase::Idle).then(|| "write an email to Sarah".into()),
+        }
+    }
+
+    fn within(inner: RECT, outer: RECT) -> bool {
+        inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom
+    }
+
+    fn apart(a: RECT, b: RECT) -> bool {
+        a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
+    }
+
+    #[test]
+    fn the_strip_reads_the_interruption_state() {
+        use foxy_core::ControlPhase as P;
+        assert_eq!(strip_state(&view(P::Paused, 0)), Some(StripState::Paused));
+        assert_eq!(strip_state(&view(P::TookOver, 0)), Some(StripState::TookOver));
+        assert_eq!(strip_state(&view(P::Idle, 0)), Some(StripState::Stopped), "stopped and still resumable");
+        assert_eq!(strip_state(&foxy_core::ControlView::default()), None);
+        for quiet in [P::Running, P::Holding, P::Awaiting, P::Stopping] {
+            assert_eq!(strip_state(&view(quiet, 0)), None, "{quiet:?}");
+            assert!(!strip_shows(&view(quiet, 0)));
+            assert!(strip_shows(&view(quiet, 1)), "a queue alone shows the strip");
+        }
+        // A resumed task's own note after its request is not part of what the row says.
+        let mut v = view(P::Paused, 0);
+        v.goal = Some("open Spotify\n\n(Continue this request where it stopped.)".into());
+        assert_eq!(strip_goal(&v, StripState::Paused).as_deref(), Some("open Spotify"));
+        assert_eq!(strip_goal(&view(P::Idle, 0), StripState::Stopped).as_deref(), Some("write an email to Sarah"));
+    }
+
+    #[test]
+    fn the_strip_takes_its_own_room_and_keeps_everything_inside_it() {
+        for dpi in [96u32, 144] {
+            let p = |d: f64| win::scale(d, dpi);
+            let m = StripMetrics::new(dpi, p(52.0), p(44.0));
+            let (w, top) = (p(420.0), p(52.0));
+            assert_eq!(strip_layout(0, top, w, None, 0, &m).area.bottom, top, "nothing to show: no room taken");
+            for state in [None, Some(StripState::Paused), Some(StripState::TookOver), Some(StripState::Stopped)] {
+                for queued in 0..=6 {
+                    if state.is_none() && queued == 0 {
+                        continue;
+                    }
+                    let l = strip_layout(0, top, w, state, queued, &m);
+                    let a = l.area;
+                    assert_eq!((a.left, a.top, a.right), (0, top, w));
+                    // The log starts at the strip's bottom; everything drawn sits above the divider (its last row).
+                    let body = RECT { bottom: a.bottom - 1, ..a };
+                    let mut all: Vec<RECT> = Vec::new();
+                    if let Some(s) = l.state {
+                        assert!(s.text.right <= s.button.left && s.icon.right <= s.text.left, "{dpi} {state:?}");
+                        all.extend([s.icon, s.text, s.button]);
+                    }
+                    all.extend(l.caption);
+                    for r in &l.rows {
+                        assert!(within(r.badge, r.row) && within(r.do_now, r.row) && within(r.remove, r.row) && within(r.text, r.row));
+                        assert!(r.text_hover.right <= r.do_now.left && apart(r.do_now, r.remove), "the words never run under the buttons");
+                        assert!(r.badge.right <= r.text.left);
+                        all.extend([r.row, r.badge, r.text, r.do_now, r.remove]);
+                    }
+                    all.extend(l.more.map(|(m, _)| m));
+                    for r in &all {
+                        assert!(within(*r, body), "{dpi} {state:?} {queued}: {r:?} outside {body:?}");
+                    }
+                    // At most three rows, then "+N more".
+                    assert_eq!(l.rows.len(), queued.min(STRIP_ROWS));
+                    assert_eq!(l.more.map(|(_, n)| n), (queued > STRIP_ROWS).then(|| queued - STRIP_ROWS));
+                    assert_eq!(l.caption.is_some(), queued > 0);
+                    for pair in l.rows.windows(2) {
+                        assert!(apart(pair[0].row, pair[1].row), "rows never overlap");
+                    }
+                    if let (Some(s), Some(c)) = (l.state, l.caption) {
+                        assert!(apart(s.button, c), "the state row stays above \"Up next\"");
+                    }
+                }
+            }
+        }
+        // 150 % is 1.5 times 100 % (within rounding).
+        let one = strip_layout(0, 52, 420, Some(StripState::Paused), 5, &StripMetrics::new(96, 52, 44));
+        let big = strip_layout(0, 78, 630, Some(StripState::Paused), 5, &StripMetrics::new(144, 78, 66));
+        let (h1, h2) = (one.area.bottom - one.area.top, big.area.bottom - big.area.top);
+        assert!((h2 - h1 * 3 / 2).abs() <= 3, "{h1} → {h2}");
+    }
+
+    #[test]
+    fn strip_clicks_land_on_what_is_drawn() {
+        let m = StripMetrics::new(96, 52, 44);
+        let l = strip_layout(0, 52, 420, Some(StripState::Paused), 2, &m);
+        let mid = |r: RECT| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let s = l.state.unwrap();
+        assert_eq!(l.hit(mid(s.button).0, mid(s.button).1), Some(Hot::Resume));
+        assert_eq!(l.hit(mid(s.text).0, mid(s.text).1), None, "the words are not a button");
+        for (i, r) in l.rows.iter().enumerate() {
+            assert_eq!(l.hit(mid(r.remove).0, mid(r.remove).1), Some(Hot::Unqueue(i)));
+            assert_eq!(l.hit(mid(r.do_now).0, mid(r.do_now).1), Some(Hot::DoNow(i)));
+            assert_eq!(l.hit(mid(r.text_hover).0, mid(r.text_hover).1), Some(Hot::Queued(i)));
+            // Edges: the first pixel inside belongs to the button, the one just outside does not.
+            assert_eq!(l.hit(r.remove.left, r.remove.top), Some(Hot::Unqueue(i)));
+            assert_ne!(l.hit(r.remove.left - 1, mid(r.remove).1), Some(Hot::Unqueue(i)));
+        }
+        assert_eq!(l.hit(5, l.area.bottom - 1), None, "the divider is nothing");
+        // Moved (while it slides in), the hits move with what is drawn.
+        let moved = l.shifted(-20);
+        let b = moved.state.unwrap().button;
+        assert_eq!(moved.hit(mid(b).0, mid(b).1), Some(Hot::Resume));
+    }
+
+    #[test]
+    fn the_strip_eases_between_heights() {
+        assert_eq!(strip_height(0, 120, 0.0), 0);
+        assert_eq!(strip_height(0, 120, 1.0), 120);
+        assert_eq!(strip_height(120, 0, 0.5), 60);
+        assert_eq!(strip_height(40, 90, 2.0), 90, "never past the end");
+    }
+
+    /// Renders the full chat with its control strip offscreen, in each state, both themes, 100 % and 150 %, into
+    /// `FOXY_CHAT_GALLERY` as PNGs. Run with `cargo test -p foxy-face popup::tests::strip_gallery -- --ignored`.
+    #[test]
+    #[ignore]
+    fn strip_gallery() {
+        use foxy_core::ControlPhase as P;
+        let Ok(dir) = std::env::var("FOXY_CHAT_GALLERY") else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        let long = "Book a table for four at the Italian place on Rue Oberkampf for Friday at 8 and send the confirmation to Léa";
+        let queue = [
+            "Then reply to Sarah's email about the Q4 numbers",
+            long,
+            "Rename the screenshots on the Desktop by date",
+            "Empty the Downloads folder",
+            "Check tomorrow's weather",
+        ];
+        let goal = "Write an email to Sarah with the Q4 report attached and ask her to review the totals".to_string();
+        // The interruption state: its phase and how many requests are lined up (stopped tasks are resumable).
+        let cv = |phase: P, n: usize| foxy_core::ControlView {
+            phase,
+            queue: queue.iter().take(n).map(|s| s.to_string()).collect(),
+            resumable: (phase == P::Idle).then(|| goal.clone()),
+            goal: (phase != P::Idle).then(|| goal.clone()),
+        };
+        let cases: Vec<(&str, foxy_core::ControlView, Option<Hot>)> = vec![
+            ("paused", cv(P::Paused, 0), None),
+            ("paused-hover", cv(P::Paused, 0), Some(Hot::Resume)),
+            ("tookover", cv(P::TookOver, 0), None),
+            ("stopped", cv(P::Idle, 0), None),
+            ("stopped-hover", cv(P::Idle, 0), Some(Hot::Resume)),
+            ("queue1", cv(P::Running, 1), None),
+            ("queue5", cv(P::Running, 5), None),
+            ("queue5-row", cv(P::Running, 5), Some(Hot::Queued(1))),
+            ("queue5-donow", cv(P::Running, 5), Some(Hot::DoNow(0))),
+            ("queue5-remove", cv(P::Running, 5), Some(Hot::Unqueue(2))),
+            ("paused-queue2", cv(P::Paused, 2), None),
+            ("none", cv(P::Running, 0), None),
+            ("de-tookover-queue4", cv(P::TookOver, 4), Some(Hot::DoNow(1))),
+            // Half way through opening: the strip slides out from under the header.
+            ("paused-queue2-opening", cv(P::Paused, 2), None),
+        ];
+        let lines = [
+            "you: Write an email to Sarah with the Q4 report attached and ask her to review the totals",
+            "· Opening Outlook",
+            "· Starting a new message",
+            "· Typing the address sarah@example.com",
+            "foxy: I've started the email to Sarah. I'm attaching **Q4-report-final.xlsx** from your Downloads folder now.",
+            "· Attaching Q4-report-final.xlsx",
+        ];
+        for dpi in [96u32, 144] {
+            for dark in [true, false] {
+                for (name, v, hover) in &cases {
+                    i18n::set(if name.starts_with("de-") { Lang::De } else { Lang::En });
+                    let mut p = Popup::new(HWND::default(), HWND::default());
+                    p.theme = if dark { theme::DARK } else { theme::LIGHT };
+                    p.card = true;
+                    p.apply_dpi(dpi);
+                    for l in lines {
+                        p.log.push_at(l, MAX_ENTRIES, 0);
+                    }
+                    p.log_ver += 1;
+                    p.busy = v.phase != P::Idle;
+                    p.control = v.clone();
+                    p.strip_view = v.clone();
+                    if name.ends_with("-opening") {
+                        p.strip_anim = Instant::now().checked_sub(Duration::from_millis(60)).map(|at| (0, at));
+                    }
+                    let (w, h) = (win::scale(CARD.0, dpi), win::scale(CARD.1, dpi));
+                    p.layout_for(w, h);
+                    p.ensure_layout();
+                    p.hover = *hover;
+                    p.tip_up = true;
+                    let out = Dib::new(w, h).expect("dib");
+                    assert!(p.paint(out.dc, RECT { left: 0, top: 0, right: w, bottom: h }));
+                    let mut out = out;
+                    // The input is a child window, not painted here: its cue stands in for it.
+                    if let Some(f) = p.fonts.as_ref() {
+                        text::draw_line(out.dc, f.ui.0, t(Msg::ChatCue), p.rects.edit, p.theme.muted, DT_LEFT);
+                    }
+                    let px: Vec<u32> = out.px().iter().map(|c| c | 0xFF00_0000).collect();
+                    let theme_name = if dark { "dark" } else { "light" };
+                    write_png(&format!("{dir}/{dpi}-{theme_name}-{name}.png"), w, h, &px);
+                    // The log never starts above the strip's divider.
+                    if let (Some(s), Some(l)) = (p.rects.strip, p.rects.log) {
+                        assert_eq!(l.top, s.bottom, "{name}");
+                    }
+                }
+            }
+        }
+        i18n::set(Lang::En);
+    }
+
+    /// A 32-bit `0xAARRGGBB` image as an RGBA PNG (stored, uncompressed: only for the gallery).
+    fn write_png(path: &str, w: i32, h: i32, px: &[u32]) {
+        fn crc(data: &[u8]) -> u32 {
+            let mut c = 0xFFFF_FFFFu32;
+            for &b in data {
+                c ^= u32::from(b);
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                }
+            }
+            !c
+        }
+        fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let mut body = kind.to_vec();
+            body.extend_from_slice(data);
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc(&body).to_be_bytes());
+        }
+        let mut raw = Vec::with_capacity((w * h * 4 + h) as usize);
+        for y in 0..h {
+            raw.push(0);
+            for x in 0..w {
+                let c = px[(y * w + x) as usize];
+                raw.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, (c >> 24) as u8]);
+            }
+        }
+        let mut z = vec![0x78, 0x01];
+        let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
+        for (i, b) in blocks.iter().enumerate() {
+            z.push(u8::from(i + 1 == blocks.len()));
+            let n = b.len() as u16;
+            z.extend_from_slice(&n.to_le_bytes());
+            z.extend_from_slice(&(!n).to_le_bytes());
+            z.extend_from_slice(b);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &x in &raw {
+            a = (a + u32::from(x)) % 65521;
+            b = (b + a) % 65521;
+        }
+        z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&(w as u32).to_be_bytes());
+        ihdr.extend_from_slice(&(h as u32).to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &z);
+        chunk(&mut out, b"IEND", &[]);
+        std::fs::write(path, out).expect("png");
     }
 }

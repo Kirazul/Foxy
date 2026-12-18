@@ -176,7 +176,8 @@ impl State {
             },
         };
         let resumable = self.resumable.as_ref().filter(|(_, at)| now.duration_since(*at) < RESUMABLE_FOR).map(|(g, _)| g.clone());
-        View { phase, queue: self.queue.iter().cloned().collect(), resumable: resumable.filter(|_| !self.running) }
+        let goal = (self.running && !self.goal.trim().is_empty()).then(|| self.goal.clone());
+        View { phase, queue: self.queue.iter().cloned().collect(), resumable: resumable.filter(|_| !self.running), goal }
     }
 
     /// A task starts.
@@ -718,8 +719,10 @@ mod tests {
         let mut s = State::default();
         let t = Instant::now();
         assert_eq!(s.view(t).phase, Phase::Idle);
+        assert_eq!(s.view(t).goal, None);
         s.start("x");
         assert_eq!(s.view(t).phase, Phase::Running);
+        assert_eq!(s.view(t).goal.as_deref(), Some("x"), "what Paused or You took over is about");
         s.hold(HoldBy::Hotkey, t);
         assert_eq!(s.view(t).phase, Phase::Holding);
         s.heard(&v(Intent::Pause, "wait"), Source::Typed, t);
@@ -732,6 +735,7 @@ mod tests {
         assert_eq!(s.view(t).phase, Phase::Stopping);
         s.finish(true, t);
         assert_eq!(s.view(t).phase, Phase::Idle);
+        assert_eq!(s.view(t).goal, None);
     }
 
     #[test]
