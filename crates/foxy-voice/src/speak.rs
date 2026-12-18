@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use windows::Win32::Media::Audio::{IAudioSessionManager, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eConsole, eRender};
 use windows::Win32::Media::Speech::{ISpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK, SPRS_IS_SPEAKING, SPVOICESTATUS, SpVoice};
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::core::HSTRING;
@@ -19,8 +20,8 @@ enum Cmd {
     Duck(bool),
 }
 
-/// Volume while the user talks over a reply (of 100): low enough not to cover them, high enough to be heard.
-const DUCKED: u16 = 25;
+/// Volume while the user talks over a reply (0..1): low enough not to cover them, high enough to be heard.
+const DUCKED: f32 = 0.25;
 /// How often the speech thread reads where the voice is while it talks.
 const WATCH: Duration = Duration::from_millis(20);
 
@@ -45,6 +46,9 @@ fn speaker() -> Option<&'static Sender<Cmd>> {
                     CoCreateInstance(&SpVoice, None, CLSCTX_ALL).ok()
                 };
                 let Some(voice) = voice else { return };
+                // Ducking goes through this app's own audio session: the mixer applies it at once, where the
+                // voice's own volume only reaches audio not yet synthesized (half a second later).
+                let mut session: Option<ISimpleAudioVolume> = None;
                 loop {
                     // While talking, look every few milliseconds where the voice is; otherwise just wait.
                     let cmd = if SPEAKING.load(Ordering::SeqCst) {
@@ -61,8 +65,7 @@ fn speaker() -> Option<&'static Sender<Cmd>> {
                     };
                     match cmd {
                         Some(Cmd::Say(t)) => {
-                            // SAFETY: a plain call on the voice owned by this thread.
-                            let _ = unsafe { voice.SetVolume(100) };
+                            set_session(&mut session, 1.0);
                             WORD_POS.store(0, Ordering::SeqCst);
                             WORD_LEN.store(0, Ordering::SeqCst);
                             *TEXT.lock().unwrap_or_else(PoisonError::into_inner) = t.clone();
@@ -76,10 +79,7 @@ fn speaker() -> Option<&'static Sender<Cmd>> {
                             let _ = unsafe { voice.Speak(&HSTRING::new(), (SPF_ASYNC.0 | SPF_PURGEBEFORESPEAK.0) as u32, None) };
                             SPEAKING.store(false, Ordering::SeqCst);
                         }
-                        Some(Cmd::Duck(on)) => {
-                            // SAFETY: as above.
-                            let _ = unsafe { voice.SetVolume(if on { DUCKED } else { 100 }) };
-                        }
+                        Some(Cmd::Duck(on)) => set_session(&mut session, if on { DUCKED } else { 1.0 }),
                         None => {}
                     }
                     if SPEAKING.load(Ordering::SeqCst) {
@@ -99,6 +99,24 @@ fn speaker() -> Option<&'static Sender<Cmd>> {
         Some(tx)
     })
     .as_ref()
+}
+
+/// Set this app's audio session volume (found on first use, once the voice has played and the session exists).
+fn set_session(session: &mut Option<ISimpleAudioVolume>, level: f32) {
+    if session.is_none() {
+        // SAFETY: COM is initialized on the speech thread that calls this; plain calls on objects it owns.
+        *session = unsafe {
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .and_then(|e| e.GetDefaultAudioEndpoint(eRender, eConsole))
+                .and_then(|d| d.Activate::<IAudioSessionManager>(CLSCTX_ALL, None))
+                .and_then(|m| m.GetSimpleAudioVolume(None, 0))
+                .ok()
+        };
+    }
+    if let Some(s) = session {
+        // SAFETY: as above; a null event context is allowed.
+        let _ = unsafe { s.SetMasterVolume(level, std::ptr::null()) };
+    }
 }
 
 /// Say `text` (replacing anything being said).

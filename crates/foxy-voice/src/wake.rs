@@ -62,8 +62,9 @@ const LEAD_MS: usize = 300;
 const HANG_MS: usize = 1500;
 /// Audio handed to a take when it starts (the wake word and anything said right after it).
 const PRE_ROLL_MS: usize = 1500;
-/// Speech this long (within one open stretch) counts as the user talking.
-const SPEECH_MS: usize = 500;
+/// Speech this long (within one open stretch) counts as the user talking (a short "Stop." is about 300 ms of
+/// voice; a cough or a click is less, and ends in [`Heard::Quiet`]).
+const SPEECH_MS: usize = 300;
 /// Quiet this long after a sound that never became speech: it was a cough, a click, a word to someone else.
 const QUIET_MS: usize = 300;
 /// The quietest level that can open the gate, whatever the room.
@@ -454,10 +455,8 @@ mod tests {
             assert_eq!(g.step(0.002, buf), Step::Closed, "a quiet room keeps it asleep");
         }
         assert_eq!(g.step(0.08, buf), Step::Opened);
-        for _ in 0..3 {
-            assert_eq!(g.step(0.08, buf), Step::Open);
-        }
-        assert_eq!(g.step(0.08, buf), Step::Speaking, "half a second of voice is speech");
+        assert_eq!(g.step(0.08, buf), Step::Open);
+        assert_eq!(g.step(0.08, buf), Step::Speaking, "{SPEECH_MS} ms of voice is speech");
         assert_eq!(g.step(0.08, buf), Step::Open, "reported once per stretch");
         for _ in 0..14 {
             assert_eq!(g.step(0.002, buf), Step::Open);
@@ -480,10 +479,10 @@ mod tests {
         assert_eq!(g.step(0.002, buf), Step::Hushed, "{QUIET_MS} ms of quiet: it was not speech");
         assert_eq!(g.step(0.002, buf), Step::Open, "reported once");
         assert_eq!(g.step(0.1, buf), Step::Again, "a new sound is a new onset");
-        for _ in 0..7 {
+        for _ in 0..3 {
             g.step(0.1, buf);
         }
-        assert_eq!(g.step(0.1, buf), Step::Speaking, "half a second of voice in all");
+        assert_eq!(g.step(0.1, buf), Step::Speaking, "{SPEECH_MS} ms of voice in all");
         for _ in 0..10 {
             assert_ne!(g.step(0.002, buf), Step::Hushed, "after speech, quiet is the end of a turn, not a cough");
         }

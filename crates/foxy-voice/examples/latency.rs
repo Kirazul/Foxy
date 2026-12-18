@@ -5,10 +5,14 @@
 //! and transcribes the take with the offline engine. It prints the pause that ended the take, the transcription
 //! time, and their sum: the time from the last word to the words being sent (with the chat closed they go out at
 //! once).
+//!
+//! It then plays the same audio the way the app does now: 50 ms buffers, and after [`EARLY_AFTER`] of silence the
+//! take so far is transcribed; when the words read as finished ([`sounds_complete`]) they go out then, otherwise
+//! the take waits for the full pause as before.
 
 use std::time::{Duration, Instant};
 
-use foxy_voice::{EndOfSpeech, Verdict, local, wake};
+use foxy_voice::{EARLY_AFTER, EndOfSpeech, Verdict, local, sounds_complete, wake};
 
 const RATE: usize = 16_000;
 const BUF: usize = RATE / 10;
@@ -20,6 +24,7 @@ fn main() -> anyhow::Result<()> {
     }
     println!("model loaded in {} ms (once, while the user talks)", local::load()?.as_millis());
     let mut totals = Vec::new();
+    let mut earlies = Vec::new();
     for path in &files {
         let mut samples = read_wav(&std::fs::read(path)?)?;
         // A quiet room after the last word: soft noise around -50 dBFS.
@@ -56,10 +61,43 @@ fn main() -> anyhow::Result<()> {
             asr.as_millis(),
             total.as_millis()
         );
+        // Now: 50 ms buffers, early transcription during the pause.
+        let mut end = EndOfSpeech::new();
+        let mut tried = None;
+        let mut early = None;
+        for (i, chunk) in samples.chunks(BUF / 2).enumerate() {
+            let at = Duration::from_millis(50 * (i as u64 + 1));
+            let verdict = end.update(at, rms(chunk));
+            if end.spoke() && end.silence(at) >= EARLY_AFTER && tried != Some(end.last_voiced()) {
+                tried = Some(end.last_voiced());
+                let take = &samples[..((i + 1) * BUF / 2).min(samples.len())];
+                let t = Instant::now();
+                let words = wake::strip_wake_word(&local::transcribe_samples(take, RATE as u32)?);
+                let asr = t.elapsed();
+                if sounds_complete(&words) {
+                    early = Some((end.silence(at), asr, words));
+                    break;
+                }
+            }
+            if verdict == Verdict::Done {
+                break;
+            }
+        }
+        match early {
+            Some((pause, asr, words)) => {
+                println!("    now: early, pause {} ms + transcription {} ms = {} ms  \"{words}\"", pause.as_millis(), asr.as_millis(), (pause + asr).as_millis());
+                earlies.push(pause + asr);
+            }
+            None => {
+                println!("    now: not finished-sounding, waits for the full pause ({} ms)", total.as_millis());
+                earlies.push(total);
+            }
+        }
     }
     if !totals.is_empty() {
         let avg = totals.iter().sum::<Duration>() / totals.len() as u32;
-        println!("average {} ms (+ up to 50 ms for the level watcher's polling)", avg.as_millis());
+        let now = earlies.iter().sum::<Duration>() / earlies.len() as u32;
+        println!("average before {} ms, now {} ms (+ up to 20 ms for the level watcher's polling)", avg.as_millis(), now.as_millis());
     }
     Ok(())
 }
