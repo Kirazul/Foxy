@@ -207,6 +207,22 @@ pub fn confident(goal: &str) -> bool {
         || search_docs(goal, 1).first().is_some_and(|h| h.score >= DOCS_INJECT_MIN)
 }
 
+/// The settings of this PC on the Settings page the best built-in entry opens, when it is close: the entry's
+/// names in every language find them in the user's language, and they agree with the entry.
+pub fn page_settings(goal: &str) -> Option<Vec<Hit>> {
+    let best = search_builtin(goal, 1, None).into_iter().next().filter(|h| h.score >= INJECT_MIN)?;
+    let e = base::entries().iter().find(|e| e.id == best.id)?;
+    let uri = e.command.split_whitespace().next().filter(|c| c.starts_with("ms-settings:"))?;
+    let words = format!("{goal} {} {}", e.title, e.aliases.join(" "));
+    let mut ids = std::collections::BTreeSet::new();
+    let found: Vec<Hit> = search_live(&words, 25)
+        .into_iter()
+        .filter(|h| h.score > 0.0 && !h.setting.is_empty() && live::same_page(&live_link(h), uri) && ids.insert(h.setting.clone()))
+        .take(PAGE_SETTINGS)
+        .collect();
+    (!found.is_empty()).then_some(found)
+}
+
 /// The knowledge message for the first model turn: the closest entries of each layer when they are close enough,
 /// and the current value of the setting the request is about. None when nothing is close.
 pub fn first_turn(goal: &str) -> Option<String> {
@@ -226,21 +242,8 @@ pub fn first_turn(goal: &str) -> Option<String> {
     }
     // From this PC: the settings of the page the built-in entry opens (so their ids and current values agree
     // with it), or, when the built-in knowledge has nothing close, the live entries that are close themselves.
-    // The entry's names in every language find the page's settings in the user's language.
-    let page = hits.first().filter(|h| h.score >= INJECT_MIN).and_then(|h| {
-        let e = base::entries().iter().find(|e| e.id == h.id)?;
-        let uri = e.command.split_whitespace().next().filter(|c| c.starts_with("ms-settings:"))?;
-        Some((uri.to_string(), format!("{goal} {} {}", e.title, e.aliases.join(" "))))
-    });
-    let live: Vec<Hit> = match &page {
-        Some((uri, words)) => {
-            let mut ids = std::collections::BTreeSet::new();
-            search_live(words, 25)
-                .into_iter()
-                .filter(|h| h.score > 0.0 && !h.setting.is_empty() && live::same_page(&live_link(h), uri) && ids.insert(h.setting.clone()))
-                .take(PAGE_SETTINGS)
-                .collect()
-        }
+    let live: Vec<Hit> = match page_settings(goal) {
+        Some(found) => found,
         None => search_live(goal, 2).into_iter().filter(|h| h.score >= LIVE_INJECT_MIN).collect(),
     };
     if !live.is_empty() {
@@ -375,7 +378,13 @@ pub fn settings_tool(args: &Value) -> String {
         }
         _ => {
             let query = args["query"].as_str().unwrap_or_default().trim();
-            let hits: Vec<Hit> = search_live(query, 8).into_iter().filter(|h| h.score >= TOOL_MIN).collect();
+            // The settings of the page the built-in knowledge knows for this first, then the closest others.
+            let mut hits = page_settings(query).unwrap_or_default();
+            for h in search_live(query, 8).into_iter().filter(|h| h.score >= TOOL_MIN) {
+                if hits.len() < 8 && !hits.iter().any(|x| x.id == h.id) {
+                    hits.push(h);
+                }
+            }
             if hits.is_empty() {
                 return format!("no Windows setting of this PC matches \"{query}\" (try other words, or knowledge)");
             }

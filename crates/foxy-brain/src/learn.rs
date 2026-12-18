@@ -331,6 +331,14 @@ pub fn uia_clicked(process: &str, e: &Element) {
     with_trace(|t| t.uia.push((app_stem(process), element_key(e))));
 }
 
+/// Fault injection for the end-to-end check of route learning: `FOXY_TEST_UIA_NOOP=<app>|<control name>` makes UI
+/// Automation clicks on that control report success and do nothing (as some controls really do).
+pub fn injected_noop(process: &str, e: &Element) -> bool {
+    std::env::var("FOXY_TEST_UIA_NOOP").ok().and_then(|v| v.split_once('|').map(|(a, n)| (a.trim().to_lowercase(), n.trim().to_lowercase()))).is_some_and(
+        |(app, name)| app == app_stem(process) && !name.is_empty() && e.name.to_lowercase() == name,
+    )
+}
+
 /// A UI Automation click failed outright: the control needs the real mouse.
 pub fn uia_failed(process: &str, e: &Element) {
     with_trace(|t| t.signals.push("a UI Automation click failed; the real mouse was used".into()));

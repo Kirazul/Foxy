@@ -752,7 +752,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         }
         messages.extend(app_tips(&run.scene, &mut tips_sent));
         messages.extend(crate::learn::for_app(&run.scene.process, goal, &mut lessons_sent).map(|l| json!({ "role": "user", "content": l })));
-        messages.extend(run.atlas_note(&mut atlas_sent));
+        messages.extend(run.atlas_note(&mut atlas_sent, goal));
         if let Some(found) = web_pending.take_if(|h| h.is_finished()).and_then(|h| h.join().ok().flatten()) {
             messages.push(json!({ "role": "user", "content": found }));
         }

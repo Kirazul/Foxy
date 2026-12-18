@@ -471,7 +471,8 @@ impl Run<'_> {
             && let Some(e) = &el
         {
             let t = Instant::now();
-            match self.eyes.invoke(e) {
+            let result = if crate::learn::injected_noop(&app, e) { Ok("invoked".to_string()) } else { self.eyes.invoke(e) };
+            match result {
                 Ok(how) => {
                     self.host.debug(&format!("click {what}: UI Automation {how} in {} ms", t.elapsed().as_millis()));
                     self.desk().round_uia.push(e.runtime_id.clone());
