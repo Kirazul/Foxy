@@ -67,6 +67,8 @@ const RISKY_APPS: &[&str] = &[
     // Tools that change permissions, delete data, or stop the PC.
     "takeown", "icacls", "vssadmin", "cipher", "shutdown", "net", "net1", "fsutil", "wbadmin", "manage-bde",
     "taskkill", "systemreset", "sysprep", "netplwiz", "diskmgmt", "compmgmt", "lusrmgr",
+    // Package managers install and run software.
+    "winget",
 ];
 
 /// Display names the Start-menu fallback of `launch` would find and run ("Command Prompt" -> cmd.exe).
@@ -928,6 +930,7 @@ mod tests {
         assert_eq!(classify_launch("regedit.exe").risk, Risk::Approve);
         assert_eq!(classify_launch("powershell").risk, Risk::Approve);
         assert_eq!(classify_launch("setup.msi").risk, Risk::Approve);
+        assert_eq!(classify_launch("winget install foo").risk, Risk::Approve);
     }
 
     #[test]

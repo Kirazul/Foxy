@@ -21,6 +21,7 @@ pub fn schema() -> Value {
         // Foxy's knowledge (built-in, the PC itself, the user's guides, the web) unless turned off.
         if crate::knowledge::enabled() {
             list.push(crate::knowledge::tool_schema());
+            list.push(crate::knowledge::settings_schema());
         }
         list.push(tool(
             "run_workflow",

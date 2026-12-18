@@ -1098,6 +1098,8 @@ fn agent_worker(host: AppHost, tasks: Receiver<(String, bool)>) {
         face.send(FaceCmd::Log(format!("· {steps}")));
         face.send(FaceCmd::Busy(false));
         host.shared.busy.store(false, Ordering::SeqCst);
+        // A failed or long task gets a short reflection once Foxy is idle (skipped if a new task starts).
+        foxy_brain::learn::reflect_when_idle(std::sync::Arc::new(client));
         // Foxy answers in his own bubble (the chat stays closed unless the user opened it) and leaves once it
         // has been on screen long enough to read.
         leave_at = Some(Instant::now() + reading_time(&out.summary));

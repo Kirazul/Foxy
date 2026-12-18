@@ -13,6 +13,7 @@ mod bench;
 mod config;
 mod console;
 mod doctor;
+mod knowledge;
 mod models;
 mod relaunch;
 mod secrets;
@@ -31,6 +32,10 @@ USAGE
   foxy bench [--model N] [--clocks]
                       measure where the time goes (offline; N model calls; the clocks of real tasks)
   foxy mcp             MCP server over stdio (e.g. `claude mcp add foxy -- foxy mcp`)
+  foxy knowledge add <folder> | remove <folder> | search <words> | stats
+                      your own guides (txt, md, docx, pdf) and what Foxy knows, with sources and timings
+  foxy learned [forget <n>|all]
+                      what Foxy learned from experience (procedures only), and forgetting it
   foxy doctor          check this PC: model key and endpoint, voice, screen reading, OCR, microphone
   foxy --version
 
@@ -47,6 +52,11 @@ SETTINGS (the Settings window saves these in your user environment; setx works t
   FOXY_FOX_SIZE / FOXY_THEME    small|medium|large, system|dark|light
   FOXY_FULL_ACCESS=1            risky steps run without asking (still logged; takeover and hard blocks stay)
   FOXY_READ_ONLY=1              Foxy can look but never act
+  FOXY_KNOWLEDGE_DIR            folders of your own guides, separated by ;
+  FOXY_KNOWLEDGE=0              no built-in or live knowledge (to compare)
+  FOXY_WEB_LOOKUP=0             never look things up on the web (on by default, only when local knowledge
+                                isn't sure; only general how-to words are sent)
+  FOXY_LEARN=0                  don't learn from experience
 ";
 
 /// Lets go of the modifier keys and mouse buttons that are down (Foxy may have pressed them when it crashed).
@@ -136,6 +146,15 @@ fn main() {
             console::attach();
             bench::run(&args[1..])
         }
+        Some("knowledge") => {
+            console::attach();
+            knowledge::run(&args[1..])
+        }
+        Some("learned") => {
+            console::attach();
+            knowledge::learned(&args[1..])
+        }
+        Some("--read-setting") => knowledge::read_setting(args.get(1).map(String::as_str).unwrap_or_default()),
         Some("doctor") => {
             console::attach();
             doctor::run()

@@ -49,6 +49,10 @@ const PROCESS_ENV: &[&str] = &[
     "FOXY_SPEAK_REPLIES",
     "FOXY_VOICE_MODEL",
     "FOXY_MODE",
+    "FOXY_KNOWLEDGE",
+    "FOXY_KNOWLEDGE_DIR",
+    "FOXY_WEB_LOOKUP",
+    "FOXY_LEARN",
 ];
 
 /// Cloud speech-to-text settings from older versions (voice is offline only now). Saving Settings removes them;
@@ -429,6 +433,10 @@ const SETTINGS: &[&str] = &[
     "FOXY_SPEAK_REPLIES",
     "FOXY_VOICE_MODEL",
     "FOXY_MODE",
+    "FOXY_KNOWLEDGE",
+    "FOXY_KNOWLEDGE_DIR",
+    "FOXY_WEB_LOOKUP",
+    "FOXY_LEARN",
 ];
 
 /// Call once at startup, before any thread is spawned.

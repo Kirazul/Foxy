@@ -16,6 +16,8 @@ miniz_oxide = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 ureq = { version = "3.6.0", features = ["json", "native-tls"] }
+# Live knowledge from this PC: the registry (protocols, apps) and localized resource strings (Settings search).
+windows = { version = "0.101.0", features = ["Foundation", "Foundation_Collections", "Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_WinRT", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 # The live examples' own windows (typing torture's Win32 edit window, closing Paint).

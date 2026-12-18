@@ -173,12 +173,11 @@ fn queries_take_well_under_five_milliseconds() {
 fn first_turn_only_when_relevant() {
     let msg = first_turn("open bluetooth settings").expect("knowledge for a settings request");
     assert!(msg.contains("ms-settings:bluetooth"), "{msg}");
-    assert!(msg.lines().count() <= 1 + INJECT_MAX);
+    assert!(msg.split("\n\n").next().unwrap().lines().count() <= 1 + INJECT_MAX);
     assert!(first_turn("write a haiku about foxes").is_none());
-    let tool_out = tool(&json!({ "query": "afficher les fichiers cachés" }), "explorer.exe");
+    let tool_out = tool(&json!({ "query": "afficher les fichiers cachés" }), "explorer.exe", None);
     assert!(tool_out.contains("Hidden items"), "{tool_out}");
-    assert!(tool(&json!({ "query": "" }), "").contains("needs a query"));
-    assert!(tool(&json!({ "query": "x", "web": true }), "").contains("web lookup is off") || web::enabled());
+    assert!(tool(&json!({ "query": "" }), "", None).contains("needs a query"));
 }
 
 /// Threshold sweep on the development set only: `cargo test -p foxy-brain sweep -- --ignored --nocapture`.
@@ -203,5 +202,42 @@ fn sweep_inject_threshold_on_dev() {
         let wrong = pos.iter().filter(|s| **s <= -t).count() as f32 / pos.len() as f32;
         let n = neg.iter().filter(|s| **s >= t).count() as f32 / neg.len() as f32;
         println!("threshold {t:.2}: right {right:.3}, wrong {wrong:.3}, unrelated {n:.3}");
+    }
+}
+
+/// How well the live Settings index of this PC finds the page of settings requests (dev set only; needs the
+/// live index): `cargo test -p foxy-brain live_settings -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn live_settings_pages_on_dev() {
+    let _ = live::stats(Duration::from_secs(20));
+    let entries = base::entries();
+    let mut scored = Vec::new();
+    let mut neg = Vec::new();
+    for (ids, _, q) in parse(EVAL) {
+        let top = live::search(&q, 1).into_iter().find(|(_, e)| e.source == "settings");
+        if ids == ["-"] {
+            neg.push(top.map_or(0.0, |t| t.0));
+            continue;
+        }
+        let Some(want) = entries.iter().find(|e| ids.contains(&e.id) && e.command.starts_with("ms-settings:")) else { continue };
+        let pages = |uri: &str| -> Vec<String> {
+            include_str!("../../data/settings_uris.tsv")
+                .lines()
+                .filter_map(|l| l.split_once('\t'))
+                .filter(|(u, _)| *u == uri)
+                .flat_map(|(_, rest)| rest.split('\t').next().unwrap_or("").split_whitespace().map(String::from).collect::<Vec<_>>())
+                .collect()
+        };
+        let want_pages = pages(want.command.split_whitespace().next().unwrap_or(""));
+        let ok = top.as_ref().is_some_and(|(_, e)| !e.link.is_empty() && pages(&e.link).iter().any(|p| want_pages.contains(p)));
+        scored.push((top.map_or(0.0, |t| t.0), ok));
+    }
+    println!("{} settings requests", scored.len());
+    for t in [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] {
+        let above: Vec<_> = scored.iter().filter(|s| s.0 >= t).collect();
+        let right = above.iter().filter(|s| s.1).count();
+        let n = neg.iter().filter(|s| **s >= t).count();
+        println!("live >= {t:.1}: {} shown, {right} on the right page ({:.2}), unrelated {n}/{}", above.len(), right as f32 / above.len().max(1) as f32, neg.len());
     }
 }

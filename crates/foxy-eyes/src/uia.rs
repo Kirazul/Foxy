@@ -129,6 +129,11 @@ impl Eyes {
         })
     }
 
+    /// The UI Automation client (for other readers in this crate, e.g. the menu atlas).
+    pub(crate) fn automation(&self) -> &IUIAutomation {
+        &self.automation
+    }
+
     /// Whether a browser's background tabs are folded into one note line when there are many (default: yes). Off,
     /// every tab is listed with an id, e.g. to click one.
     pub fn set_collapse_tabs(&mut self, on: bool) {

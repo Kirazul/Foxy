@@ -4,6 +4,7 @@
 //! pointer and leaves the user's mouse, keyboard and window in front alone whenever he can.
 
 mod act;
+mod live;
 mod pulse;
 mod replay;
 mod shared;
@@ -403,6 +404,13 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     if !known.is_empty() {
         messages.push(json!({ "role": "user", "content": known.join("\n\n") }));
     }
+    // Nothing local knows this request well: the web is asked in the background (generic words only) and its
+    // answer joins the conversation when it arrives.
+    let mut web_pending = (!light).then(|| knowledge::web_background(goal)).flatten();
+    if web_pending.is_some() {
+        host.say("Looking it up…");
+    }
+    let mut atlas_sent = std::collections::BTreeSet::new();
     let mut plan: Vec<crate::skills::Step> = Vec::new();
     let remember = |plan: &[crate::skills::Step], scene: &Scene| {
         if let Some(s) = &skills {
@@ -521,7 +529,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     continue;
                 }
                 // The first tool of the task reads the screen first (lazy perception); opening an app needs none.
-                if !matches!(call.name.as_str(), "done" | "launch_app" | "knowledge") && !run.looked && run.look().is_err() {
+                if !matches!(call.name.as_str(), "done" | "launch_app" | "settings") && !run.looked && run.look().is_err() {
                     results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
                     continue;
                 }
@@ -744,6 +752,10 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         }
         messages.extend(app_tips(&run.scene, &mut tips_sent));
         messages.extend(crate::learn::for_app(&run.scene.process, goal, &mut lessons_sent).map(|l| json!({ "role": "user", "content": l })));
+        messages.extend(run.atlas_note(&mut atlas_sent));
+        if let Some(found) = web_pending.take_if(|h| h.is_finished()).and_then(|h| h.join().ok().flatten()) {
+            messages.push(json!({ "role": "user", "content": found }));
+        }
         plain = Some(run.scene.fingerprint());
         run.add_ocr();
         messages.push(screen_message(&run.scene, note));
@@ -1704,7 +1716,8 @@ impl Run<'_> {
                     None => self.set_text(&el, &value),
                 }
             }
-            "knowledge" => Ok(knowledge::tool(a, &self.scene.process)),
+            "knowledge" => Ok(self.knowledge_tool(a)),
+            "settings" => Ok(knowledge::settings_tool(a)),
             "run_workflow" => self.run_workflow(a),
             "read_text" => {
                 self.host.pose(Pose::Curious);
