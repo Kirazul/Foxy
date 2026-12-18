@@ -128,3 +128,14 @@ fn an_independently_written_blind_set_stays_accurate() {
     println!("interjections (external blind): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
     assert!(acc >= 0.8, "external blind accuracy {:.1}%", 100.0 * acc);
 }
+
+/// Written by someone who never saw the rules, and measured once, after the rules were done: never tuned on.
+/// The number is the honest one; the floor only catches a regression.
+#[test]
+fn heldout_accuracy_is_reported() {
+    let (ok, n, misses) = score(include_str!("../../data/interrupt_heldout.tsv"));
+    let acc = ok as f64 / n as f64;
+    println!("interjections (held out, never tuned on): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
+    assert!(n >= 200);
+    assert!(acc >= 0.75, "held-out accuracy {:.1}%", 100.0 * acc);
+}

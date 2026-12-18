@@ -402,7 +402,7 @@ impl Client {
                     };
                     for c in &reply.tool_calls {
                         if timing.first_tool_ms == 0 {
-                            timing.first_tool_ms = ms(Instant::now());
+                            timing.first_tool_ms = ms(Instant::now()).max(1); // 0 means "none yet"
                         }
                         on(Event::Tool(c));
                     }
@@ -418,7 +418,7 @@ impl Client {
                             stream::Piece::Thought(t) => on(Event::Thought(&t)),
                             stream::Piece::Tool(c) => {
                                 if timing.first_tool_ms == 0 {
-                                    timing.first_tool_ms = ms(Instant::now());
+                                    timing.first_tool_ms = ms(Instant::now()).max(1); // 0 means "none yet"
                                 }
                                 handed += 1;
                                 on(Event::Tool(&c));
@@ -783,7 +783,7 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
     }
 
-    /// A Claude stream that keeps reasoning: a thinking delta every 5 ms for 3 s (no quiet moment to notice a stop).
+    /// A Claude stream that keeps reasoning: a thinking delta every 20 ms for 3 s (no quiet moment to notice a stop).
     fn busy_thinking(tool_first: bool) -> Vec<(u64, String)> {
         let mut out = vec![(0, SSE_HEAD.to_string())];
         let mut ev = vec![r#"{"type":"message_start","message":{"content":[],"usage":{"input_tokens":5}}}"#.to_string()];
@@ -795,8 +795,8 @@ mod tests {
         let i = usize::from(tool_first);
         ev.push(format!(r#"{{"type":"content_block_start","index":{i},"content_block":{{"type":"thinking","thinking":"","signature":""}}}}"#));
         out.push((0, sse(&ev.iter().map(String::as_str).collect::<Vec<_>>())));
-        for _ in 0..600 {
-            out.push((5, sse(&[&format!(r#"{{"type":"content_block_delta","index":{i},"delta":{{"type":"thinking_delta","thinking":"hmm "}}}}"#)])));
+        for _ in 0..150 {
+            out.push((20, sse(&[&format!(r#"{{"type":"content_block_delta","index":{i},"delta":{{"type":"thinking_delta","thinking":"hmm "}}}}"#)])));
         }
         out
     }
@@ -884,7 +884,7 @@ mod tests {
         assert!(seen[0].1 < Duration::from_millis(400), "the click came out early: {:?}", seen[0].1);
         assert!(seen[1].1 >= Duration::from_millis(500));
         assert_eq!(r.tool_calls.len(), 2);
-        assert!(r.timing.streamed && r.timing.first_tool_ms < 400);
+        assert!(r.timing.streamed && r.timing.first_tool_ms < 400, "{:?}", r.timing);
         assert_eq!(r.completion_tokens, 9);
     }
 

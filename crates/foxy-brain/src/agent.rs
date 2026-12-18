@@ -1760,8 +1760,8 @@ impl Run<'_> {
                 if let Some(ms) = a["hold_ms"].as_u64().filter(|&ms| ms > 0) {
                     let ms = ms.min(30_000);
                     if self.shared() {
-                        let ((), info) = self.borrowed(true, &format!("hold {keys}"), false, |_, flag| {
-                            foxy_hands::hold_keys(Some(foxy_hands::foreground_top()), keys, ms, flag)
+                        let ((), info) = self.borrowed(true, &format!("hold {keys}"), false, |run, flag| {
+                            foxy_hands::hold_keys(Some(run.key_window()?), keys, ms, flag)
                         })?;
                         return Ok(format!("held {keys} for {ms} ms with the real keyboard ({} ms in all)", info.held.as_millis()));
                     }

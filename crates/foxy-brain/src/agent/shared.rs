@@ -381,6 +381,19 @@ impl Run<'_> {
         self.desk.as_ref().and_then(Desk::work)
     }
 
+    /// Where the keys of a borrow may go, checked right before they are sent: Foxy's working window (or a window
+    /// of the same app, such as the dialog his action opened), and only while it is in front at that moment.
+    /// Anything else in front (the user's window, a notification that took the focus) fails the borrow, which then
+    /// brings Foxy's window back and tries again: keys never follow the focus into a window Foxy isn't working in.
+    pub(super) fn key_window(&self) -> Result<isize> {
+        let front = foxy_hands::foreground_top();
+        match self.work() {
+            None => Ok(front),
+            Some(w) if keys_may_go(w, front, foxy_hands::window_process_id) => Ok(front),
+            Some(_) => Err(foxy_hands::FocusLost { now: String::new() }.into()),
+        }
+    }
+
     fn desk(&mut self) -> &mut Desk {
         self.desk.get_or_insert_with(Desk::new)
     }
@@ -731,7 +744,7 @@ impl Run<'_> {
                 let from = done.load(Ordering::SeqCst);
                 let to = if whole { total } else { (from + TYPE_PIECE).min(total) };
                 let piece: String = chars[from..to].iter().collect();
-                let front = foxy_hands::foreground_top();
+                let front = run.key_window()?;
                 if how.method == Method::Scancodes {
                     foxy_hands::type_scancodes(Some(front), &piece, flag)?;
                     done.fetch_add(to - from, Ordering::SeqCst);
@@ -769,7 +782,7 @@ impl Run<'_> {
             match &readable {
                 Some(t) if checked.contains("twice") => return Ok(format!("{checked}; Enter NOT pressed: fix the field first ({})", label(t))),
                 _ => {
-                    self.borrowed(true, "press Enter", true, |_, flag| foxy_hands::press_keys_into(foxy_hands::foreground_top(), "enter", flag))?;
+                    self.borrowed(true, "press Enter", true, |run, flag| foxy_hands::press_keys_into(run.key_window()?, "enter", flag))?;
                 }
             }
         }
@@ -777,13 +790,21 @@ impl Run<'_> {
         let enter = if how.submit { ", then Enter" } else { "" };
         Ok(format!("{checked} ({how_typed} with the real keyboard in {} ms{enter}; your window came back after)", held.as_millis()))
     }
+}
 
+/// Pure: may keys meant for working window `work` go to `front`? Only to that window, or to another window of the
+/// same process (a dialog it opened); never to a window of another app, nor when nothing is in front.
+pub(super) fn keys_may_go(work: isize, front: isize, pid: impl Fn(isize) -> u32) -> bool {
+    front != 0 && (front == work || (pid(front) != 0 && pid(front) == pid(work)))
+}
+
+impl Run<'_> {
     /// Presses Enter in a field after its text has landed (real keyboard, the field focused through UIA first).
     fn enter_into(&mut self, field: &Element) -> Result<()> {
         let field = field.clone();
         self.borrowed(true, "press Enter", true, |run, flag| {
             let _ = run.eyes.focus(&field);
-            foxy_hands::press_keys_into(foxy_hands::foreground_top(), "enter", flag)
+            foxy_hands::press_keys_into(run.key_window()?, "enter", flag)
         })
         .map(|_| ())
     }
@@ -865,7 +886,7 @@ impl Run<'_> {
         // A single combo is all or nothing, so it can be retried; a sequence may have been half pressed.
         let retry = keys.split_whitespace().count() == 1;
         let ((), info) = self.borrowed(front, &format!("press {keys}"), retry, |run, flag| match run.work().filter(|_| front) {
-            Some(_) => foxy_hands::press_keys_into(foxy_hands::foreground_top(), keys, flag),
+            Some(_) => foxy_hands::press_keys_into(run.key_window()?, keys, flag),
             None => foxy_hands::press_keys(keys, flag),
         })?;
         self.note_focus();
@@ -956,7 +977,7 @@ impl Run<'_> {
         let combo = combo.to_string();
         self.borrowed(true, "move the slider", false, |run, flag| {
             run.eyes.focus(&field)?;
-            foxy_hands::press_keys(&combo, flag)
+            foxy_hands::press_keys_into(run.key_window()?, &combo, flag)
         })
         .map(|_| ())
     }
@@ -978,6 +999,20 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_go_only_to_foxys_window_or_its_own_dialog() {
+        let pid = |w: isize| match w {
+            0x10 | 0x11 => 7, // Calculator and a dialog it opened
+            0x20 => 9,        // the user's editor
+            _ => 0,
+        };
+        assert!(super::keys_may_go(0x10, 0x10, pid));
+        assert!(super::keys_may_go(0x10, 0x11, pid), "a dialog of the same app");
+        assert!(!super::keys_may_go(0x10, 0x20, pid), "the user's window came to the front");
+        assert!(!super::keys_may_go(0x10, 0, pid), "nothing in front");
+        assert!(!super::keys_may_go(0x10, 0x30, pid), "a window whose process is unknown");
+    }
+
     use super::*;
 
     fn el(role: &str) -> Element {

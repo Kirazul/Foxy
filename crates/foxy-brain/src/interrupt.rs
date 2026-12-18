@@ -651,6 +651,9 @@ fn arabic_unjoined(ws: &[&str]) -> Option<Vec<String>> {
 /// time (`limit`); the caller keeps the local verdict.
 pub fn ask_model(client: &Client, goal: &str, text: &str, limit: Duration) -> Option<Intent> {
     let prompt = "You sort what a user says to their desktop assistant while it works on a task. Reply with exactly one word:\n\
+        STOP - the user wants the current task cancelled, with nothing else to do instead\n\
+        PAUSE - the user wants it to wait for now\n\
+        RESUME - the user wants it to go on\n\
         STEER - it changes or adds to the current task\n\
         QUEUE - it is a separate request to do after the current task\n\
         REPLACE - the user wants the current task dropped and this done instead\n\
@@ -675,6 +678,9 @@ pub fn ask_model(client: &Client, goal: &str, text: &str, limit: Duration) -> Op
     let word = answer.trim().to_uppercase();
     let first = word.split(|c: char| !c.is_alphabetic()).find(|w| !w.is_empty())?.to_string();
     Some(match first.as_str() {
+        "STOP" => Intent::Stop,
+        "PAUSE" => Intent::Pause,
+        "RESUME" => Intent::Resume,
         "STEER" => Intent::Steer,
         "QUEUE" => Intent::Queue,
         "REPLACE" => Intent::Replace,
