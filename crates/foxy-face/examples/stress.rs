@@ -670,6 +670,30 @@ fn main() -> anyhow::Result<()> {
         send(FaceCmd::Log(line.into()));
     }
 
+    // 1a. Foxy's pointer over the chat and over the quick bar while he works (the user's "empty frame in the
+    //     middle of the screen" and "grey bar" reports): the window must step aside (hidden), never stay on
+    //     screen empty, and come back painted once the pointer leaves.
+    ghost_over(&mut run, &face);
+    if std::env::args().any(|a| a == "--ghost-only") {
+        send(FaceCmd::Quit);
+        face.join();
+        // SAFETY: windows of this process.
+        unsafe {
+            for &h in handles.iter().rev() {
+                let _ = PostMessageW(Some(HWND(h as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        let _ = helper_thread.join();
+        if run.failures.is_empty() {
+            println!("PASS: the chat and the quick bar step aside for Foxy's pointer and come back painted");
+            return Ok(());
+        }
+        for f in &run.failures {
+            println!("FAIL {f}");
+        }
+        std::process::exit(1)
+    }
+
     // 1. Rapid toggles of the quick bar and the full chat (0–40 ms apart), without and with the shield storm.
     for storm in [false, true] {
         let body = || {
@@ -898,5 +922,50 @@ fn main() -> anyhow::Result<()> {
             println!("FAIL {f}");
         }
         std::process::exit(1)
+    }
+}
+
+/// Foxy's pointer passes over the open chat, then the quick bar, while he works.
+fn ghost_over(run: &mut Run, face: &Face) {
+    let visible = |class: &str| find(class).is_some_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
+    for (open, tag) in [(FaceCmd::ShowChat, "01a-chat"), (FaceCmd::ShowPopup, "01a-bar")] {
+        face.send(open);
+        pause(800);
+        let Some(h) = find("FoxyFacePopup") else {
+            run.failures.push(format!("{tag}: the window did not open"));
+            continue;
+        };
+        let mut r = RECT::default();
+        // SAFETY: valid out-pointer.
+        let _ = unsafe { GetWindowRect(h, &mut r) };
+        face.send(FaceCmd::Busy(true));
+        pause(300);
+        foxy_core::ghost::show(((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+        for i in 0..6 {
+            pause(250);
+            run.check(&format!("{tag}-pointer-over-{i}"));
+        }
+        // Foxy takes screenshots while he acts: each one hides his windows from the capture and shows them again.
+        with_shield_storm(|| pause(1500));
+        pause(300);
+        run.check(&format!("{tag}-pointer-over-after-screenshots"));
+        if visible("FoxyFacePopup") {
+            run.failures.push(format!("{tag}: still on screen under Foxy's pointer (his click would land on it)"));
+        }
+        foxy_core::ghost::show((4, 4));
+        with_shield_storm(|| pause(1000));
+        pause(600);
+        run.check(&format!("{tag}-pointer-left"));
+        // The full chat comes back; the quick bar lost the keyboard when it stepped aside, so it stays closed (the
+        // draft is kept) instead of reappearing without focus.
+        if tag.ends_with("chat") && !visible("FoxyFacePopup") {
+            run.failures.push(format!("{tag}: did not come back after Foxy's pointer left"));
+        }
+        foxy_core::ghost::hide();
+        face.send(FaceCmd::Busy(false));
+        pause(400);
+        run.check(&format!("{tag}-idle"));
+        face.send(FaceCmd::HidePopup);
+        pause(500);
     }
 }
