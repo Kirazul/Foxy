@@ -84,7 +84,7 @@ fn model(id: &str, dir: &std::path::Path, wavs: &[String]) -> anyhow::Result<()>
 fn decode(b: &[u8]) -> anyhow::Result<(Vec<i16>, u32)> {
     let rate = u32::from_le_bytes(b.get(24..28).ok_or_else(|| anyhow::anyhow!("not a WAV"))?.try_into()?);
     let data = b.windows(4).position(|w| w == b"data").ok_or_else(|| anyhow::anyhow!("no data chunk"))? + 8;
-    Ok((b[data..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect(), rate))
+    Ok((b[data..].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect(), rate))
 }
 
 /// Prints a line every 10%.
