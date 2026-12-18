@@ -11,12 +11,15 @@ use anyhow::{Result, anyhow, bail};
 use foxy_core::ghost::ink::Mark;
 use foxy_core::{Element, Pose, Rect, clip};
 use foxy_hands::ink::{self, Drawing, Fit, Op, Pen, Pt, Speed};
+use foxy_hands::pen;
 use foxy_hands::stroke::{self, DragStyle};
 use foxy_hands::{Button, Modifier};
 use serde_json::Value;
 
 use super::shared::Route;
 use super::{Run, label};
+
+mod paint;
 
 /// The kinds of action, for the pointer rule. The full list is the rule's table (its test checks every kind);
 /// only the mouse kinds are passed by the code.
@@ -244,6 +247,9 @@ struct Playback {
     /// The pen tool in use before a fill switched to the bucket.
     tool: Option<String>,
     notes: Vec<String>,
+    /// Strokes Foxy's own pen drew, and whether the app moved the real cursor along (it was put back).
+    pen: usize,
+    promoted: bool,
 }
 
 impl Run<'_> {
@@ -353,7 +359,44 @@ impl Run<'_> {
         let before = self.marks();
         let started = Instant::now();
         let mut pixels: (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
-        if self.shared() {
+        // Foxy's own pen first, for a plain left drag between screen points in the window Foxy works in (drawing,
+        // selecting a region): the user keeps the mouse. Drags of elements, and anything in a browser (where a pen
+        // drag pans the page unless the page opted out), use the mouse.
+        let work = self.desk.as_ref().and_then(|d| d.work());
+        let pen_target = pen::top_window_at(from.0, from.1);
+        let class = foxy_hands::post::class_of(pen_target);
+        let by_pen = self.shared()
+            && from_el.is_none()
+            && to_el.is_none()
+            && !class.starts_with("Chrome_WidgetWin")
+            && class != "MozillaWindowClass"
+            && button == Button::Left
+            && mods.is_empty()
+            && work == Some(pen_target)
+            && std::env::var_os("FOXY_NO_PEN").is_none()
+            && pen::available()
+            && points.iter().all(|p| pen::top_window_at(p.0, p.1) == pen_target);
+        let mut pen_drag = None;
+        if by_pen {
+            pixels.0 = foxy_eyes::capture_pixels(area).ok().map(|p| p.0);
+            let length: f64 = points.windows(2).map(|w| ((w[1].0 - w[0].0) as f64).hypot((w[1].1 - w[0].1) as f64)).sum();
+            let glide_ms = (length * style.ms_per_px).clamp(style.min_ms, style.max_ms);
+            let steps = (length / 8.0).ceil().max(1.0);
+            let pen_style = pen::PenStyle { step_px: 8.0, step_ms: ((glide_ms / steps) as u64).max(2), settle_ms: style.hold_ms, ..pen::PenStyle::default() };
+            let cancel = self.cancel.clone();
+            match pen::stroke(pen_target, &points, pen_style, &cancel, &mut |p, _| foxy_hands::ghost::follow(p.0, p.1)) {
+                Ok(r) => {
+                    std::thread::sleep(Duration::from_millis(60));
+                    pixels.1 = foxy_eyes::capture_pixels(area).ok().map(|p| p.0);
+                    pen_drag = Some(r);
+                }
+                Err(e) if e.downcast_ref::<foxy_hands::Cancelled>().is_some() => return Err(e),
+                Err(e) => self.host.debug(&format!("drag: the pen couldn't ({e:#}); borrowing the mouse")),
+            }
+            foxy_hands::ghost::release();
+        }
+        if pen_drag.is_some() {
+        } else if self.shared() {
             self.glide(Gesture::Drag, Route::Borrow, from)?;
             let pts = points.clone();
             let mods2 = mods.clone();
@@ -382,7 +425,12 @@ impl Run<'_> {
             _ => "pixels not compared".into(),
         };
         let seen = self.observe(&before, super::Path::Input);
-        Ok(format!("dragged {what} in {} ms ({moved}); {seen}", started.elapsed().as_millis()))
+        let how = match pen_drag {
+            Some(r) if r.promoted => " with Foxy's pen (the app moved your cursor along; it was put back)",
+            Some(_) => " with Foxy's own pen (your mouse untouched)",
+            None => "",
+        };
+        Ok(format!("dragged {what}{how} in {} ms ({moved}); {seen}", started.elapsed().as_millis()))
     }
 
     fn tool_hover(&mut self, a: &Value) -> Result<String> {
@@ -543,13 +591,20 @@ impl Run<'_> {
     }
 
     fn tool_draw(&mut self, a: &Value) -> Result<String> {
-        let mode = a["mode"].as_str().unwrap_or("strokes").trim().to_lowercase();
+        if let Some(q) = a["find"].as_str() {
+            // A library lookup: nothing is drawn.
+            return Ok(paint::lookup(q));
+        }
+        let painting = a["scene"].as_str().is_some_and(|s| !s.trim().is_empty()) || (a["svg"].is_string() && a["commands"].is_null());
+        let default = if painting { "paint" } else { "strokes" };
+        let mode = a["mode"].as_str().filter(|m| !m.trim().is_empty()).unwrap_or(default).trim().to_lowercase();
         self.check(foxy_guard::classify_draw(&self.scene), "draw")?;
         match mode.as_str() {
             "overlay" | "guide" => self.draw_overlay(a),
             "image" | "paste" | "picture" => self.draw_picture(a),
-            "strokes" | "" => self.draw_strokes(a),
-            other => bail!("draw mode \"{other}\": use strokes, image or overlay"),
+            "paint" | "scene" => self.draw_paint(a),
+            "strokes" => self.draw_strokes(a),
+            other => bail!("draw mode \"{other}\": use paint (scene or svg), strokes, image or overlay"),
         }
     }
 
@@ -633,6 +688,97 @@ impl Run<'_> {
         self.eyes.invoke(&e).ok().map(|_| format!("tool {}", label(&e)))
     }
 
+    /// Finds the canvas and plans a Foxy Ink drawing into it (needs the canvas visible).
+    fn ink_prepare(&mut self, play: &mut Playback, drawing: &Drawing, speed: Speed, named: Option<Rect>) -> Result<()> {
+        std::thread::sleep(Duration::from_millis(60));
+        let canvas = self.find_canvas(named);
+        let fit = Fit::new(drawing.view, (canvas.x as f64, canvas.y as f64, canvas.w as f64, canvas.h as f64), (canvas.w.min(canvas.h) as f64 * 0.04).max(12.0));
+        let from = foxy_core::ghost::target().map_or((canvas.x as f64, canvas.y as f64), |p| (p.0 as f64, p.1 as f64));
+        play.ops = drawing.plan(fit, 0.6, 400.0, from)?;
+        let strokes: Vec<Vec<Pt>> = play.ops.iter().filter_map(|o| if let Op::Stroke(s) = o { Some(s.clone()) } else { None }).collect();
+        let ms = speed.estimate_ms(&strokes);
+        if ms > 90_000 {
+            bail!("this drawing would take about {} s; simplify it (fewer, longer strokes) or use mode image", ms / 1000);
+        }
+        play.before = foxy_eyes::capture_pixels(canvas).ok().map(|p| p.0);
+        play.canvas = Some(canvas);
+        if !play.ops.iter().any(|o| matches!(o, Op::Pen(p) if p.tool.is_some())) {
+            play.notes.extend(self.default_tool());
+        }
+        Ok(())
+    }
+
+    /// Plays a planned Foxy Ink drawing with Foxy's own pen, leaving the user's mouse alone, as far as the pen can
+    /// reach (another window over the canvas, or a Windows without pen injection, stops it; the borrowed mouse
+    /// plays the rest).
+    fn ink_with_pen(&mut self, play: &mut Playback, speed: Speed) -> Result<()> {
+        let window = self.desk.as_ref().and_then(|d| d.work()).unwrap_or_else(|| self.eyes.window());
+        let cancel = self.cancel.clone();
+        let style = pen::PenStyle { step_ms: speed.step_ms.max(2), step_px: speed.step_px.max(2.0), settle_ms: speed.settle_ms.max(6), ..pen::PenStyle::default() };
+        // The first long stroke proves the pen paints here: a web page that lets the browser pan with a pen
+        // (no `touch-action: none`) cancels the stroke after a few moves.
+        let mut proven = false;
+        while play.next < play.ops.len() {
+            match play.ops[play.next].clone() {
+                Op::Pen(p) => {
+                    if p.tool.is_some() {
+                        play.tool = p.tool.clone();
+                    }
+                    let notes = self.apply_pen(&p);
+                    play.notes.extend(notes);
+                }
+                Op::Stroke(s) => {
+                    let pts = ink::pixels(&s);
+                    let length: f64 = pts.windows(2).map(|w| ((w[1].0 - w[0].0) as f64).hypot((w[1].1 - w[0].1) as f64)).sum();
+                    let probe = (!proven && length >= 80.0).then(|| bounds(&pts).inflate(6));
+                    let before = probe.and_then(|r| foxy_eyes::capture_pixels(r).ok());
+                    match pen::stroke(window, &pts, style, &cancel, &mut |p, _| foxy_hands::ghost::follow(p.0, p.1)) {
+                        Ok(r) => {
+                            play.promoted |= r.promoted;
+                            if let (Some(area), Some((b, _))) = (probe, before) {
+                                std::thread::sleep(Duration::from_millis(80));
+                                let n = foxy_eyes::capture_pixels(area).map_or(0, |(a, _)| ink::changed(&b, &a, area.w as usize, area.h as usize, 24).count());
+                                if (n as f64) < length * 0.4 {
+                                    self.host.debug(&format!("draw: the pen's first long stroke left {n} pixels for {length:.0} px of path; the real mouse plays the rest"));
+                                    // A browser still finishing the pan it started swallows the next mouse strokes.
+                                    std::thread::sleep(Duration::from_millis(600));
+                                    return Ok(());
+                                }
+                                proven = true;
+                            }
+                            play.pen += 1;
+                        }
+                        Err(e) if e.downcast_ref::<foxy_hands::Cancelled>().is_some() => return Err(e),
+                        Err(e) => {
+                            self.host.debug(&format!("draw: the pen stopped ({e:#}); the real mouse plays the rest"));
+                            return Ok(());
+                        }
+                    }
+                }
+                Op::Fill(at) => {
+                    let (x, y) = (at.0.round() as i32, at.1.round() as i32);
+                    if pen::top_window_at(x, y) != window {
+                        return Ok(());
+                    }
+                    let bucket = Pen { tool: Some("fill".into()), ..Pen::default() };
+                    let notes = self.apply_pen(&bucket);
+                    play.notes.extend(notes);
+                    foxy_hands::ghost::follow(x, y);
+                    foxy_hands::ghost::tap();
+                    if pen::tap(window, x, y, &cancel).is_err() {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(80));
+                    let back = Pen { tool: Some(play.tool.clone().unwrap_or_else(|| "brush".into())), ..Pen::default() };
+                    let notes = self.apply_pen(&back);
+                    play.notes.extend(notes);
+                }
+            }
+            play.next += 1;
+        }
+        Ok(())
+    }
+
     fn draw_strokes(&mut self, a: &Value) -> Result<String> {
         let drawing = Drawing::parse(a["commands"].as_str().ok_or_else(|| anyhow!("draw needs commands (Foxy Ink)"))?)?;
         let speed = Speed::named(a["speed"].as_str().unwrap_or(""));
@@ -642,25 +788,25 @@ impl Run<'_> {
         let started = Instant::now();
         let mut play = Playback::default();
         let shared = self.shared();
+        // Foxy's own pen first: the user keeps the mouse. What it can't reach, the borrowed mouse plays below.
+        let mut pen_done = false;
+        if shared && pen::available() && std::env::var_os("FOXY_NO_PEN").is_none() {
+            let r = self.ink_prepare(&mut play, &drawing, speed, named).and_then(|_| self.ink_with_pen(&mut play, speed));
+            if let Err(e) = r {
+                foxy_hands::ghost::release();
+                return Err(e);
+            }
+            if play.canvas.is_some() && play.next >= play.ops.len() {
+                std::thread::sleep(Duration::from_millis(120));
+                play.after = play.canvas.and_then(|c| foxy_eyes::capture_pixels(c).ok().map(|p| p.0));
+                pen_done = true;
+            }
+        }
         // Everything that needs the canvas visible happens inside the borrow: find it, capture it, draw, capture
         // again. Interrupted, the next try resumes at the next stroke.
         let mut body = |run: &mut Run, flag: &AtomicBool| -> Result<()> {
             if play.canvas.is_none() {
-                std::thread::sleep(Duration::from_millis(60));
-                let canvas = run.find_canvas(named);
-                let fit = Fit::new(drawing.view, (canvas.x as f64, canvas.y as f64, canvas.w as f64, canvas.h as f64), (canvas.w.min(canvas.h) as f64 * 0.04).max(12.0));
-                let from = foxy_core::ghost::target().map_or((canvas.x as f64, canvas.y as f64), |p| (p.0 as f64, p.1 as f64));
-                play.ops = drawing.plan(fit, 0.6, 400.0, from)?;
-                let strokes: Vec<Vec<Pt>> = play.ops.iter().filter_map(|o| if let Op::Stroke(s) = o { Some(s.clone()) } else { None }).collect();
-                let ms = speed.estimate_ms(&strokes);
-                if ms > 90_000 {
-                    bail!("this drawing would take about {} s; simplify it (fewer, longer strokes) or use mode image", ms / 1000);
-                }
-                play.before = foxy_eyes::capture_pixels(canvas).ok().map(|p| p.0);
-                play.canvas = Some(canvas);
-                if !play.ops.iter().any(|o| matches!(o, Op::Pen(p) if p.tool.is_some())) {
-                    play.notes.extend(run.default_tool());
-                }
+                run.ink_prepare(&mut play, &drawing, speed, named)?;
             }
             while play.next < play.ops.len() {
                 match play.ops[play.next].clone() {
@@ -706,7 +852,7 @@ impl Run<'_> {
             if let Some(c) = named {
                 self.glide(Gesture::Draw, Route::Borrow, c.center())?;
             }
-            let r = self.borrowed(true, "draw", true, &mut body);
+            let r = if pen_done { Ok(()) } else { self.borrowed(true, "draw", true, &mut body).map(|_| ()) };
             foxy_hands::ghost::release();
             r?;
         } else {
@@ -731,8 +877,13 @@ impl Run<'_> {
         let mut seen = std::collections::HashSet::new();
         play.notes.retain(|n| seen.insert(n.clone()));
         let notes = if play.notes.is_empty() { String::new() } else { format!(" [{}]", play.notes.join("; ")) };
+        let how = match (play.pen, strokes.len()) {
+            (0, _) => "with the real mouse".to_string(),
+            (p, n) if p >= n => "with Foxy's own pen (your mouse stayed free)".to_string(),
+            (p, n) => format!("{p} with Foxy's own pen, {} with the real mouse", n - p),
+        };
         Ok(format!(
-            "drew {} strokes{} on the canvas at {},{} {}x{} in {:.1} s with the real mouse{notes}; {check}",
+            "drew {} strokes{} on the canvas at {},{} {}x{} in {:.1} s {how}{notes}; {check}",
             strokes.len(),
             if fills > 0 { format!(" and {fills} fills") } else { String::new() },
             canvas.x,

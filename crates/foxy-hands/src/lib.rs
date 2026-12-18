@@ -10,11 +10,14 @@
 //!
 //! Coordinates are physical pixels on the virtual desktop (the app is per-monitor DPI aware v2).
 
+pub mod art;
 pub mod borrow;
 pub mod clipboard;
 mod focus;
 pub mod ghost;
 pub mod ink;
+pub mod paint;
+pub mod pen;
 mod input;
 mod keys;
 mod launch;
