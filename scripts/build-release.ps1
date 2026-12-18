@@ -144,6 +144,10 @@ try {
     Write-Host "  $portable"
 
     $outputs = @($portable)
+    # The one-line installer (irm .../releases/latest/download/install.ps1 | iex) ships next to the exes.
+    $installer = Join-Path $Dist 'install.ps1'
+    Copy-Item -LiteralPath (Join-Path $Root 'scripts\install.ps1') -Destination $installer -Force
+    Write-Host "  $installer"
     if ($NoInstaller) {
         Write-Step 'Installer skipped (-NoInstaller)'
     } else {

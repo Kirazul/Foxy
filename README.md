@@ -42,7 +42,19 @@ click. Foxy is built the other way round:
 
 ## Quick start
 
-1. Run `Foxy-<version>-setup.exe` (installs for you only, no admin) or the portable `Foxy-<version>-portable.exe`.
+**One line** in PowerShell (Windows 10 1809+ or 11, 64-bit). It downloads the latest release, checks its SHA-256
+against the release's `SHA256SUMS.txt`, installs for you only (no admin) and starts Foxy:
+
+```powershell
+irm https://github.com/Kirazul/Foxy/releases/latest/download/install.ps1 | iex
+```
+
+From cmd or any other shell: `powershell -ExecutionPolicy Bypass -c "irm https://github.com/Kirazul/Foxy/releases/latest/download/install.ps1 | iex"`.
+Set `$env:FOXY_PORTABLE='1'` first for the portable exe only, `$env:FOXY_UNINSTALL='1'` to remove Foxy (your
+settings and keys stay). The same line updates an installed Foxy. Read the script first if you like:
+[`scripts/install.ps1`](scripts/install.ps1).
+
+1. Or download `Foxy-<version>-setup.exe` (installs for you only, no admin) or the portable `Foxy-<version>-portable.exe` from the [releases page](https://github.com/Kirazul/Foxy/releases/latest).
 2. The first time, Foxy asks your name and how he should think: pick a provider and either sign in with your
    browser (OpenRouter), press **Get a key** (the provider's key page opens; copy the key there and Foxy fills it
    in by himself), use Ollama / LM Studio on this PC, or enter any OpenAI-compatible URL. You can skip this and do
