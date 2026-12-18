@@ -18,7 +18,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationRangeValuePattern, IUIAutomationScrollItemPattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
     ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement, TextPatternRangeEndpoint_End,
-    TextPatternRangeEndpoint_Start, ToggleState_Off, ToggleState_On, TreeScope_Subtree,
+    TextPatternRangeEndpoint_Start, ToggleState_Off, ToggleState_On, TreeScope_Children, TreeScope_Descendants, TreeScope_Subtree,
     UIA_IsScrollPatternAvailablePropertyId, UIA_LegacyIAccessiblePatternId, UIA_ScrollPatternId,
     UIA_ScrollVerticallyScrollablePropertyId,
     UIA_AriaRolePropertyId, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
@@ -328,6 +328,41 @@ impl Eyes {
             }
         }
         bail!("element #{} has no value that can be set", e.id)
+    }
+
+    /// Sets the text of the first field with AutomationId `field_id` in `window` and presses the button with
+    /// AutomationId `confirm_id` beside it (a child of the field's nearest ancestor that has one), without reading
+    /// the rest of the tree: for dialogs whose whole tree is too slow to read (Paint's Edit colours dialog, a WinUI
+    /// colour picker, times out). Fails when the field isn't there (yet). Returns the field's value as set.
+    pub fn set_field_and_confirm(&self, window: isize, field_id: &str, value: &str, confirm_id: &str) -> Result<String> {
+        // SAFETY: plain COM calls on live interfaces; VARIANTs are cleared after use.
+        unsafe {
+            let root = self.automation.ElementFromHandle(hwnd(window))?;
+            let by_id = |id: &str| -> Result<windows::Win32::UI::Accessibility::IUIAutomationCondition> {
+                let mut v = VARIANT::from(BSTR::from(id));
+                let c = self.automation.CreatePropertyCondition(UIA_AutomationIdPropertyId, &v);
+                clear(&mut v);
+                Ok(c?)
+            };
+            let field = root.FindFirst(TreeScope_Descendants, &by_id(field_id)?).map_err(|_| anyhow!("no field {field_id} in the window"))?;
+            let pattern = field
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .map_err(|_| anyhow!("field {field_id} takes no value"))?;
+            pattern.SetValue(&BSTR::from(value)).map_err(|e| anyhow!("field {field_id} refused \"{value}\": {}", e.message()))?;
+            let set = String::from_utf16_lossy(&pattern.CurrentValue()?);
+            let walker = self.automation.ControlViewWalker()?;
+            let confirm = by_id(confirm_id)?;
+            let mut at = field;
+            for _ in 0..8 {
+                let Ok(parent) = walker.GetParentElement(&at) else { break };
+                if let Ok(button) = parent.FindFirst(TreeScope_Children, &confirm) {
+                    button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke()?;
+                    return Ok(set);
+                }
+                at = parent;
+            }
+            bail!("no {confirm_id} button next to field {field_id}")
+        }
     }
 
     /// The current level of a slider or progress bar, read live.

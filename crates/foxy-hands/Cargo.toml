@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 foxy-core.workspace = true
 anyhow = "1.0.105"
+# The bundled art library (crates/foxy-hands/assets/art.pack) is zlib-compressed; already in the build through PNG.
+miniz_oxide = "0.8.9"
 # SVG pictures pasted as images (pure Rust; no text shaping, no system fonts): about +1.0 MB on the release exe.
 resvg = { version = "0.51.0", default-features = false }
 windows = { version = "0.101.0", features = [
@@ -22,8 +24,10 @@ windows = { version = "0.101.0", features = [
     "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Controls",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Pointer",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

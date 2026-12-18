@@ -21,7 +21,17 @@ pub struct Picture {
 /// Renders `svg` so it fits in `max_w` x `max_h` pixels (its own size when both are 0), keeping its aspect.
 /// Text in the SVG is not drawn (no fonts are bundled): use paths for lettering.
 pub fn render_svg(svg: &str, max_w: u32, max_h: u32) -> Result<Picture> {
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).map_err(|e| anyhow!("the SVG is not valid: {e}"))?;
+    render_svg_with(svg, max_w, max_h, false)
+}
+
+/// [`render_svg`], with `crisp` edges (no anti-aliasing: every pixel takes one shape's colour, as a paint app's
+/// pencil and bucket leave it).
+pub fn render_svg_with(svg: &str, max_w: u32, max_h: u32, crisp: bool) -> Result<Picture> {
+    let mut opts = usvg::Options::default();
+    if crisp {
+        opts.shape_rendering = usvg::ShapeRendering::CrispEdges;
+    }
+    let tree = usvg::Tree::from_str(svg, &opts, &usvg::Resolvers::default()).map_err(|e| anyhow!("the SVG is not valid: {e}"))?;
     let size = tree.size();
     let (sw, sh) = (size.width() as f64, size.height() as f64);
     if !(sw > 0.0 && sh > 0.0) {

@@ -71,18 +71,23 @@ fn pc_schema() -> Value {
             "speed": { "type": "string", "enum": ["fast", "normal", "slow"], "description": "fast for game pieces and sliders, slow for drag-and-drop between apps" },
             "hold_ms": { "type": "integer", "description": "hold still after pressing (long-press drags)" }
         }), &["from", "to"]),
-        tool("draw", "Draw in a canvas app (Paint, a whiteboard, a web canvas) with real mouse strokes, written in \
-            Foxy Ink. Coordinates are a 1000x1000 design space (\"view W H\" changes it) fitted into the canvas, which \
-            Foxy finds himself (or canvas: id or [x, y, w, h] in coords). One command per line: \
-            \"pen [pencil|brush|fill|eraser] [colour name or #rrggbb] [size]\", SVG path data \"M x y L x y C … Q … A … Z\" \
-            (lower case = relative), \"line x1 y1 x2 y2\", \"polyline x y x y …\", \"polygon x y …\", \"rect x y w h\", \
-            \"circle cx cy r\", \"ellipse cx cy rx ry\", \"arc cx cy r start end\" (degrees, clockwise from 3 o'clock), \
-            \"dot x y\", \"fill x y [colour]\" (bucket fill inside a closed shape). The result compares the canvas \
-            with the drawing (verified with recall/precision). mode image pastes a finished picture from svg instead \
-            (fast, exact); mode overlay only shows the strokes on Foxy's overlay.", json!({
+        tool("draw", "Paint a picture in a canvas app (Paint, a web canvas) in ONE call: give scene, and Foxy lays it \
+            out from his library of ~500 flat illustrations and paints it in full colour with exact colours, outlines \
+            and fills, then checks the canvas and fixes it. Scene lines (; or newline): \"sky day|sunset|dawn|night|cloudy|storm|space\", \
+            \"ground grass|garden|field|road|beach|sea|lake|snow|sand|city|dirt|floor|none\", then things by name in \
+            any language (\"house\", \"2 trees\", \"car red\", \"chat\", \"Katze\"), optional \"at X Y\" (bottom-centre, % of \
+            the canvas) and \"size S\" (% of the height), \"flip\"; styles \"vivid\", \"pastel\", \"shiny\"; own shapes \
+            \"circle x y r #hex\", \"rect x y w h #hex\". To change the last painting start with \"edit\" and give only \
+            the changes: \"edit; vivid; tree; remove cat; sky sunset\". svg: an own short SVG to paint instead (or with \
+            the scene). find: look names up in the library (\"find\": \"giraffe, castle\" or \"all\") without drawing. \
+            commands: Foxy Ink line strokes in a 1000x1000 space (\"pen pencil #hex 3\", \"line x1 y1 x2 y2\", \
+            \"circle cx cy r\", \"rect x y w h\", SVG path data, \"fill x y\") for line art only. mode image pastes svg \
+            as a picture; mode overlay shows strokes on Foxy's overlay only.", json!({
+            "scene": { "type": "string" },
+            "svg": { "type": "string" },
+            "find": { "type": "string" },
             "commands": { "type": "string" },
-            "mode": { "type": "string", "enum": ["strokes", "image", "overlay"] },
-            "svg": { "type": "string", "description": "mode image: a complete <svg> document" },
+            "mode": { "type": "string", "enum": ["paint", "strokes", "image", "overlay"] },
             "canvas": { "description": "element id or [x, y, w, h]" },
             "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
             "speed": { "type": "string", "enum": ["fast", "normal", "slow"] }

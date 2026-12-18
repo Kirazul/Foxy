@@ -103,6 +103,51 @@ pub fn stroke(
     Ok(())
 }
 
+/// Draws one pixel-exact stroke through every point of `points` (screen pixels, joined by straight lines by the
+/// app): press at the first, then the moves `batch` at a time in one `SendInput` each, `gap_ms` apart, release.
+/// For paint apps that join every mouse event (Paint), where a dense path must not be thinned out.
+pub fn stroke_points(
+    points: &[(i32, i32)],
+    batch: usize,
+    gap_ms: u64,
+    cancel: &AtomicBool,
+    trace: &mut dyn FnMut((i32, i32), bool),
+) -> Result<()> {
+    let Some(&first) = points.first() else { return Ok(()) };
+    let vs = virtual_screen();
+    let _timer = FineTimer::new();
+    check(cancel)?;
+    move_abs(first.0, first.1, vs)?;
+    trace(first, false);
+    pause(4, cancel)?;
+    holding(Button::Left, &[], cancel, || {
+        pause(6, cancel)?;
+        let start = Instant::now();
+        for (i, chunk) in points[1..].chunks(batch.max(1)).enumerate() {
+            until(start + Duration::from_millis(gap_ms * i as u64), cancel)?;
+            let moves: Vec<_> = chunk
+                .iter()
+                .map(|&(x, y)| {
+                    let (nx, ny) = crate::input::normalize(x, y, vs);
+                    mouse(windows::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_MOVE | windows::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_ABSOLUTE | windows::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_VIRTUALDESK, nx, ny, 0)
+                })
+                .collect();
+            send(&moves)?;
+            if let Some(&last) = chunk.last() {
+                trace(last, true);
+            }
+        }
+        if points.len() == 1 {
+            move_abs(first.0 + 1, first.1, vs)?;
+            std::thread::sleep(Duration::from_millis(2));
+            move_abs(first.0, first.1, vs)?;
+        }
+        pause(6, cancel)
+    })?;
+    trace(*points.last().expect("not empty"), false);
+    Ok(())
+}
+
 /// How a drag moves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DragStyle {

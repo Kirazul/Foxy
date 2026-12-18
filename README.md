@@ -34,11 +34,18 @@ click. Foxy is built the other way round:
   hover or wheel at a point), glides to the target with a ripple on every click and a name tag saying what he is
   doing, then fades out; typing, keys and UI Automation never bring it out. Foxy himself peeks in from the nearest screen edge (small,
   medium or large) and answers in his speech bubble. He is hidden from screenshots, so the model never sees him.
-- **Draws and drags like a person.** Foxy Ink turns a small vector program (SVG paths, lines, rects, circles,
-  arcs, fills, per-stroke pen) into real strokes in Paint, whiteboards or web canvases: he finds the canvas,
-  fits the drawing, orders strokes for the least travel, then compares the canvas with what he meant (recall /
-  precision / IoU). A finished SVG can be pasted as a picture instead. Real drags (sliders, files, chess pieces,
-  selections) move smoothly with every intermediate mouse move, and a drag stopped midway puts the item back.
+- **Paints and drags like a person.** Ask for a picture and the model writes one short scene
+  (`sky day; ground grass; house; tree; sun; 2 clouds`): Foxy lays it out from a built-in library of 513 flat
+  pictures (Fluent Emoji Flat, names in English, French, German, Spanish and Arabic; `draw find` looks one up),
+  then paints it in Paint with the real tools: exact colours through Paint's colour dialog, outlines with the
+  pencil, then the bucket, back to front. He compares the canvas with the target, corrects what's off (at most
+  2 passes, no model call) and reports the similarity. "Make it more colourful" or "add a dog" edits the
+  remembered scene (`edit; vivid`, `edit; dog`) and repaints only what changed. A short SVG covers what the
+  library lacks. Foxy Ink still turns a small vector program (SVG paths, lines, rects, circles, arcs, fills,
+  per-stroke pen) into strokes in whiteboards or web canvases, drawn with Foxy's own synthetic pen so your mouse
+  stays yours (the borrowed mouse is the fallback, and for Paint's pixel-exact outlines). A finished SVG can be
+  pasted as a picture instead. Real drags (sliders, files, chess pieces, selections) move smoothly with every
+  intermediate move, by pen first, and a drag stopped midway puts the item back.
   "How do I…" questions get Guide marks (point, circle, arrow, highlight) on his overlay, without clicking.
 - **Knows common apps.** Built-in tips for 32 apps and 27 web sites (browsers, Explorer, Office, Settings, Teams,
   Spotify, VS Code, Photoshop, Gmail, YouTube…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
@@ -251,7 +258,7 @@ sequenceDiagram
 |---|---|
 | `foxy-core` | Shared types: scene, elements, risk, poses, model config; the interface text in 17 languages (`i18n`) |
 | `foxy-eyes` | One cached UI Automation query per look; Chromium/Electron accessibility nudge; screenshots with the cursor drawn in; Windows OCR |
-| `foxy-hands` | Tagged `SendInput`: Bézier mouse paths with Fitts timing, paced Unicode typing, shortcuts, app launching; messages to background windows; short borrows of the real input |
+| `foxy-hands` | Tagged `SendInput`: Bézier mouse paths with Fitts timing, paced Unicode typing, shortcuts, app launching; messages to background windows; short borrows of the real input; a synthetic pen; the picture library, scene layout and the paint planner |
 | `foxy-guard` | Risk classes Safe / Notice / Approve / Blocked; low-level hooks for your clicks and a real Esc (Foxy's tagged input never counts) and borrow hold-backs |
 | `foxy-brain` | Claude Messages and OpenAI-compatible clients with retries; the agent loop: last two screens, parallel tool calls, settle detection, repeat and no-effect guards; per-app knowledge; screenshot fallback |
 | `foxy-face` | Layered click-through edge lanes, 17 poses, animations, speech bubble, approval card, quick bar and chat, settings, first-run welcome, tray, overlay cursor |
@@ -368,4 +375,4 @@ settings dark` (or `light`, or with a base URL such as `https://openrouter.ai/ap
 
 ## License
 
-[Apache-2.0](LICENSE).
+[Apache-2.0](LICENSE). The built-in pictures are Fluent Emoji (MIT) with Unicode CLDR names; see [ART-NOTICE.txt](crates/foxy-hands/assets/ART-NOTICE.txt).

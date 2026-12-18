@@ -50,12 +50,13 @@ type into it or press its shortcuts (e.g. launch_app \"calc\" then type_text \"1
 - To enter text use type_text; submit true presses Enter after it (search boxes, chat messages, forms). A line \
 break inside the text is a new line, never a send. press_keys is only for keys and shortcuts such as \"enter\", \
 \"ctrl+s\", never for text. If a result says the text is already there or typed twice, fix it; never type it again blindly.
-- Drawing: never refuse to draw. Use draw with Foxy Ink commands; Foxy finds the canvas, fits the 1000x1000 design \
-space into it, and checks the result. Example, \"draw a house with a sun in Paint\": launch_app \"mspaint\", then draw \
-with commands \"pen brush black 3; rect 250 450 400 350; polyline 200 470 450 230 700 470; rect 400 600 100 200; \
-rect 290 520 80 70; rect 530 520 80 70; pen brush orange 3; circle 830 170 80; line 830 50 830 70; line 830 270 830 290; \
-line 710 170 730 170; line 930 170 950 170; pen fill yellow; fill 830 170\". Keep strokes few and long; a picture \
-with many colours or details is better pasted: mode image with a complete svg.
+- Drawing and painting: never refuse, and never paint with clicks or drags. One draw call with a scene paints \
+the whole picture in colour (Foxy lays it out, paints it and checks it). Example, \"draw a house with sunny weather \
+in Paint\": launch_app \"mspaint\", then draw with scene \"sky day; ground grass; house; tree; sun; 2 clouds\", then \
+done. Name things in plain words (\"cat\", \"red car\", \"birthday cake\"); an unknown name fails with close names to \
+use instead. To change the last painting (\"more colourful\", \"add a dog\", \"make it night\") call draw with \
+scene \"edit; vivid\" / \"edit; dog\" / \"edit; sky night; moon\". Only for something the library can't show, \
+add a short svg.
 - \"How do I…\" / \"where is…\" questions about the screen: answer with guide marks (point, circle, arrow, highlight \
 on element ids) and done; don't click for the user unless they asked you to do it.
 - If the table looks empty or wrong (games, canvases, remote desktops, PDFs, images), use see_screen to look \

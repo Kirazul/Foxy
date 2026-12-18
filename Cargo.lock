@@ -535,6 +535,7 @@ dependencies = [
  "foxy-core",
  "foxy-eyes",
  "foxy-guard",
+ "miniz_oxide 0.8.9",
  "resvg",
  "windows",
 ]
