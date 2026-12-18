@@ -15,6 +15,56 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::win::virtual_screen;
 
+/// The window Foxy works in (0: none). Screenshots, OCR and pixel checks of an area inside it show that window
+/// itself, even while another window covers it (with the shared cursor Foxy often works behind the user's
+/// window): the screen pixels there would be the other window's.
+static CAPTURE_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub fn set_capture_window(hwnd: isize) {
+    CAPTURE_WINDOW.store(hwnd, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// True when another window covers part of `rect` inside window `h` (sampled at nine points).
+fn covered(h: windows::Win32::Foundation::HWND, rect: Rect) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+    [0.15, 0.5, 0.85].iter().flat_map(|fx| [0.15, 0.5, 0.85].map(|fy| (*fx, fy))).any(|(fx, fy)| {
+        let p = POINT { x: rect.x + (rect.w as f64 * fx) as i32, y: rect.y + (rect.h as f64 * fy) as i32 };
+        // SAFETY: plain hit-test calls on a point; no pointers kept.
+        let root = unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) };
+        root != h
+    })
+}
+
+/// Draws window `h` (as the window itself renders it, also when covered) into `into`, which shows the screen
+/// area `rect`. False when the window can't be drawn that way (then the screen is used).
+///
+/// # Safety
+/// `screen` must be a valid screen DC and `into` a memory DC holding a `rect.w` x `rect.h` bitmap.
+unsafe fn print_window(screen: HDC, into: HDC, h: windows::Win32::Foundation::HWND, rect: Rect) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    // SAFETY: as documented above; the bitmap is released by its guard.
+    unsafe {
+        let mut win = RECT::default();
+        if GetWindowRect(h, &mut win).is_err() {
+            return false;
+        }
+        let (ww, wh) = (win.right - win.left, win.bottom - win.top);
+        let inside = rect.x >= win.left && rect.y >= win.top && rect.x + rect.w <= win.right && rect.y + rect.h <= win.bottom;
+        if !inside || ww <= 0 || wh <= 0 {
+            return false;
+        }
+        let Ok(whole) = MemBitmap::new(screen, ww, wh) else { return false };
+        // PW_RENDERFULLCONTENT (2): also windows drawn by DirectX / the compositor (browsers, modern apps).
+        if !PrintWindow(h, whole.dc.0, PRINT_WINDOW_FLAGS(2)).as_bool() {
+            return false;
+        }
+        BitBlt(into, 0, 0, rect.w, rect.h, Some(whole.dc.0), rect.x - win.left, rect.y - win.top, SRCCOPY).is_ok()
+    }
+}
+
 /// Captures a region (default: the whole virtual screen) with the mouse cursor drawn in, downscaled so the
 /// longest side is at most `max_side` (0 = no limit), as PNG. Returns the PNG bytes and the captured rectangle
 /// in screen coordinates (the requested region clipped to the virtual screen).
@@ -57,6 +107,27 @@ pub(crate) fn fit(w: i32, h: i32, max_side: u32) -> (i32, i32) {
     (((w as f64 * s).round() as i32).max(1), ((h as f64 * s).round() as i32).max(1))
 }
 
+/// A small grey picture of `rect` (96 x 60), to tell whether anything changed there, canvases and games
+/// included (the element tree can't see inside them). Compare two with [`pixels_changed`].
+pub fn thumbnail(rect: Rect) -> Result<Vec<u8>> {
+    let rect = clip_to_screen(Some(rect))?;
+    let bgra = capture_bgra(rect, THUMB_W, THUMB_H, false)?;
+    Ok(bgra.as_chunks::<4>().0.iter().map(|p| ((u32::from(p[0]) * 29 + u32::from(p[1]) * 150 + u32::from(p[2]) * 77) >> 8) as u8).collect())
+}
+
+const THUMB_W: i32 = 96;
+const THUMB_H: i32 = 60;
+
+/// True when two thumbnails differ by more than noise: at least 0.4% of the pixels (~23) changed by more than 24
+/// grey levels (a cursor blink or antialiasing shimmer stays under that).
+pub fn pixels_changed(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    let moved = a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 24).count();
+    moved * 250 > a.len()
+}
+
 /// Captures `rect` from the screen, scaled to `out_w` x `out_h`, as top-down BGRA with opaque alpha.
 pub(crate) fn capture_bgra(rect: Rect, out_w: i32, out_h: i32, with_cursor: bool) -> Result<Vec<u8>> {
     // Foxy's own windows are hidden from this capture only (the user's screenshots still show them).
@@ -69,9 +140,13 @@ pub(crate) fn capture_bgra(rect: Rect, out_w: i32, out_h: i32, with_cursor: bool
             bail!("could not open the screen for capture");
         }
         let full = MemBitmap::new(screen.0, rect.w, rect.h)?;
-        BitBlt(full.dc.0, 0, 0, rect.w, rect.h, Some(screen.0), rect.x, rect.y, SRCCOPY)
-            .context("screen capture (BitBlt) failed")?;
-        if with_cursor {
+        let target = windows::Win32::Foundation::HWND(CAPTURE_WINDOW.load(std::sync::atomic::Ordering::SeqCst) as *mut c_void);
+        let printed = !target.is_invalid() && covered(target, rect) && print_window(screen.0, full.dc.0, target, rect);
+        if !printed {
+            BitBlt(full.dc.0, 0, 0, rect.w, rect.h, Some(screen.0), rect.x, rect.y, SRCCOPY)
+                .context("screen capture (BitBlt) failed")?;
+        }
+        if with_cursor && !printed {
             draw_cursor(full.dc.0, rect);
         }
         let last = if (out_w, out_h) == (rect.w, rect.h) {
@@ -263,5 +338,26 @@ mod tests {
         let (png, rect) = screenshot_png(Some(Rect::new(0, 0, 64, 48)), 32).unwrap();
         assert_eq!(&png[1..4], b"PNG");
         assert!(rect.w > 0 && rect.h > 0);
+    }
+}
+
+#[cfg(test)]
+mod change_tests {
+    use super::pixels_changed;
+
+    #[test]
+    fn noise_is_not_a_change_but_a_moved_piece_is() {
+        let a = vec![100u8; 96 * 60];
+        let mut shimmer = a.clone();
+        for p in shimmer.iter_mut().step_by(7) {
+            *p = 110; // antialiasing, a cursor blink: small differences
+        }
+        assert!(!pixels_changed(&a, &shimmer));
+        let mut moved = a.clone();
+        for p in &mut moved[1000..1040] {
+            *p = 20; // a chess piece left its square: a small area, a big difference
+        }
+        assert!(pixels_changed(&a, &moved));
+        assert!(pixels_changed(&a, &a[..10]));
     }
 }

@@ -353,11 +353,14 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     let tool_schema = tools::schema();
     let screen_first = sure(router::Route::Screen, 0.6) || sure(router::Route::Visual, 0.6);
     let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language, detected, screen_first)];
+    // The screen as last read, before OCR lines were added to it: what "did anything change" compares against.
+    let mut plain: Option<u64> = None;
     if screen_first && run.look().is_ok() {
         run.fresh = false;
         if decision.route == router::Route::Visual {
             run.want_shot = true;
         }
+        plain = Some(run.scene.fingerprint());
         run.add_ocr();
         messages.push(screen_message(&run.scene, None));
         messages.extend(run.shot_message(auto_shots));
@@ -403,7 +406,10 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         if let Some(d) = run.desk.as_mut() {
             d.start_round();
         }
-        let before = run.scene.fingerprint();
+        let before = plain.take().unwrap_or_else(|| run.scene.fingerprint());
+        // The pixels too: canvases, games and video have no elements to compare.
+        let rect = run.scene.window_rect;
+        let pixels_before = (!rect.is_empty()).then(|| foxy_eyes::thumbnail(rect).ok()).flatten();
         let window = window_key(&run.scene);
         let mut window_changed = false;
         // What the user said meanwhile: the rest of the batch is skipped and the model re-plans with it.
@@ -651,11 +657,13 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         crate::clocks::step(goal, step, decision.route.name(), &reply, &action_clocks, settle_ms as u64);
         host.debug(&format!("screen:\n{}", run.scene.to_text()));
         let acted = acting_round;
+        let pixels_moved = || pixels_before.as_ref().zip(foxy_eyes::thumbnail(rect).ok()).is_some_and(|(a, b)| foxy_eyes::pixels_changed(a, &b));
+        let same = acted && run.scene.fingerprint() == before && !pixels_moved();
         if acted {
-            unchanged_steps = if run.scene.fingerprint() == before { unchanged_steps + 1 } else { 0 };
+            unchanged_steps = if same { unchanged_steps + 1 } else { 0 };
         }
         if let Some(d) = run.desk.as_mut()
-            && d.end_round(acted && run.scene.fingerprint() == before)
+            && d.end_round(same)
             && let Err(e) = run.look()
         {
             // A window Foxy's actions opened becomes the one he looks at.
@@ -679,6 +687,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
             note = Some(BUDGET);
         }
         messages.extend(app_tips(&run.scene, &mut tips_sent));
+        plain = Some(run.scene.fingerprint());
         run.add_ocr();
         messages.push(screen_message(&run.scene, note));
         messages.extend(run.shot_message(auto_shots));
@@ -1180,9 +1189,11 @@ impl Run<'_> {
             && let Ok(scene) = self.eyes.snapshot_window(w, &opts)
         {
             self.scene = scene;
+            foxy_eyes::set_capture_window(w);
             return Ok(());
         }
         self.scene = self.eyes.snapshot(&opts)?;
+        foxy_eyes::set_capture_window(self.eyes.window());
         self.shared_looked();
         Ok(())
     }

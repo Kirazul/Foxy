@@ -273,6 +273,12 @@ impl Run<'_> {
         foxy_hands::ghost::glide(p.0, p.1, &self.cancel)
     }
 
+    /// The glide starts, but the action doesn't wait for it: for actions that don't use the real pointer (UI
+    /// Automation, window messages), where it is only there to show where Foxy works.
+    fn glide_along(&self, p: (i32, i32)) {
+        let _ = foxy_core::ghost::glide_to(p);
+    }
+
     pub(super) fn marks(&self) -> Marks {
         let focus = self.scene.elements.iter().find(|e| e.focused).map(label);
         Marks { print: self.scene.fingerprint(), window: window_key(&self.scene), focus }
@@ -332,7 +338,11 @@ impl Run<'_> {
         let app = self.app();
         let route = click_route(el.as_ref(), button, count, !mods.is_empty(), &self.desk().memory, &app);
         if el.as_ref().is_some_and(|e| !e.hidden) {
-            self.glide(at)?;
+            if matches!(route, Route::Uia | Route::Message) {
+                self.glide_along(at);
+            } else {
+                self.glide(at)?;
+            }
         }
         let before = self.marks();
         if route == Route::Uia
@@ -379,7 +389,7 @@ impl Run<'_> {
         let given = el.is_some();
         let target = self.typing_target(el);
         if let Some(t) = target.as_ref().filter(|t| !t.hidden && !t.rect.is_empty()) {
-            self.glide(t.rect.center())?;
+            self.glide_along(t.rect.center());
         }
         let password = target.as_ref().is_some_and(|t| t.password);
         let count = text.chars().count();
@@ -516,7 +526,7 @@ impl Run<'_> {
 
     pub(super) fn shared_scroll(&mut self, el: Option<Element>, rect: Rect, amount: i32) -> Result<String> {
         let (x, y) = rect.center();
-        self.glide((x, y))?;
+        self.glide_along((x, y));
         match self.eyes.scroll(el.as_ref(), amount) {
             Ok((before, after)) if (after - before).abs() > 0.001 => {
                 return Ok(format!("scrolled {amount} through UI Automation (verified: the view moved from {before:.0}% to {after:.0}%)"));
