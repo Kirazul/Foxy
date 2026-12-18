@@ -477,6 +477,8 @@ thread_local! {
     static EDIT_COLORS: Cell<(u32, u32, isize)> = const { Cell::new((0xFAF9F5, 0x30302E, 0)) };
     static EDIT_PROC: Cell<isize> = const { Cell::new(0) };
     static CUE_MANUAL: Cell<bool> = const { Cell::new(false) };
+    /// While Foxy works, the empty input says what he is doing in full (the header has room for a few words).
+    static LIVE_CUE: RefCell<String> = const { RefCell::new(String::new()) };
     /// The cue's font and colour, readable while the state is borrowed (the EDIT paints at any time).
     static CUE_STYLE: Cell<(isize, u32)> = const { Cell::new((0, 0x8F8D86)) };
     /// Suggestion chip rects from the last paint (painting borrows the popup immutably).
@@ -2241,8 +2243,21 @@ impl Popup {
             let live = phase(self.task_status.as_ref().filter(|_| self.busy)).and_then(|(_, _, line)| line);
             let (kind, since) = self.phase_since;
             let secs = if self.busy && self.task_status.is_some() { since.elapsed().as_secs() } else { 0 };
-            let status = header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref()).map(|l| gentle_line(kind, secs, l));
-            self.line.set(status, kind);
+            let full = header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref()).map(|l| gentle_line(kind, secs, l));
+            // The model's thoughts change every moment: the header just says it thinks (with the time), and the
+            // empty input below shows the thought itself, across the whole width.
+            let short = full.as_ref().map(|l| if kind == "reasoning" && self.busy { i18n::t(Msg::StatusThinking).to_string() } else { l.clone() });
+            self.line.set(short, kind);
+            let cue = if self.busy && a != Activity::Waiting { full.unwrap_or_default() } else { String::new() };
+            if LIVE_CUE.with(|c| *c.borrow() != cue) {
+                LIVE_CUE.with(|c| *c.borrow_mut() = cue);
+                if CUE_MANUAL.with(Cell::get) {
+                    // SAFETY: repaint our own input (it draws the cue).
+                    unsafe {
+                        let _ = InvalidateRect(Some(self.edit), None, true);
+                    }
+                }
+            }
             if let Some(st) = r.head_status {
                 let color = match a {
                     Activity::Listening | Activity::Waiting if t.dark => ACCENT,
@@ -2998,7 +3013,9 @@ fn draw_cue(edit: HWND) {
         rc.bottom = rc.top + lh;
         let dc = GetDC(Some(edit));
         SetBkMode(dc, TRANSPARENT);
-        text::draw_line(dc, windows::Win32::Graphics::Gdi::HFONT(font as *mut _), t(Msg::ChatCue), rc, muted, DT_LEFT);
+        let live = LIVE_CUE.with(|c| c.borrow().clone());
+        let cue = if live.is_empty() { t(Msg::ChatCue) } else { live.as_str() };
+        text::draw_line(dc, windows::Win32::Graphics::Gdi::HFONT(font as *mut _), cue, rc, muted, DT_LEFT | DT_END_ELLIPSIS);
         ReleaseDC(Some(edit), dc);
     }
 }
