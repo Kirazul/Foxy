@@ -121,6 +121,8 @@ pub enum FaceCmd {
     LocalServers(Vec<String>),
     /// The running task waits for the user (they are talking to Foxy): the header's fox shows "Paused".
     Paused(bool),
+    /// The running task's phase (Thinking, Looking, Acting, waiting for you, …): the chat's state fox shows it.
+    TaskStatus(foxy_core::TaskStatus),
     /// How Foxy works (the chat header's switch shows it).
     Mode(Mode),
     /// Offline speech models for Settings › Voice: the catalog, what is on this PC, and any download.

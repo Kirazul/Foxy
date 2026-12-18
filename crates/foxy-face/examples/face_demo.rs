@@ -400,6 +400,13 @@ fn states(args: &[String]) -> anyhow::Result<()> {
     demo.face.send(FaceCmd::Pose(Pose::Type));
     demo.wait(0.9);
     shot("04-acting-step", chat);
+    demo.step("looking (task phase)", FaceCmd::TaskStatus(foxy_core::TaskStatus::Looking));
+    demo.wait(0.7);
+    shot("04b-looking", chat);
+    demo.face.send(FaceCmd::TaskStatus(foxy_core::TaskStatus::Retrying { seconds: 3 }));
+    demo.wait(0.7);
+    shot("04c-retrying", chat);
+    demo.face.send(FaceCmd::TaskStatus(foxy_core::TaskStatus::Acting { what: "Clicking \u{201c}Save\u{201d}".into() }));
     demo.step("waiting for the OK", FaceCmd::Approve { id: 7, text: "Save “sun.png” to Pictures?".into() });
     demo.wait(1.2);
     shot("05-waiting", chat);

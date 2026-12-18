@@ -182,6 +182,7 @@ fn handle(cmd: FaceCmd) {
             popup::set_pose(p);
         }
         FaceCmd::Paused(on) => popup::set_paused(on),
+        FaceCmd::TaskStatus(st) => popup::set_task_status(st),
         FaceCmd::Mode(m) => popup::set_mode(m),
         FaceCmd::VoiceModels(list) => settings::voice_models(list),
         FaceCmd::Ollama(info) => settings::ollama(info),

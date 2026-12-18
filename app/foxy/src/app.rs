@@ -151,6 +151,8 @@ impl Host for AppHost {
     }
     fn status(&self, status: &foxy_core::TaskStatus) {
         use foxy_core::TaskStatus;
+        // The chat's state fox follows every phase.
+        self.face.send(FaceCmd::TaskStatus(status.clone()));
         // The bubble already follows the task (say); it only needs the waits the user should know about.
         match status {
             TaskStatus::Stalled { .. } | TaskStatus::Retrying { .. } => {

@@ -199,18 +199,35 @@ fn activity(mic: Mic, busy: bool, waiting: bool, paused: bool, thinking: bool, o
 }
 
 /// Pure: the header's status line, only when it says something ("Listening…", "Step 3 · Opening Paint").
-fn header_status(a: Activity, until: &str, steps: u32, step: &str) -> Option<String> {
+/// `live`: the task's own phase line when it says more than "Thinking" ("Looking at the screen…", "Clicking
+/// \"Save\"", "Trying again in 3 s…").
+fn header_status(a: Activity, until: &str, steps: u32, step: &str, live: Option<&str>) -> Option<String> {
     match a {
         Activity::Listening => Some(until.to_string()),
         Activity::Transcribing => Some(t(Msg::Transcribing).to_string()),
         Activity::Waiting => Some(t(Msg::StateWaiting).to_string()),
         Activity::Paused => Some(t(Msg::StatePaused).to_string()),
+        Activity::Thinking | Activity::Acting if live.is_some_and(|l| !l.trim().is_empty()) => live.map(str::to_string),
         Activity::Thinking | Activity::Acting if steps > 0 && !step.is_empty() => {
             Some(i18n::tf(Msg::StepStatus, &[("n", &steps), ("text", &step)]))
         }
         Activity::Thinking | Activity::Acting => Some(t(Msg::StateThinking).to_string()),
         Activity::Idle | Activity::Done | Activity::Error => None,
     }
+}
+
+/// Pure: what the task's phase says about the state fox: (thinking, waiting for you, the line to show). None
+/// when there is no phase yet (the pose decides then).
+fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<String>)> {
+    use foxy_core::{TaskStatus as S, UserWait};
+    Some(match status? {
+        S::Thinking { .. } => (true, false, None),
+        S::Looking | S::Retrying { .. } | S::Stalled { .. } => (true, false, Some(status?.line())),
+        S::Acting { .. } | S::WaitingForApp { .. } => (false, false, Some(status?.line())),
+        S::WaitingForYou { why: UserWait::Talking } => (false, false, None),
+        S::WaitingForYou { .. } => (false, true, None),
+        S::Finished { .. } => return None,
+    })
 }
 
 /// Pure: should the chat step aside for Foxy's pointer? Only while he works and his pointer is actually over it
@@ -369,6 +386,8 @@ struct Popup {
     pose: foxy_core::Pose,
     /// The running task waits for the user.
     paused: bool,
+    /// The running task's newest phase (Thinking, Looking, Acting, …), cleared when it ends.
+    task_status: Option<foxy_core::TaskStatus>,
     /// How the last task ended, and when.
     outcome: Option<(bool, Instant)>,
     /// Steps of the running task, and the latest one's words.
@@ -503,6 +522,7 @@ pub fn init() -> anyhow::Result<()> {
             tracking_leave: false,
             pose: foxy_core::Pose::Peek,
             paused: false,
+            task_status: None,
             outcome: None,
             steps: 0,
             step_text: String::new(),
@@ -1002,6 +1022,9 @@ pub fn set_busy(on: bool) {
             p.outcome = None;
             p.paused = false;
         }
+        if !on {
+            p.task_status = None;
+        }
         p.busy = on;
         p.update_click_through();
         p.sync_timers();
@@ -1023,6 +1046,17 @@ pub fn set_pose(pose: foxy_core::Pose) {
 }
 
 /// The running task waits for the user, or goes on.
+/// The running task's phase changed: the state fox and its line follow it.
+pub fn set_task_status(status: foxy_core::TaskStatus) {
+    with(|p| {
+        p.task_status = (!matches!(status, foxy_core::TaskStatus::Finished { .. })).then_some(status);
+        if p.visible {
+            p.invalidate_icon();
+        }
+    });
+    ui::wake();
+}
+
 pub fn set_paused(on: bool) {
     with(|p| {
         p.paused = on;
@@ -1207,8 +1241,11 @@ fn copy_to_clipboard(text: &str) -> bool {
 impl Popup {
     fn activity(&self) -> Activity {
         let outcome = self.outcome.filter(|(_, at)| self.busy || at.elapsed() < OUTCOME_FOR).map(|(ok, _)| ok);
-        let thinking = self.pose == foxy_core::Pose::Think;
-        activity(self.mic, self.busy, crate::card::waiting(), self.paused, thinking, outcome)
+        let (thinking, waiting) = match phase(self.task_status.as_ref().filter(|_| self.busy)) {
+            Some((thinking, waiting, _)) => (thinking, waiting),
+            None => (self.pose == foxy_core::Pose::Think, false),
+        };
+        activity(self.mic, self.busy, waiting || crate::card::waiting(), self.paused, thinking, outcome)
     }
 
     /// Repaint the state fox (header or bar) only.
@@ -2114,7 +2151,8 @@ impl Popup {
             let name = RECT { left: x, top: hd.top, right: x + name_w + 2, bottom: hd.bottom };
             text::draw_line(dcm, fonts.semi.0, "Foxy", name, t.text, DT_LEFT);
             // A status line only when it says something; the fox itself shows the rest.
-            if let (Some(st), Some(status)) = (r.head_status, header_status(a, i18n::t(self.until), self.steps, &self.step_text)) {
+            let live = phase(self.task_status.as_ref().filter(|_| self.busy)).and_then(|(_, _, line)| line);
+            if let (Some(st), Some(status)) = (r.head_status, header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref())) {
                 let color = match a {
                     Activity::Listening | Activity::Waiting if t.dark => ACCENT,
                     Activity::Listening | Activity::Waiting => ACCENT_PRESSED,
@@ -3405,6 +3443,21 @@ mod tests {
     }
 
     #[test]
+    fn the_task_phase_drives_the_state_fox() {
+        use foxy_core::{TaskStatus as S, UserWait};
+        assert_eq!(phase(None), None);
+        assert_eq!(phase(Some(&S::Thinking { step: 2 })), Some((true, false, None)));
+        let looking = phase(Some(&S::Looking)).unwrap();
+        assert!(looking.0 && looking.2.is_some_and(|l| !l.is_empty()), "looking reads as thinking, with its line");
+        assert_eq!(phase(Some(&S::Acting { what: "Clicking \"OK\"".into() })), Some((false, false, Some("Clicking \"OK\"".into()))));
+        assert_eq!(phase(Some(&S::WaitingForYou { why: UserWait::Approval })).map(|p| p.1), Some(true));
+        assert_eq!(phase(Some(&S::Finished { success: true })), None);
+        let retry = phase(Some(&S::Retrying { seconds: 3 })).and_then(|p| p.2).unwrap();
+        let a = activity(Mic::Off, true, false, false, true, None);
+        assert_eq!(header_status(a, "", 2, "Opening Paint", Some(&retry)).as_deref(), Some(retry.as_str()), "the live line wins");
+    }
+
+    #[test]
     fn the_state_icon_reads_the_most_urgent_state() {
         let a = |mic, busy, waiting, paused, thinking, outcome| activity(mic, busy, waiting, paused, thinking, outcome);
         assert_eq!(a(Mic::Off, false, false, false, false, None), Activity::Idle);
@@ -3419,12 +3472,12 @@ mod tests {
 
     #[test]
     fn the_header_says_something_only_when_it_tells_you_something() {
-        assert_eq!(header_status(Activity::Idle, "", 0, ""), None, "no more \"Ready\"");
-        assert_eq!(header_status(Activity::Done, "", 3, "x"), None);
-        assert_eq!(header_status(Activity::Listening, "Listening…", 0, "").as_deref(), Some("Listening…"));
-        let step = header_status(Activity::Acting, "", 3, "Opening Paint").unwrap();
+        assert_eq!(header_status(Activity::Idle, "", 0, "", None), None, "no more \"Ready\"");
+        assert_eq!(header_status(Activity::Done, "", 3, "x", None), None);
+        assert_eq!(header_status(Activity::Listening, "Listening…", 0, "", None).as_deref(), Some("Listening…"));
+        let step = header_status(Activity::Acting, "", 3, "Opening Paint", None).unwrap();
         assert!(step.contains('3') && step.contains("Opening Paint"), "{step}");
-        assert!(header_status(Activity::Thinking, "", 0, "").is_some());
+        assert!(header_status(Activity::Thinking, "", 0, "", None).is_some());
     }
 
     #[test]
