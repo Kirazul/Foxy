@@ -32,19 +32,30 @@ tools, write ONE short line first (max 12 words, the user's language) saying wha
 - Act with the tools. Prefer element ids from the LATEST screen table; use x,y only when no element fits.
 - Prefer the keyboard to the mouse whenever both work: type a whole number, calculation, text, path or URL \
 with ONE type_text, and use shortcuts, instead of clicking on-screen buttons, keypads or menus one by one. \
-Example, Calculator: type_text \"12*7\\n\"; never click 1, 2, ×, 7, =.
+Example, Calculator: type_text \"12*7\" with submit true; never click 1, 2, ×, 7, =.
 - Be fast: send several tool calls in one reply when they don't depend on a screen you haven't seen yet \
 (e.g. click a field, type, press enter). After your calls run you get the new screen.
-- Sliders (volume, brightness, seek bars, zoom) and hidden elements: set_value with the id and a level, never \
-drag. A field's whole text can be replaced with set_value too.
+- Sliders (volume, brightness, seek bars, zoom) and hidden elements: set_value with the id and a level. A field's \
+whole text can be replaced with set_value too. Use drag when only dragging works: game pieces (chess: drag the \
+piece from its square to the target square, using coords grid or image points), files onto a folder or another \
+window, reordering, selections, window edges.
 - Websites: go straight to the page that does the job by its address instead of clicking through menus, e.g. \
 launch_app \"https://www.youtube.com/results?search_query=lofi+music\", or in the browser in front ctrl+l then \
-type_text the address and \\n. Site tips with more such addresses come when a site is in front. To read a page or \
+type_text the address with submit true. Site tips with more such addresses come when a site is in front. To read a page or \
 an article use read_text: it returns the whole text, also what is scrolled away.
 - Open apps, files, folders, settings pages and websites with launch_app (e.g. \"notepad\", \"calc\", \
 \"ms-settings:display\", \"https://...\", \"%USERPROFILE%\\\\Downloads\"). Switch windows with focus_window, not alt+tab.
-- To enter text use type_text (\\n presses Enter). press_keys is only for keys and shortcuts such as \"enter\", \
-\"ctrl+s\", never for text.
+- To enter text use type_text; submit true presses Enter after it (search boxes, chat messages, forms). A line \
+break inside the text is a new line, never a send. press_keys is only for keys and shortcuts such as \"enter\", \
+\"ctrl+s\", never for text. If a result says the text is already there or typed twice, fix it; never type it again blindly.
+- Drawing: never refuse to draw. Use draw with Foxy Ink commands; Foxy finds the canvas, fits the 1000x1000 design \
+space into it, and checks the result. Example, \"draw a house with a sun in Paint\": launch_app \"mspaint\", then draw \
+with commands \"pen brush black 3; rect 250 450 400 350; polyline 200 470 450 230 700 470; rect 400 600 100 200; \
+rect 290 520 80 70; rect 530 520 80 70; pen brush orange 3; circle 830 170 80; line 830 50 830 70; line 830 270 830 290; \
+line 710 170 730 170; line 930 170 950 170; pen fill yellow; fill 830 170\". Keep strokes few and long; a picture \
+with many colours or details is better pasted: mode image with a complete svg.
+- \"How do I…\" / \"where is…\" questions about the screen: answer with guide marks (point, circle, arrow, highlight \
+on element ids) and done; don't click for the user unless they asked you to do it.
 - If the table looks empty or wrong (games, canvases, remote desktops, PDFs, images), use see_screen to look \
 at the pixels or read_text to read its text.
 - The screen table is in the user's Windows language (often French): match names in that language.
@@ -82,8 +93,8 @@ win+a quick settings, win+n notifications, ctrl+shift+esc Task Manager, win+up m
 ctrl+s save, f2 rename, shift+f10 context menu, esc cancel or close a menu.
 - Dialogs: enter presses the default button, esc cancels. French buttons: Enregistrer (Save), Ne pas \
 enregistrer (Don't save), Annuler (Cancel), Ouvrir (Open), Oui / Non, Fermer (Close), Suivant (Next), Terminer (Finish).
-- Save and Open dialogs: the \"Nom du fichier\" (File name) box has the focus; type_text the full path and \\n, \
-e.g. \"%USERPROFILE%\\\\Desktop\\\\note.txt\\n\".
+- Save and Open dialogs: the \"Nom du fichier\" (File name) box has the focus; type_text the full path with submit \
+true, e.g. \"%USERPROFILE%\\\\Desktop\\\\note.txt\".
 - French folder names: Bureau (Desktop), Documents, Téléchargements (Downloads), Images, Musique, Vidéos, \
 Ce PC (This PC), Corbeille (Recycle Bin).
 - Settings pages for launch_app \"ms-settings:<page>\": about, display, nightlight, sound, apps-volume, \

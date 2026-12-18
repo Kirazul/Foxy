@@ -26,6 +26,7 @@ mod gfx;
 #[doc(hidden)]
 pub mod guard;
 mod hotkey;
+mod ink;
 mod onboarding;
 mod overlay;
 #[doc(hidden)]
@@ -47,6 +48,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 pub use cursor::{Standalone as CursorOverlay, restore_system_cursors, standalone as cursor_overlay};
 pub use edge::{FoxSize, fox_size, set_fox_size};
+pub use ink::start as start_ink_overlay;
 
 /// What the app asks the face to do.
 #[derive(Clone, Debug)]
@@ -330,9 +332,11 @@ pub struct Face {
 impl Face {
     /// Spawn the UI thread and create every window (hidden). Events arrive on `events`.
     pub fn start(events: Sender<FaceEvent>) -> anyhow::Result<Face> {
-        // Crash recovery: a previous run may have died with the orange cursor applied.
-        restore_system_cursors();
+        // Crash recovery: an older version may have died with the orange cursor applied (once per install).
+        cursor::reload_legacy_cursor_scheme_once();
         assets::warm_up();
+        // Guide mode's marks (points, circles, arrows, strokes): a thread that sleeps until there is one.
+        ink::start();
         let (tx, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()

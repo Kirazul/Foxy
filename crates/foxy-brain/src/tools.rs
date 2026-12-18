@@ -25,28 +25,93 @@ pub fn schema() -> Value {
 /// The screen, mouse and keyboard tools.
 fn pc_schema() -> Value {
     json!([
-        tool("click", "Click an element by id (preferred), at screen coordinates x,y, or at image_x,image_y: a point \
-            in the latest screenshot, in image pixels (Foxy converts it to the screen).", json!({
+        tool("click", "Click an element by id (preferred), at screen coordinates x,y, at image_x,image_y (a point in the \
+            latest screenshot, in image pixels), or at gx,gy (0-1000 grid over the window: canvases, games, boards).", json!({
             "id": { "type": "integer", "description": "element id from the latest screen" },
             "x": { "type": "integer" }, "y": { "type": "integer" },
             "image_x": { "type": "integer" }, "image_y": { "type": "integer" },
+            "gx": { "type": "number" }, "gy": { "type": "number" },
             "button": { "type": "string", "enum": ["left", "right", "middle"] },
-            "double": { "type": "boolean" },
+            "count": { "type": "integer", "description": "2 double-click (open, select a word), 3 triple-click (select a line)" },
+            "hold_ms": { "type": "integer", "description": "long press: hold the button this long" },
             "modifiers": { "type": "string", "description": "keys held during the click, e.g. \"ctrl\", \"shift\", \"ctrl+shift\" (one atomic click: nothing stays held)" }
         }), &[]),
-        tool("type_text", "Type text into a field (id) or the focused one. Use \\n for Enter. The result says if the \
-            field was read back (verified).", json!({
+        tool("type_text", "Type text into a field (id) or the focused one. A line break inside the text is a new line \
+            (never sends); to press Enter after the text (search, send, submit) set submit true. The result says if \
+            the field was read back (verified) and never types twice.", json!({
             "text": { "type": "string" },
             "id": { "type": "integer" },
-            "paste": { "type": "boolean", "description": "paste it through the clipboard (restored after): use for long text, over ~200 characters" }
+            "submit": { "type": "boolean", "description": "press Enter once the text is in" },
+            "paste": { "type": "boolean", "description": "paste it through the clipboard (restored after): use for long text, over ~200 characters" },
+            "method": { "type": "string", "enum": ["auto", "keys", "scancodes"], "description": "keys: real key presses only (autocomplete that needs keystrokes); scancodes: games and apps reading the raw keyboard" }
         }), &["text"]),
-        tool("press_keys", "Press keys or shortcuts, e.g. \"enter\", \"ctrl+s\", \"alt+f4\", \"ctrl+l\". Space-separated for a sequence.", json!({
-            "keys": { "type": "string" }
+        tool("press_keys", "Press keys or shortcuts, e.g. \"enter\", \"ctrl+s\", \"alt+f4\", \"ctrl+l\". Space-separated for a sequence. \
+            hold_ms holds one key or combo down that long (games: \"w\" for 1000 ms). To hold Shift or Ctrl during a click or drag, use their modifiers.", json!({
+            "keys": { "type": "string" },
+            "hold_ms": { "type": "integer" }
         }), &["keys"]),
-        tool("scroll", "Scroll over an element (or the window centre). Positive amount scrolls down.", json!({
+        tool("scroll", "Scroll over an element (or the window centre), or at a point (at: [x, y] in coords). Positive \
+            amount scrolls down (or right with horizontal).", json!({
             "id": { "type": "integer" },
-            "amount": { "type": "integer", "description": "wheel notches, + down / - up" }
+            "amount": { "type": "integer", "description": "wheel notches, + down / - up" },
+            "at": { "type": "array", "items": { "type": "number" } },
+            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "horizontal": { "type": "boolean" }
         }), &["amount"]),
+        tool("drag", "Drag with the mouse button held: sliders, files onto folders or other windows, selections, \
+            window edges, game pieces (chess), cards, map panning. from and to are element ids or [x, y] points in \
+            coords (screen pixels, image pixels of the latest screenshot, or a 0-1000 grid over the window); path adds \
+            points in between. One smooth, real drag; the result says what changed.", json!({
+            "from": { "description": "element id or [x, y]" },
+            "to": { "description": "element id or [x, y]" },
+            "path": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } },
+            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "button": { "type": "string", "enum": ["left", "right", "middle"] },
+            "modifiers": { "type": "string", "description": "held during the drag, e.g. \"ctrl\" to copy, \"shift\"" },
+            "speed": { "type": "string", "enum": ["fast", "normal", "slow"], "description": "fast for game pieces and sliders, slow for drag-and-drop between apps" },
+            "hold_ms": { "type": "integer", "description": "hold still after pressing (long-press drags)" }
+        }), &["from", "to"]),
+        tool("draw", "Draw in a canvas app (Paint, a whiteboard, a web canvas) with real mouse strokes, written in \
+            Foxy Ink. Coordinates are a 1000x1000 design space (\"view W H\" changes it) fitted into the canvas, which \
+            Foxy finds himself (or canvas: id or [x, y, w, h] in coords). One command per line: \
+            \"pen [pencil|brush|fill|eraser] [colour name or #rrggbb] [size]\", SVG path data \"M x y L x y C … Q … A … Z\" \
+            (lower case = relative), \"line x1 y1 x2 y2\", \"polyline x y x y …\", \"polygon x y …\", \"rect x y w h\", \
+            \"circle cx cy r\", \"ellipse cx cy rx ry\", \"arc cx cy r start end\" (degrees, clockwise from 3 o'clock), \
+            \"dot x y\", \"fill x y [colour]\" (bucket fill inside a closed shape). The result compares the canvas \
+            with the drawing (verified with recall/precision). mode image pastes a finished picture from svg instead \
+            (fast, exact); mode overlay only shows the strokes on Foxy's overlay.", json!({
+            "commands": { "type": "string" },
+            "mode": { "type": "string", "enum": ["strokes", "image", "overlay"] },
+            "svg": { "type": "string", "description": "mode image: a complete <svg> document" },
+            "canvas": { "description": "element id or [x, y, w, h]" },
+            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "speed": { "type": "string", "enum": ["fast", "normal", "slow"] }
+        }), &[]),
+        tool("guide", "Show the user where something is without clicking anything (\"how do I…\", \"where is…\"): marks \
+            on Foxy's overlay for some seconds. One per line: \"point #id \\\"label\\\"\" or \"point x y \\\"label\\\"\", \"circle #id\" \
+            or \"circle x y [r]\", \"arrow #id \\\"label\\\"\" or \"arrow x1 y1 x2 y2\", \"highlight #id\" or \"highlight x y w h\", \
+            \"clear\".", json!({
+            "show": { "type": "string" },
+            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "seconds": { "type": "number" }
+        }), &["show"]),
+        tool("hover", "Rest the mouse over an element or point to open its tooltip or hover menu; the result lists \
+            what appeared while hovering.", json!({
+            "id": { "type": "integer" },
+            "at": { "type": "array", "items": { "type": "number" } },
+            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "ms": { "type": "integer" }
+        }), &[]),
+        tool("clipboard", "Read the clipboard's text, or put text on it (text given).", json!({
+            "text": { "type": "string" }
+        }), &[]),
+        tool("window", "Move, resize, snap (left, right, top-left, …, center), maximize, minimize or restore the window \
+            Foxy works in (or the one whose title contains title). x, y, w, h in screen pixels.", json!({
+            "action": { "type": "string", "enum": ["move", "resize", "place", "snap", "maximize", "minimize", "restore"] },
+            "to": { "type": "string", "description": "snap: left, right, top, bottom, top-left, top-right, bottom-left, bottom-right, center" },
+            "x": { "type": "integer" }, "y": { "type": "integer" }, "w": { "type": "integer" }, "h": { "type": "integer" },
+            "title": { "type": "string" }
+        }), &["action"]),
         tool("launch_app", "Open an app (by name, e.g. \"notepad\", \"word\", \"spotify\"; falls back to Start menu search), \
             file, folder, settings page (ms-settings:...) or URL. Waits for its window to come up.", json!({
             "name": { "type": "string" }
@@ -73,10 +138,14 @@ fn pc_schema() -> Value {
             ids. zoom with an id crops around that element at full resolution.", json!({
             "zoom": { "type": "integer", "description": "element id to look at closely" }
         }), &[]),
-        tool("wait", "Wait for something: a number of seconds, or (better) until some text appears on screen, e.g. \
-            after starting a slow app, loading a page or a download.", json!({
+        tool("wait", "Wait for something: a number of seconds, or (better) until some text appears on screen \
+            (until_text), until it is gone (until_gone: \"Loading\", a dialog), or until the pixels of an area change \
+            (until_changed: element id or [x, y, w, h]; canvases, games, videos).", json!({
             "seconds": { "type": "number" },
-            "until_text": { "type": "string" }
+            "until_text": { "type": "string" },
+            "until_gone": { "type": "string" },
+            "until_changed": { "description": "element id or [x, y, w, h]" },
+            "coords": { "type": "string", "enum": ["screen", "image", "grid"] }
         }), &[]),
         tool("ask_user", "Ask the user a question and wait for the answer. Only for information only the user has \
             (a password, a choice between real options); never to ask permission for what they already asked.", json!({
@@ -109,6 +178,10 @@ mod tests {
         let chat = super::chat_schema();
         assert_eq!(chat.as_array().unwrap().len(), 1, "small talk gets the done tool only");
         assert!(names.contains(&"set_value") && names.contains(&"read_text"));
+        for name in ["drag", "draw", "guide", "hover", "clipboard", "window"] {
+            assert!(names.contains(&name), "{name}");
+        }
+        assert!(props("type_text")["submit"].is_object() && props("click")["count"].is_object() && props("scroll")["horizontal"].is_object());
         for t in s.as_array().unwrap() {
             assert_eq!(t["function"]["parameters"]["type"], "object");
         }

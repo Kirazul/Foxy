@@ -259,6 +259,7 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (CheckingResult, "Resultaat controleren…"),
     (WaitWhileTalking, "Ik luister… ik wacht even."),
     (MouseBusy, "Je gebruikt de muis, ik wacht even…"),
+    (ReleaseKey, "Je houdt {key} ingedrukt: laat los en ik ga verder…"),
     (FullAccessStep, "Volledige toegang: {action} ({reason})"),
     (SwitchingTo, "Overschakelen naar {title}"),
     (ReadingWindow, "Venster lezen…"),

@@ -58,31 +58,68 @@ pub struct Borrowed {
 pub(crate) enum Quiet {
     Go,
     Wait,
+    /// Waited [`MAX_WAIT`] and the user still holds a button or modifier: borrowing now would turn Foxy's typing
+    /// into their shortcut (Ctrl held + "s" = save), so ask them to let go instead.
+    Held,
 }
 
-/// Go when the user has been still long enough and holds no button or modifier, or when Foxy has waited
-/// [`MAX_WAIT`] already.
+/// Go when the user has been still long enough and holds no button or modifier, or (hands moving but nothing
+/// held) when Foxy has waited [`MAX_WAIT`] already. Never go while something is held.
 pub(crate) fn quiet_step(idle: Duration, holding: bool, waited: Duration) -> Quiet {
-    if waited >= MAX_WAIT || (idle >= QUIET && !holding) { Quiet::Go } else { Quiet::Wait }
+    match (holding, idle >= QUIET, waited >= MAX_WAIT) {
+        (false, true, _) | (false, false, true) => Quiet::Go,
+        (true, _, true) => Quiet::Held,
+        _ => Quiet::Wait,
+    }
+}
+
+/// The error a borrow returns when the user kept a button or modifier held for [`MAX_WAIT`]: nothing was done.
+/// Tell them to let go of `key`, then try again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldDown {
+    pub key: &'static str,
+}
+
+impl fmt::Display for HeldDown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the user is holding {} down; Foxy waits for them to let go", self.key)
+    }
+}
+
+impl std::error::Error for HeldDown {}
+
+/// The mouse button or modifier the user holds now, if any.
+pub fn held_key() -> Option<&'static str> {
+    const KEYS: [(i32, &str); 8] = [
+        (0x11, "Ctrl"),
+        (0x10, "Shift"),
+        (0x12, "Alt"),
+        (0x5B, "Windows"),
+        (0x5C, "Windows"),
+        (0x01, "the left mouse button"),
+        (0x02, "the right mouse button"),
+        (0x04, "the middle mouse button"),
+    ];
+    // SAFETY: plain key-state queries.
+    KEYS.iter().find(|&&(k, _)| unsafe { GetAsyncKeyState(k) } < 0).map(|&(_, name)| name)
 }
 
 /// True while the user holds a mouse button or a modifier key.
 fn holding() -> bool {
-    // Buttons, Shift, Ctrl, Alt, both Windows keys.
-    const KEYS: [i32; 8] = [0x01, 0x02, 0x04, 0x10, 0x11, 0x12, 0x5B, 0x5C];
-    // SAFETY: plain key-state queries.
-    KEYS.iter().any(|&k| unsafe { GetAsyncKeyState(k) } < 0)
+    held_key().is_some()
 }
 
-/// Waits until the user's hands are still (see [`quiet_step`]). Returns how long it waited.
+/// Waits until the user's hands are still (see [`quiet_step`]). Returns how long it waited, or [`HeldDown`] when
+/// they keep holding a button or modifier.
 pub fn wait_for_quiet(cancel: &AtomicBool) -> Result<Duration> {
     let start = Instant::now();
     loop {
         check(cancel)?;
-        if quiet_step(presence::idle(), holding(), start.elapsed()) == Quiet::Go {
-            return Ok(start.elapsed());
+        match quiet_step(presence::idle(), holding(), start.elapsed()) {
+            Quiet::Go => return Ok(start.elapsed()),
+            Quiet::Held => return Err(HeldDown { key: held_key().unwrap_or("a key") }.into()),
+            Quiet::Wait => std::thread::sleep(Duration::from_millis(25)),
         }
-        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -157,7 +194,9 @@ mod tests {
         assert_eq!(quiet_step(ms(300), false, ms(0)), Quiet::Go);
         assert_eq!(quiet_step(ms(100), false, ms(0)), Quiet::Wait, "the user just moved");
         assert_eq!(quiet_step(ms(5000), true, ms(200)), Quiet::Wait, "a button or modifier is held");
-        assert_eq!(quiet_step(ms(0), true, MAX_WAIT), Quiet::Go, "after 3 s Foxy tries anyway");
+        assert_eq!(quiet_step(ms(0), false, MAX_WAIT), Quiet::Go, "after 3 s of moving hands Foxy tries anyway");
+        assert_eq!(quiet_step(ms(5000), true, MAX_WAIT), Quiet::Held, "never while Ctrl or a button is held");
+        assert_eq!(quiet_step(ms(0), true, MAX_WAIT * 2), Quiet::Held);
     }
 
     #[test]

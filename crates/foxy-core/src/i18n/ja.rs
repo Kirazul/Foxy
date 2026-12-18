@@ -258,6 +258,7 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (CheckingResult, "結果を確認しています…"),
     (WaitWhileTalking, "聞いています…お待ちしますね。"),
     (MouseBusy, "マウスを使用中のようなので、少し待ちます…"),
+    (ReleaseKey, "{key} が押されたままです。離すと続けます…"),
     (FullAccessStep, "フルアクセス：{action}（{reason}）"),
     (SwitchingTo, "{title} に切り替えています"),
     (ReadingWindow, "ウィンドウを読み取っています…"),

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GA_ROOT, GW_ENABLEDPOPUP, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow,
@@ -17,7 +17,8 @@ use windows::core::BOOL;
 
 use crate::input::{send, vk_event};
 
-const VK_MENU: u16 = 0x12;
+/// A virtual key with no meaning ("reserved"): pressing it changes nothing in any app.
+const VK_NONAME: u16 = 0xFC;
 
 /// The window that has the foreground right now, as an integer handle (`HWND.0 as isize`); 0 if none.
 pub fn foreground_window() -> isize {
@@ -47,14 +48,9 @@ pub fn focus_window(hwnd: isize) -> Result<()> {
         if is_front(h) {
             return Ok(());
         }
-        // Windows lets the process that sent the last input change the foreground window: holding Alt (tagged,
-        // so the takeover watcher ignores it) satisfies that rule without opening any menu.
         let _ = SetForegroundWindow(h);
         if !wait_front(h, Duration::from_millis(60)) {
-            send(&[vk_event(VK_MENU, false, false)])?;
-            let _ = SetForegroundWindow(h);
-            let _ = BringWindowToTop(h);
-            send(&[vk_event(VK_MENU, false, true)])?;
+            unlock_foreground(h)?;
         }
     }
     if wait_front(h, Duration::from_millis(500)) {
@@ -62,6 +58,30 @@ pub fn focus_window(hwnd: isize) -> Result<()> {
     } else {
         Err(anyhow!("Windows did not let \"{}\" come to the front", title(h)))
     }
+}
+
+/// Windows lets the process that sent the last input change the foreground window. A tap of VK_NONAME (tagged, so
+/// the takeover watcher ignores it) is input no app reacts to: unlike the usual Alt tap it never opens a menu bar
+/// or Office's KeyTips in the window that comes forward. If that is not enough, Foxy's thread shares the input
+/// state of the window in front for the moment of the switch.
+fn unlock_foreground(h: HWND) -> Result<()> {
+    send(&[vk_event(VK_NONAME, false, false), vk_event(VK_NONAME, false, true)])?;
+    // SAFETY: plain window-manager calls on handles that may be stale (they then fail harmlessly).
+    unsafe {
+        let _ = SetForegroundWindow(h);
+        let _ = BringWindowToTop(h);
+        if wait_front(h, Duration::from_millis(60)) {
+            return Ok(());
+        }
+        let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        let me = GetCurrentThreadId();
+        if front != 0 && front != me && AttachThreadInput(me, front, true).as_bool() {
+            let _ = SetForegroundWindow(h);
+            let _ = BringWindowToTop(h);
+            let _ = AttachThreadInput(me, front, false);
+        }
+    }
+    Ok(())
 }
 
 /// Focuses the first visible window (front to back) whose title contains `substr`, ignoring case, and returns

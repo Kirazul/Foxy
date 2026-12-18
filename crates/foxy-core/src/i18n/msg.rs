@@ -50,6 +50,6 @@ messages! {
     Allowed, Denied, GoingOn, SayContinue, StepsOne, StepsMany, CantReadScreen, NoMic, NoMicNote, HeardNothing,
     DidntCatch, RecordingFailed, SpeechFailed, VoiceNotReady, VoiceDownload, VoiceGetting, VoiceGettingPct,
     VoiceReady, VoiceFailed, WakeDownload, WakeFailed, Stopped, StoppedTakeover, NoResult, TooManySteps,
-    ScreenUnreadable, CheckingResult, WaitWhileTalking, MouseBusy, FullAccessStep, SwitchingTo, ReadingWindow,
+    ScreenUnreadable, CheckingResult, WaitWhileTalking, MouseBusy, ReleaseKey, FullAccessStep, SwitchingTo, ReadingWindow,
     WaitingFor, Waiting, ErrKey, ErrNotFound, ErrCredit, ErrRateLimit, ErrRefused, ErrProvider, ErrOffline, ErrCall,
 }

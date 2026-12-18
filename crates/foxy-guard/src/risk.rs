@@ -259,6 +259,48 @@ pub fn classify_drag(from: Option<&Element>, to: Option<&Element>, scene: &Scene
     Verdict::new(Risk::Notice, format!("drag {what}"))
 }
 
+/// Drawing strokes (or pasting a picture) on a canvas: it only adds ink, so a notice, unless the window is a
+/// security app.
+pub fn classify_draw(scene: &Scene) -> Verdict {
+    if is_sensitive(scene) {
+        return Verdict::new(Risk::Approve, format!("drawing inside {}, a security app", scene.process));
+    }
+    Verdict::new(Risk::Notice, "draw on the canvas")
+}
+
+/// Hovering the pointer (tooltips, hover menus) and showing marks in Guide mode change nothing.
+pub fn classify_hover() -> Verdict {
+    Verdict::safe()
+}
+
+/// Reading the clipboard (it may hold something private the user copied, which then goes to the model) or
+/// replacing it (the user's copy is lost).
+pub fn classify_clipboard(write: Option<&str>) -> Verdict {
+    match write {
+        None => Verdict::new(Risk::Notice, "read the clipboard (it goes to the model)"),
+        Some(text) if looks_secret(text) => Verdict::new(Risk::Approve, "put what looks like a password or key on the clipboard"),
+        Some(_) => Verdict::new(Risk::Notice, "replace the clipboard"),
+    }
+}
+
+/// Moving, resizing, snapping, minimising or maximising a window: harmless and undoable.
+pub fn classify_window() -> Verdict {
+    Verdict::safe()
+}
+
+/// Text shaped like a secret: one long word mixing letters and digits, or a known key prefix.
+fn looks_secret(text: &str) -> bool {
+    let t = text.trim();
+    let prefixes = ["sk-", "sk_", "ghp_", "gho_", "xox", "AKIA", "AIza", "-----BEGIN"];
+    if prefixes.iter().any(|p| t.starts_with(p)) {
+        return true;
+    }
+    !t.contains(char::is_whitespace)
+        && t.chars().count() >= 24
+        && t.chars().any(|c| c.is_ascii_digit())
+        && t.chars().any(|c| c.is_ascii_alphabetic())
+}
+
 /// Typing `text`, into `target` if known.
 pub fn classify_type(text: &str, target: Option<&Element>, scene: &Scene) -> Verdict {
     // Security apps first: a password field there is still a hard no, not a question.
@@ -1120,5 +1162,19 @@ mod tests {
         assert_eq!(app("files_rename", Risk::Notice, &[r"C:\d\a.txt", r"C:\d\a.bat"], "", false).risk, Risk::Approve);
         assert_eq!(app("files_move", Risk::Notice, &[r"C:\d\setup.exe", r"C:\e\setup.exe"], "", false).risk, Risk::Approve);
         assert_eq!(app("files_rename", Risk::Notice, &[r"C:\d\a.txt", r"C:\d\b.txt"], "", false).risk, Risk::Notice);
+    }
+
+    #[test]
+    fn drawing_hovering_windows_and_the_clipboard() {
+        let notepad = Scene { process: "mspaint.exe".into(), ..Default::default() };
+        assert_eq!(classify_draw(&notepad).risk, Risk::Notice);
+        let keepass = Scene { process: "KeePassXC.exe".into(), ..Default::default() };
+        assert_eq!(classify_draw(&keepass).risk, Risk::Approve);
+        assert_eq!(classify_hover().risk, Risk::Safe);
+        assert_eq!(classify_window().risk, Risk::Safe);
+        assert_eq!(classify_clipboard(None).risk, Risk::Notice);
+        assert_eq!(classify_clipboard(Some("hello world")).risk, Risk::Notice);
+        assert_eq!(classify_clipboard(Some("sk-ant-1234567890abcdef")).risk, Risk::Approve);
+        assert_eq!(classify_clipboard(Some("aB3dE6gH9jK2mN5pQ8rS1tU4")).risk, Risk::Approve);
     }
 }

@@ -3,6 +3,7 @@
 //! With the shared cursor (the default) actions go through [`shared`]: Foxy works in his own window with his own
 //! pointer and leaves the user's mouse, keyboard and window in front alone whenever he can.
 
+mod act;
 mod shared;
 
 use std::collections::HashSet;
@@ -180,7 +181,9 @@ fn auto_shots_from_env() -> AutoShots {
 }
 
 /// Tools that change something on the PC. In read-only mode (`FOXY_READ_ONLY=1`) they are refused.
-const ACTING_TOOLS: &[&str] = &["click", "type_text", "press_keys", "scroll", "launch_app", "focus_window", "set_value"];
+const ACTING_TOOLS: &[&str] = &[
+    "click", "type_text", "press_keys", "scroll", "launch_app", "focus_window", "set_value", "drag", "draw", "hover", "clipboard", "window",
+];
 
 fn read_only_from_env() -> bool {
     std::env::var("FOXY_READ_ONLY").is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
@@ -880,17 +883,16 @@ impl Run<'_> {
         }
     }
 
-    /// The first acting tool of a round: Foxy's own pointer appears (shared cursor) at the window he works in,
-    /// and the take-over watch (a real Esc) starts.
+    /// The first acting tool of a round (shared cursor): the take-over watch starts, with Esc in the window Foxy
+    /// works in as "stop". Foxy's own pointer does not come out here: only actions that really use the mouse show
+    /// it (see `act::shows_pointer`), and it fades out after them.
     fn hands_out(&mut self) {
         if !self.shared() {
             return;
         }
+        let work = self.desk.as_ref().and_then(|d| d.work()).unwrap_or(0);
+        self.takeover.target(work);
         self.takeover.arm(true);
-        if !foxy_core::ghost::active() {
-            let r = if self.scene.window_rect.is_empty() { foxy_eyes::virtual_screen() } else { self.scene.window_rect };
-            foxy_core::ghost::show(r.center());
-        }
     }
 
     /// Waits while the user has paused Foxy (cancellable; checks every 100 ms).
@@ -960,6 +962,63 @@ impl Run<'_> {
             let _ = foxy_hands::focus_window(target.hwnd);
             std::thread::sleep(Duration::from_millis(80));
         }
+    }
+
+    /// Waits until no element, value or title shows `text` any more (a spinner, "Loading…", a dialog closing).
+    fn wait_until_gone(&mut self, text: &str, secs: f64) -> Result<String> {
+        self.host.say(t(Msg::Waiting));
+        let until = Instant::now() + Duration::from_secs_f64(secs.max(8.0));
+        let needle = text.to_lowercase();
+        let started = Instant::now();
+        while Instant::now() < until {
+            if self.cancelled() {
+                return Err(Cancelled.into());
+            }
+            self.look()?;
+            let there = self.scene.elements.iter().any(|e| {
+                e.name.to_lowercase().contains(&needle) || e.value.as_deref().is_some_and(|v| v.to_lowercase().contains(&needle))
+            }) || self.scene.window_title.to_lowercase().contains(&needle);
+            if !there {
+                return Ok(format!("\"{text}\" is gone (after {:.1} s)", started.elapsed().as_secs_f64()));
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok(format!("\"{text}\" is still there"))
+    }
+
+    /// Waits until the pixels of an area (an element id or [x, y, w, h]) change: canvases, games, videos, a
+    /// progress drawn without elements. Reads what is visible on screen there.
+    fn wait_until_changed(&mut self, area: &Value, coords: &Value, secs: f64) -> Result<String> {
+        let rect = match area.as_u64() {
+            Some(id) => self.scene.element(id as u32).ok_or_else(|| anyhow!("there is no element #{id} on the current screen"))?.rect,
+            None => {
+                let n: Vec<f64> = area.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+                if n.len() != 4 {
+                    bail!("until_changed is an element id or [x, y, w, h]");
+                }
+                let c = act::Coords::parse(coords)?;
+                let (x0, y0) = self.convert(n[0], n[1], c)?;
+                let (x1, y1) = self.convert(n[0] + n[2], n[1] + n[3], c)?;
+                Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs().max(1), (y1 - y0).abs().max(1))
+            }
+        };
+        self.host.say(t(Msg::Waiting));
+        let (first, got) = foxy_eyes::capture_pixels(rect)?;
+        let until = Instant::now() + Duration::from_secs_f64(secs.max(1.0));
+        let started = Instant::now();
+        while Instant::now() < until {
+            if self.cancelled() {
+                return Err(Cancelled.into());
+            }
+            std::thread::sleep(Duration::from_millis(120));
+            let (now, _) = foxy_eyes::capture_pixels(got)?;
+            let n = foxy_hands::ink::changed(&first, &now, got.w as usize, got.h as usize, 24).count();
+            // A blinking caret or a hover glow is a few dozen pixels; a real change is more.
+            if n > 64.max((got.w as usize * got.h as usize) / 500) {
+                return Ok(format!("the area changed ({n} pixels) after {:.1} s", started.elapsed().as_secs_f64()));
+            }
+        }
+        Ok(format!("the area did not change in {secs:.1} s"))
     }
 
     /// Read the field back after typing so a dropped or changed character is caught right away.
@@ -1118,6 +1177,11 @@ impl Run<'_> {
                     }
                     Some(e) => bail!("element #{} has no visible area", e.id),
                     None => match (a["x"].as_i64(), a["y"].as_i64(), a["image_x"].as_i64(), a["image_y"].as_i64()) {
+                        _ if a["gx"].is_number() && a["gy"].is_number() => {
+                            let r = if self.scene.window_rect.is_empty() { foxy_eyes::virtual_screen() } else { self.scene.window_rect };
+                            let (x, y) = act::grid_point(r, a["gx"].as_f64().unwrap_or(0.0), a["gy"].as_f64().unwrap_or(0.0));
+                            (x, y, format!("({x}, {y}) [grid {}, {}]", a["gx"], a["gy"]))
+                        }
                         (_, _, Some(ix), Some(iy)) => {
                             let shot = self.shot.ok_or_else(|| anyhow!("there is no screenshot to click in; call see_screen first"))?;
                             let (x, y) = shot.to_screen(ix, iy);
@@ -1127,12 +1191,13 @@ impl Run<'_> {
                         _ => bail!("click needs an id, x and y, or image_x and image_y"),
                     },
                 };
-                let button = match a["button"].as_str() {
-                    Some("right") => Button::Right,
-                    Some("middle") => Button::Middle,
-                    _ => Button::Left,
+                let button = act::button_arg(&a["button"]);
+                let count = match (a["count"].as_u64(), a["double"].as_bool()) {
+                    (Some(n), _) => n.clamp(1, 3) as u8,
+                    (None, Some(true)) => 2,
+                    _ => 1,
                 };
-                let count = if a["double"].as_bool() == Some(true) { 2 } else { 1 };
+                let hold_ms = a["hold_ms"].as_u64().unwrap_or(0).min(10_000);
                 let mods = Modifier::parse(a["modifiers"].as_str().unwrap_or(""))?;
                 let label = match a["modifiers"].as_str().filter(|_| !mods.is_empty()) {
                     Some(m) => format!("{label} holding {m}"),
@@ -1144,18 +1209,25 @@ impl Run<'_> {
                 }
                 self.start_driving(Pose::Type, &format!("Clicking {label}"));
                 if self.shared() {
-                    return self.shared_click(el, (x, y), &label, button, count, &mods);
+                    return self.shared_click(el, (x, y), &label, shared::ClickHow { button, count, mods: &mods, hold_ms });
                 }
                 let before = self.marks();
-                foxy_hands::click_with(x, y, button, count, &mods, &self.cancel)?;
+                if hold_ms > 0 {
+                    foxy_hands::move_to(x, y, &self.cancel)?;
+                    foxy_hands::stroke::long_press(x, y, button, &mods, hold_ms, &self.cancel)?;
+                } else {
+                    foxy_hands::click_with(x, y, button, count, &mods, &self.cancel)?;
+                }
                 let seen = self.observe(&before, Path::Input);
                 Ok(format!("clicked {label}; {seen}"))
             }
             "type_text" => {
-                let text = a["text"].as_str().ok_or_else(|| anyhow!("type_text needs text"))?;
+                let raw = a["text"].as_str().ok_or_else(|| anyhow!("type_text needs text"))?;
+                let (body, submit, unescaped) = shared::split_submit(raw, a["submit"].as_bool() == Some(true));
+                let text = body.as_str();
                 let el = self.element(a)?;
                 self.check(foxy_guard::classify_type(text, el.as_ref(), &self.scene), &format!("type \"{}\"", clip(text, 60)))?;
-                if text.contains('\n') {
+                if submit || text.contains('\n') {
                     // Enter inside typed text can commit things too.
                     self.check(foxy_guard::classify_keys("enter", &self.scene), "press Enter after typing")?;
                 }
@@ -1163,20 +1235,38 @@ impl Run<'_> {
                     bail!("{} has no area to click into; use set_value for it", label(e));
                 }
                 let paste = a["paste"].as_bool() == Some(true);
+                let method = match a["method"].as_str().map(str::trim) {
+                    Some("keys" | "keyboard") => shared::Method::Keys,
+                    Some("scancodes" | "scancode" | "game") => shared::Method::Scancodes,
+                    _ => shared::Method::Auto,
+                };
                 if let Some(e) = &el {
                     self.host.target(e.rect);
                 }
                 self.start_driving(Pose::Type, if paste { "Pasting…" } else { "Typing…" });
+                let note = if unescaped { " (the trailing \\n was taken as Enter)" } else { "" };
                 if self.shared() {
-                    return self.shared_type(text, el, paste);
+                    return self.shared_type(text, el, shared::TypeHow { paste, submit, method }).map(|r| format!("{r}{note}"));
                 }
                 if let Some(e) = &el {
                     let (x, y) = e.rect.center();
                     foxy_hands::click(x, y, Button::Left, 1, &self.cancel)?;
                 }
-                let pasted = foxy_hands::type_text_into_with(foxy_hands::foreground_top(), text, paste, &self.cancel)?;
+                let front = foxy_hands::foreground_top();
+                let pasted = if method == shared::Method::Scancodes {
+                    foxy_hands::type_scancodes(Some(front), text, &self.cancel)?;
+                    false
+                } else {
+                    let lines = text.contains('\n');
+                    let how = foxy_hands::Typing { paste: paste || lines, shift_enter: lines && shared::enter_sends(&self.scene.process), ..Default::default() };
+                    foxy_hands::type_resumable(front, text, how, &self.cancel)?
+                };
                 let checked = self.verify_typed(text, el.as_ref());
-                Ok(if pasted { checked.replacen("typed", "pasted", 1) } else { checked })
+                if submit {
+                    foxy_hands::press_keys_into(front, "enter", &self.cancel)?;
+                }
+                let checked = if pasted { checked.replacen("typed", "pasted", 1) } else { checked };
+                Ok(format!("{checked}{}{note}", if submit { ", then pressed Enter" } else { "" }))
             }
             "press_keys" => {
                 let keys = a["keys"].as_str().ok_or_else(|| anyhow!("press_keys needs keys"))?;
@@ -1184,6 +1274,17 @@ impl Run<'_> {
                     self.check(foxy_guard::classify_keys(combo, &self.scene), &format!("press {combo}"))?;
                 }
                 self.start_driving(Pose::Type, &format!("Pressing {keys}"));
+                if let Some(ms) = a["hold_ms"].as_u64().filter(|&ms| ms > 0) {
+                    let ms = ms.min(30_000);
+                    if self.shared() {
+                        let ((), info) = self.borrowed(true, &format!("hold {keys}"), false, |_, flag| {
+                            foxy_hands::hold_keys(Some(foxy_hands::foreground_top()), keys, ms, flag)
+                        })?;
+                        return Ok(format!("held {keys} for {ms} ms with the real keyboard ({} ms in all)", info.held.as_millis()));
+                    }
+                    foxy_hands::hold_keys(None, keys, ms, &self.cancel)?;
+                    return Ok(format!("held {keys} for {ms} ms"));
+                }
                 if self.shared() {
                     return self.shared_keys(keys);
                 }
@@ -1195,11 +1296,28 @@ impl Run<'_> {
             "scroll" => {
                 let amount = a["amount"].as_i64().unwrap_or(3).clamp(-50, 50) as i32;
                 let el = self.element(a)?.filter(|e| !e.hidden);
-                let rect = el.as_ref().map(|e| e.rect).unwrap_or(self.scene.window_rect);
+                let mut rect = el.as_ref().map(|e| e.rect).unwrap_or(self.scene.window_rect);
+                // At a point (canvases, maps, games): the wheel goes where the pointer is.
+                if !a["at"].is_null() {
+                    let (p, _) = self.point_of(&a["at"], act::Coords::parse(&a["coords"])?)?;
+                    rect = Rect::new(p.0, p.1, 1, 1);
+                }
                 let (x, y) = rect.center();
+                let horizontal = a["horizontal"].as_bool() == Some(true);
                 self.start_driving(Pose::Curious, "Scrolling");
+                if horizontal {
+                    if self.shared() {
+                        self.glide(act::Gesture::Scroll, shared::Route::Borrow, (x, y))?;
+                        let r = self.borrowed(true, "scroll sideways", true, |_, flag| foxy_hands::stroke::hscroll_now(x, y, amount, flag));
+                        foxy_hands::ghost::release();
+                        let ((), info) = r?;
+                        return Ok(format!("scrolled {amount} sideways with the real wheel for {} ms (unverified)", info.held.as_millis()));
+                    }
+                    foxy_hands::stroke::hscroll_now(x, y, amount, &self.cancel)?;
+                    return Ok(format!("scrolled {amount} sideways (unverified)"));
+                }
                 if self.shared() {
-                    return self.shared_scroll(el, rect, amount);
+                    return self.shared_scroll(el.filter(|_| a["at"].is_null()), rect, amount);
                 }
                 foxy_hands::scroll(x, y, amount, &self.cancel)?;
                 Ok(format!("scrolled {amount} (unverified)"))
@@ -1282,6 +1400,12 @@ impl Run<'_> {
             "wait" => {
                 let secs = a["seconds"].as_f64().unwrap_or(2.0).clamp(0.1, 15.0);
                 self.host.pose(Pose::Shh);
+                if let Some(gone) = a["until_gone"].as_str() {
+                    return self.wait_until_gone(gone, secs);
+                }
+                if !a["until_changed"].is_null() {
+                    return self.wait_until_changed(&a["until_changed"], &a["coords"], secs);
+                }
                 if let Some(text) = a["until_text"].as_str() {
                     self.host.say(&tf(Msg::WaitingFor, &[("text", &clip(text, 40))]));
                     let until = Instant::now() + Duration::from_secs_f64(secs.max(8.0));
@@ -1349,7 +1473,10 @@ impl Run<'_> {
                 self.host.say(&clip(&pre.action, 80));
                 Ok(foxy_apps::call(name, a, foxy_apps::Permit { overwrite: pre.overwrites })?.to_text())
             }
-            other => bail!("unknown tool {other}"),
+            other => match self.act_tool(other, a) {
+                Some(result) => result,
+                None => bail!("unknown tool {other}"),
+            },
         }
     }
 }

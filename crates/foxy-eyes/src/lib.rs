@@ -26,7 +26,7 @@ mod uia;
 mod win;
 
 pub use act::{Action, Check, value_check};
-pub use capture::screenshot_png;
+pub use capture::{capture_pixels, screenshot_png};
 pub use ground::OCR_ROLE;
 pub use marks::screenshot_marked_png;
 pub use ocr::{OcrLine, ocr};

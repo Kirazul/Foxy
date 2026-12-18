@@ -57,39 +57,84 @@ const VK_CAPITAL: u16 = 0x14;
 /// (the user switched apps), typing stops with an error instead of following the focus. Prefer
 /// [`type_text_into`] when the target window is known.
 pub fn type_text(text: &str, cancel: &AtomicBool) -> Result<()> {
-    type_guarded(text, cancel, foreground_root(), false).map(|_| ())
+    type_guarded(text, cancel, foreground_root(), Typing::default()).map(|_| ())
 }
 
 /// Like [`type_text`], but only into the top-level window `hwnd`: it fails before the first key if that window
 /// isn't in front, and stops as soon as another window takes the foreground.
 pub fn type_text_into(hwnd: isize, text: &str, cancel: &AtomicBool) -> Result<()> {
-    type_guarded(text, cancel, HWND(hwnd as *mut c_void), false).map(|_| ())
+    type_guarded(text, cancel, HWND(hwnd as *mut c_void), Typing::default()).map(|_| ())
 }
 
 /// Like [`type_text_into`]; with `paste`, any length of text goes through the clipboard (saved first and
 /// restored after Ctrl+V) when the user's clipboard can be put back exactly. Returns true when the text was
 /// pasted, false when it was typed (a clipboard with images, files or rich text is never borrowed).
 pub fn type_text_into_with(hwnd: isize, text: &str, paste: bool, cancel: &AtomicBool) -> Result<bool> {
-    type_guarded(text, cancel, HWND(hwnd as *mut c_void), paste)
+    type_guarded(text, cancel, HWND(hwnd as *mut c_void), Typing { paste, ..Typing::default() })
 }
 
-fn type_guarded(text: &str, cancel: &AtomicBool, target: HWND, force_paste: bool) -> Result<bool> {
+/// How [`type_resumable`] types.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Typing<'a> {
+    /// Paste any length of text (when the clipboard can be put back exactly).
+    pub paste: bool,
+    /// Never paste, even long text (the clipboard is busy, or the app ignores pastes).
+    pub no_paste: bool,
+    /// Line breaks inside the text press Shift+Enter: a new line in chat apps and web editors, where Enter sends.
+    pub shift_enter: bool,
+    /// Characters typed so far: typing starts after them and counts on, so an interrupted run resumes where it
+    /// stopped instead of typing the start twice.
+    pub done: Option<&'a std::sync::atomic::AtomicUsize>,
+}
+
+/// Like [`type_text_into_with`], with the options of [`Typing`]. Returns true when the text was pasted.
+pub fn type_resumable(hwnd: isize, text: &str, how: Typing, cancel: &AtomicBool) -> Result<bool> {
+    type_guarded(text, cancel, HWND(hwnd as *mut c_void), how)
+}
+
+fn type_guarded(text: &str, cancel: &AtomicBool, target: HWND, how: Typing) -> Result<bool> {
+    use std::sync::atomic::Ordering::SeqCst;
     check(cancel)?;
     let expected = Some(target);
     ensure_foreground(expected)?;
-    if (force_paste || text.chars().count() > PASTE_MIN)
+    let skip = how.done.map_or(0, |d| d.load(SeqCst));
+    let rest: String = text.chars().skip(skip).collect();
+    let text = rest.as_str();
+    if text.is_empty() {
+        return Ok(false);
+    }
+    if !how.no_paste
+        && (how.paste || text.chars().count() > PASTE_MIN)
         && let Some(saved) = save_plain_clipboard()
     {
-        return paste(text, saved, cancel, expected).map(|_| true);
+        // A paste is one key press: all or nothing.
+        paste(text, saved, cancel, expected)?;
+        if let Some(d) = how.done {
+            d.fetch_add(text.chars().count(), SeqCst);
+        }
+        return Ok(true);
     }
     let _timer = FineTimer::new();
     // With Caps Lock on, layout keys would come out in the wrong case: use packets only.
     let use_layout = !caps_lock_on();
+    let count = |n: usize| {
+        if let Some(d) = how.done {
+            d.fetch_add(n, SeqCst);
+        }
+    };
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         check(cancel)?;
         let delay = match c {
-            '\r' if chars.peek() == Some(&'\n') => continue, // "\r\n" is one Enter
+            '\r' if chars.peek() == Some(&'\n') => {
+                count(1);
+                continue; // "\r\n" is one Enter
+            }
+            '\r' | '\n' if how.shift_enter && chars.peek().is_some() => {
+                // A new line, not "send": Shift+Enter (the last line break of the text still presses Enter).
+                press(VK_RETURN, true, cancel, expected)?;
+                BOUNDARY_DELAY_MS
+            }
             '\r' | '\n' => {
                 press(VK_RETURN, false, cancel, expected)?;
                 BOUNDARY_DELAY_MS
@@ -110,11 +155,58 @@ fn type_guarded(text: &str, cancel: &AtomicBool, target: HWND, force_paste: bool
                 }
             },
         };
+        // The character is in: count it before anything can stop the run.
+        count(1);
         wait_for_foreground();
         pause(delay, cancel)?;
     }
     wait_for_foreground();
     Ok(false)
+}
+
+/// Types `text` as hardware scan codes (`KEYEVENTF_SCANCODE`), each key held ~35 ms: for games and canvases that
+/// read the keyboard directly (DirectInput, raw input, key-state polling) and ignore Unicode packets and
+/// `WM_CHAR`. Only characters on the current layout (shift included) and \n / \t; anything else fails before a
+/// key is sent. With `hwnd`, only while that window is in front.
+pub fn type_scancodes(hwnd: Option<isize>, text: &str, cancel: &AtomicBool) -> Result<()> {
+    let mut keys: Vec<(u16, bool)> = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        let (vk, shift) = match c {
+            '\r' => continue,
+            '\n' => (VK_RETURN, false),
+            '\t' => (VK_TAB, false),
+            _ => layout_key(c).ok_or_else(|| anyhow::anyhow!("'{c}' has no key on this keyboard layout; type it with the normal method"))?,
+        };
+        // SAFETY: MapVirtualKeyW only reads the keyboard layout.
+        let scan = unsafe { MapVirtualKeyW(vk as u32, windows::Win32::UI::Input::KeyboardAndMouse::MAPVK_VK_TO_VSC) } as u16;
+        if scan == 0 {
+            bail!("'{c}' has no scan code on this keyboard layout");
+        }
+        keys.push((scan, shift));
+    }
+    let expected = hwnd.map(|h| HWND(h as *mut c_void));
+    let _timer = FineTimer::new();
+    use windows::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_SCANCODE as SC;
+    const SHIFT_SCAN: u16 = 0x2A;
+    for (scan, shift) in keys {
+        check(cancel)?;
+        ensure_foreground(expected)?;
+        if shift {
+            send(&[key_input(0, SHIFT_SCAN, SC)])?;
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        let typed = send(&[key_input(0, scan, SC)]).and_then(|_| {
+            std::thread::sleep(Duration::from_millis(35));
+            send(&[key_input(0, scan, SC | KEYEVENTF_KEYUP)])
+        });
+        if shift {
+            std::thread::sleep(Duration::from_millis(8));
+            send(&[key_input(0, SHIFT_SCAN, SC | KEYEVENTF_KEYUP)])?;
+        }
+        typed?;
+        pause(30, cancel)?;
+    }
+    Ok(())
 }
 
 /// Presses and releases `vk` with a short hold, with shift around it if asked, after checking that the
@@ -231,11 +323,11 @@ pub(crate) fn to_crlf(text: &str) -> String {
 }
 
 /// Holds the clipboard open; closes it on drop.
-struct ClipboardLock;
+pub(crate) struct ClipboardLock;
 
 impl ClipboardLock {
     /// Opens the clipboard, retrying briefly while another app holds it.
-    fn open() -> Result<ClipboardLock> {
+    pub(crate) fn open() -> Result<ClipboardLock> {
         for _ in 0..20 {
             // SAFETY: OpenClipboard with no owner window is allowed; closed in Drop.
             if unsafe { OpenClipboard(None) }.is_ok() {
@@ -256,7 +348,7 @@ impl Drop for ClipboardLock {
 
 /// The user's clipboard, saved so a paste can put it back exactly.
 #[derive(Debug, PartialEq, Eq)]
-enum SavedClipboard {
+pub(crate) enum SavedClipboard {
     Empty,
     Text(String),
 }
@@ -269,7 +361,7 @@ fn formats_are_plain(formats: &[u32]) -> bool {
 
 /// Saves the clipboard when it is empty or holds only plain text. `None` when it holds anything else, can't be
 /// opened, or its text can't be read: then Foxy types instead of pasting, so nothing of the user's is lost.
-fn save_plain_clipboard() -> Option<SavedClipboard> {
+pub(crate) fn save_plain_clipboard() -> Option<SavedClipboard> {
     // One open for the check and the read, so the clipboard can't change in between.
     let _lock = ClipboardLock::open().ok()?;
     let mut formats = Vec::new();
@@ -292,7 +384,7 @@ fn save_plain_clipboard() -> Option<SavedClipboard> {
 }
 
 /// The clipboard's Unicode text. The caller holds a [`ClipboardLock`].
-fn read_text_locked() -> Option<String> {
+pub(crate) fn read_text_locked() -> Option<String> {
     // SAFETY: the clipboard is open; the handle is owned by the clipboard and only read while locked.
     unsafe {
         IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).ok()?;
@@ -312,7 +404,7 @@ fn read_text_locked() -> Option<String> {
 
 /// Replaces the clipboard with `text`. With `private`, also marks it so clipboard history and cloud clipboard
 /// skip it (what Foxy types may be sensitive).
-fn write_clipboard_text(text: &str, private: bool) -> Result<()> {
+pub(crate) fn write_clipboard_text(text: &str, private: bool) -> Result<()> {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let _lock = ClipboardLock::open()?;
     // SAFETY: the clipboard is open; the global block is sized for `wide` and, once SetClipboardData succeeds,
@@ -354,7 +446,7 @@ fn write_clipboard_text(text: &str, private: bool) -> Result<()> {
     Ok(())
 }
 
-fn clear_clipboard() -> Result<()> {
+pub(crate) fn clear_clipboard() -> Result<()> {
     let _lock = ClipboardLock::open()?;
     // SAFETY: the clipboard is open.
     unsafe { EmptyClipboard()? };

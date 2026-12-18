@@ -25,6 +25,13 @@ pub fn screenshot_png(region: Option<Rect>, max_side: u32) -> Result<(Vec<u8>, R
     Ok((encode_png(&bgra, w, h)?, rect))
 }
 
+/// The pixels of a screen area at full resolution, without the mouse cursor, as top-down BGRA (opaque), and the
+/// area actually captured (clipped to the screen). Foxy's own windows are left out, as in every capture.
+pub fn capture_pixels(region: Rect) -> Result<(Vec<u8>, Rect)> {
+    let rect = clip_to_screen(Some(region))?;
+    Ok((capture_bgra(rect, rect.w, rect.h, false)?, rect))
+}
+
 /// The region clipped to the virtual screen; an error if nothing is left.
 pub(crate) fn clip_to_screen(region: Option<Rect>) -> Result<Rect> {
     let screen = virtual_screen();

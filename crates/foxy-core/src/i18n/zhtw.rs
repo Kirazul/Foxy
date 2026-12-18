@@ -259,6 +259,7 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (CheckingResult, "正在檢查結果…"),
     (WaitWhileTalking, "正在聆聽… 我會等你。"),
     (MouseBusy, "你正在使用滑鼠，我稍等一下…"),
+    (ReleaseKey, "你正按住 {key}：放開後我繼續…"),
     (FullAccessStep, "完整存取權：{action}（{reason}）"),
     (SwitchingTo, "正在切換到 {title}"),
     (ReadingWindow, "正在讀取視窗…"),

@@ -9,7 +9,9 @@
 //!   wheel turn, key or mouse move of more than 32 px cancels.
 //! - **Shared** (default): Foxy has his own pointer and the user keeps working next to him. Moving the mouse,
 //!   turning the wheel and typing never stop him. A real click (any button, anywhere but Foxy's own windows) is
-//!   the user taking over and stops the task, and so does a real Esc (Foxy's own tagged presses never count).
+//!   the user taking over and stops the task. A real Esc stops it when the app Foxy works in is in front, or
+//!   pressed twice within a second anywhere else; never in Foxy's own windows, whose UI decides (the full chat
+//!   stops on Esc, the quick bar only closes). Foxy's own tagged presses never count (see [`esc_stops`]).
 //!   Input during a borrow of the real input also interrupts the borrow (Foxy retries once the user is still)
 //!   and is held back so it can't land in Foxy's window (see [`swallow_during_borrow`]).
 //!
@@ -20,11 +22,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use foxy_core::{INPUT_TAG, presence};
-use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT, MSG,
-    MSLLHOOKSTRUCT, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN, WindowFromPoint,
+    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT,
+    MSG, MSLLHOOKSTRUCT, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+    WM_XBUTTONDOWN, WM_XBUTTONUP, WindowFromPoint,
 };
 
 /// Mouse travel (px) that counts as the user taking over. A nudge of the desk or a resting hand moves the cursor
@@ -45,6 +48,12 @@ struct Shared {
     /// What tripped the watcher last: kind (1 move, 2 button, 3 wheel, 4 key) and detail (pixels or key code).
     reason_kind: AtomicU32,
     reason_detail: AtomicI32,
+    /// The process of the window Foxy works in (0: unknown): a real Esc there stops him.
+    target_pid: AtomicU32,
+    /// When the user last pressed Esc somewhere else (ms since the epoch), for the double Esc.
+    last_esc: AtomicU64,
+    /// Mouse buttons whose press was held back during a borrow (bit per button): their release is held back too.
+    swallowed: AtomicU32,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -77,6 +86,9 @@ impl Takeover {
                 shared: AtomicBool::new(false),
                 reason_kind: AtomicU32::new(0),
                 reason_detail: AtomicI32::new(0),
+                target_pid: AtomicU32::new(0),
+                last_esc: AtomicU64::new(0),
+                swallowed: AtomicU32::new(0),
             }
         });
         Takeover { shared }
@@ -100,6 +112,11 @@ impl Takeover {
     /// True with the shared-cursor rules.
     pub fn is_shared(&self) -> bool {
         self.shared.shared.load(Ordering::SeqCst)
+    }
+
+    /// The window Foxy works in now (0: none): a real Esc while it is in front stops the task.
+    pub fn target(&self, hwnd: isize) {
+        self.shared.target_pid.store(if hwnd == 0 { 0 } else { window_pid(hwnd) }, Ordering::SeqCst);
     }
 
     /// The flag actions check; true means stop now.
@@ -145,19 +162,63 @@ pub(crate) enum Input {
     Move,
     Button,
     Wheel,
-    Key,
 }
 
 const VK_ESCAPE: i32 = 0x1B;
 
 /// Shared-cursor rule: does this user event stop the task? A click does, unless it is on one of Foxy's own
-/// windows (his chat, mic button, approval card, settings, tray: their own UI handles it); a real Esc does.
-/// Moves, wheel turns and other keys never do (also during a borrow).
-pub(crate) fn shared_stops(input: Input, key: i32, on_foxy: bool) -> bool {
+/// windows (his chat, mic button, approval card, settings, tray: their own UI handles it). Esc is decided by
+/// [`esc_stops`]. Moves, wheel turns and other keys never do (also during a borrow).
+pub(crate) fn shared_stops(input: Input, on_foxy: bool) -> bool {
     match input {
         Input::Button => !on_foxy,
-        Input::Key => key == VK_ESCAPE,
         Input::Move | Input::Wheel => false,
+    }
+}
+
+/// Which window had the keyboard when the user pressed Esc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EscIn {
+    /// The app Foxy works in.
+    Target,
+    /// One of Foxy's own windows (chat, quick bar, settings): their UI handles Esc.
+    Foxy,
+    /// Any other app: the user's own Esc (closing a menu, a dialog) unless pressed twice.
+    Other,
+}
+
+/// How close two Esc presses must be to count as "stop" outside the app Foxy works in.
+const DOUBLE_ESC_MS: u64 = 1000;
+
+/// Shared-cursor rule for a real Esc: it stops the task in the app Foxy works in, never in Foxy's own windows (the
+/// quick bar closes on Esc, the full chat stops by itself), and elsewhere only as a double Esc within a second
+/// (`since_last`: milliseconds since the previous Esc there).
+pub(crate) fn esc_stops(where_: EscIn, since_last: Option<u64>) -> bool {
+    match where_ {
+        EscIn::Target => true,
+        EscIn::Foxy => false,
+        EscIn::Other => since_last.is_some_and(|ms| ms <= DOUBLE_ESC_MS),
+    }
+}
+
+/// The process owning a window (0 if none).
+fn window_pid(hwnd: isize) -> u32 {
+    let mut pid = 0u32;
+    // SAFETY: plain lookup; any handle value is accepted.
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut std::ffi::c_void), Some(&mut pid)) };
+    pid
+}
+
+/// Where the keyboard is now, for [`esc_stops`].
+fn esc_in(target_pid: u32) -> EscIn {
+    // SAFETY: plain lookup with no preconditions.
+    let front = window_pid(unsafe { GetForegroundWindow() }.0 as isize);
+    if front == std::process::id() {
+        EscIn::Foxy
+    } else if front != 0 && front == target_pid {
+        EscIn::Target
+    } else {
+        EscIn::Other
     }
 }
 
@@ -178,14 +239,38 @@ fn on_foxy_window(x: i32, y: i32) -> bool {
 
 /// During a borrow of the real input, the user's moves, presses and wheel turns are held back (the borrow stops
 /// at once and Foxy gives the input back): otherwise a key they press would land in Foxy's window, which is in
-/// front for those few milliseconds, and a move would shift Foxy's click. Releases always pass, so nothing stays
-/// stuck down.
+/// front for those few milliseconds, and a move would shift Foxy's click. Key releases always pass, so nothing
+/// stays stuck down.
 pub(crate) fn swallow_during_borrow(borrowing: bool, msg: u32) -> bool {
     borrowing
         && matches!(
             msg,
             WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN | WM_KEYDOWN | WM_SYSKEYDOWN
         )
+}
+
+/// The bit of a mouse button message (down or up) in the "swallowed presses" mask, 0 for other messages.
+fn button_bit(msg: u32) -> u32 {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONUP => 1,
+        WM_RBUTTONDOWN | WM_RBUTTONUP => 2,
+        WM_MBUTTONDOWN | WM_MBUTTONUP => 4,
+        WM_XBUTTONDOWN | WM_XBUTTONUP => 8,
+        _ => 0,
+    }
+}
+
+/// Mouse messages during and after a borrow: whether to hold this one back, and the new mask of presses held back.
+/// A press held back during a borrow has its release held back too (even once the borrow is over), so the app never
+/// sees a release without its press; a release whose press got through always passes.
+pub(crate) fn swallow_mouse(borrowing: bool, msg: u32, mask: u32) -> (bool, u32) {
+    let bit = button_bit(msg);
+    let up = matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+    if up {
+        return (mask & bit != 0, mask & !bit);
+    }
+    let swallow = swallow_during_borrow(borrowing, msg);
+    (swallow, if swallow { mask | bit } else { mask })
 }
 
 fn user_input(foxy: bool) -> bool {
@@ -227,7 +312,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         {
             if s.shared.load(Ordering::Relaxed) {
                 // Only presses are looked at: moves and wheel turns are the user's own business.
-                if is_down && shared_stops(input, 0, on_foxy_window(m.pt.x, m.pt.y)) {
+                if is_down && shared_stops(input, on_foxy_window(m.pt.x, m.pt.y)) {
                     trip(2, 0);
                 }
             } else if msg == WM_MOUSEMOVE {
@@ -253,8 +338,12 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             s.have_origin.store(true, Ordering::Relaxed);
         }
         // Checked after the rules above, so a real click stops Foxy even in the middle of a borrow.
-        if !foxy && swallow_during_borrow(presence::borrowing(), msg) {
-            return LRESULT(1);
+        if !foxy && let Some(s) = SHARED.get() {
+            let (swallow, mask) = swallow_mouse(presence::borrowing(), msg, s.swallowed.load(Ordering::Relaxed));
+            s.swallowed.store(mask, Ordering::Relaxed);
+            if swallow {
+                return LRESULT(1);
+            }
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -275,8 +364,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             && let Some(s) = SHARED.get()
         {
             if s.shared.load(Ordering::Relaxed) {
-                if shared_stops(Input::Key, k.vkCode as i32, false) {
-                    trip(4, k.vkCode as i32);
+                if k.vkCode as i32 == VK_ESCAPE {
+                    let now = now_ms();
+                    let where_ = esc_in(s.target_pid.load(Ordering::Relaxed));
+                    let last = s.last_esc.swap(if where_ == EscIn::Other { now } else { 0 }, Ordering::Relaxed);
+                    let since = (last != 0).then(|| now.saturating_sub(last));
+                    if esc_stops(where_, since) {
+                        trip(4, k.vkCode as i32);
+                    }
                 }
             } else {
                 trip(4, k.vkCode as i32);
@@ -317,16 +412,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn with_the_shared_cursor_clicks_and_esc_stop() {
-        assert!(shared_stops(Input::Button, 0, false), "a real click anywhere is a take-over");
-        assert!(!shared_stops(Input::Button, 0, true), "clicks on Foxy's own windows are his UI's business");
-        assert!(shared_stops(Input::Key, VK_ESCAPE, false));
-        for key in [0x0D, 0x41, 0x20, 0x11] {
-            assert!(!shared_stops(Input::Key, key, false), "typing (key {key:#x}) never stops the task");
-        }
+    fn with_the_shared_cursor_clicks_stop_and_keys_dont() {
+        assert!(shared_stops(Input::Button, false), "a real click anywhere is a take-over");
+        assert!(!shared_stops(Input::Button, true), "clicks on Foxy's own windows are his UI's business");
         for input in [Input::Move, Input::Wheel] {
-            assert!(!shared_stops(input, 0, false), "{input:?} never stops the task");
+            assert!(!shared_stops(input, false), "{input:?} never stops the task");
         }
+    }
+
+    #[test]
+    fn esc_stops_in_the_target_app_or_twice_elsewhere_never_in_foxys_windows() {
+        assert!(esc_stops(EscIn::Target, None), "Esc in the app Foxy works in");
+        assert!(!esc_stops(EscIn::Other, None), "one Esc closing the user's own menu elsewhere");
+        assert!(!esc_stops(EscIn::Other, Some(1500)), "two Esc far apart");
+        assert!(esc_stops(EscIn::Other, Some(400)), "a double Esc within a second anywhere");
+        assert!(!esc_stops(EscIn::Foxy, None), "Esc in the quick bar only closes it");
+        assert!(!esc_stops(EscIn::Foxy, Some(100)), "not even twice: the chat's own UI decides");
+    }
+
+    #[test]
+    fn a_release_is_held_back_only_when_its_press_was() {
+        let (swallow, mask) = swallow_mouse(true, WM_LBUTTONDOWN, 0);
+        assert!(swallow && mask == 1, "the press during a borrow is held back");
+        let (swallow, mask) = swallow_mouse(false, WM_LBUTTONUP, mask);
+        assert!(swallow && mask == 0, "so is its release, even after the borrow");
+        assert_eq!(swallow_mouse(false, WM_LBUTTONUP, 0), (false, 0), "a release whose press got through passes");
+        assert_eq!(swallow_mouse(true, WM_RBUTTONUP, 1), (false, 1), "another button's release passes");
+        assert_eq!(swallow_mouse(true, WM_MOUSEMOVE, 0), (true, 0));
     }
 
     #[test]
