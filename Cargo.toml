@@ -17,6 +17,7 @@ foxy-brain = { path = "crates/foxy-brain" }
 foxy-face = { path = "crates/foxy-face" }
 foxy-voice = { path = "crates/foxy-voice" }
 foxy-mcp = { path = "crates/foxy-mcp" }
+foxy-web = { path = "crates/foxy-web" }
 
 [profile.release]
 opt-level = 3

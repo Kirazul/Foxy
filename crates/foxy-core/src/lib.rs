@@ -121,6 +121,10 @@ pub struct Element {
     /// No area on screen (e.g. YouTube's volume slider before hovering): it can't be clicked, but its value can be
     /// read and set.
     pub hidden: bool,
+    /// Scrolled out of view (web pages read through the browser): no point to click, but actions by id still
+    /// reach it (it is scrolled into view first).
+    #[serde(default)]
+    pub offscreen: bool,
 }
 
 /// A range value: where a slider or progress bar is between its minimum and maximum.
@@ -195,6 +199,8 @@ impl Scene {
             }
             if e.hidden {
                 s.push_str(" hidden");
+            } else if e.offscreen {
+                s.push_str(" offscreen");
             } else {
                 // The centre is all the model needs to click; full rectangles cost ~40% more tokens.
                 let (cx, cy) = e.rect.center();
@@ -245,7 +251,7 @@ impl Scene {
             e.value.hash(&mut h);
             e.level.map(|l| l.value.to_bits()).hash(&mut h);
             (e.checked, e.expanded, e.selected).hash(&mut h);
-            (e.rect.x, e.rect.y, e.rect.w, e.rect.h, e.focused, e.enabled).hash(&mut h);
+            (e.rect.x, e.rect.y, e.rect.w, e.rect.h, e.focused, e.enabled, e.offscreen).hash(&mut h);
         }
         h.finish()
     }

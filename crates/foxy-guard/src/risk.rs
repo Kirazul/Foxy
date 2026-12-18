@@ -268,6 +268,12 @@ pub fn classify_draw(scene: &Scene) -> Verdict {
     Verdict::new(Risk::Notice, "draw on the canvas")
 }
 
+/// Attaching files from this PC to a web page's file input: the files leave the PC, so it is always the user's
+/// call, whatever the page or the model says.
+pub fn classify_upload(files: usize, site: &str) -> Verdict {
+    Verdict::new(Risk::Approve, format!("sending {files} file(s) from this PC to {site}"))
+}
+
 /// Hovering the pointer (tooltips, hover menus) and showing marks in Guide mode change nothing.
 pub fn classify_hover() -> Verdict {
     Verdict::safe()

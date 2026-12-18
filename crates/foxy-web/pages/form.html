@@ -1,0 +1,19 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Foxy test: sign-up form</title>
+<style>body{font:15px system-ui;max-width:640px;margin:20px auto}label{display:block;margin:10px 0 4px}input,select,textarea{width:100%;padding:6px;font:inherit}</style></head>
+<body><header><nav aria-label="Main"><a href="#">Home</a> · <a href="#">Pricing</a> · <a href="#">Help</a></nav></header>
+<main><h1>Create your account</h1><p>All fields marked * are required. We never share your data.</p>
+<form id="f" onsubmit="event.preventDefault(); done();">
+<label for="first">First name *</label><input id="first" name="first" required autocomplete="given-name">
+<label for="last">Last name *</label><input id="last" name="last" required>
+<label for="email">Email *</label><input id="email" type="email" required>
+<label for="country">Country</label><select id="country"><option value="">Choose…</option><option value="fr">France</option><option value="tn">Tunisia</option><option value="de">Germany</option><option value="ca">Canada</option></select>
+<label for="dob">Date of birth</label><input id="dob" type="date">
+<fieldset><legend>Plan</legend><label><input type="radio" name="plan" value="free" checked> Free</label><label><input type="radio" name="plan" value="pro"> Pro (9 €/month)</label></fieldset>
+<label for="bio">About you</label><textarea id="bio" rows="3"></textarea>
+<label><input type="checkbox" id="news"> Send me the newsletter</label>
+<label><input type="checkbox" id="terms" required> I accept the terms *</label>
+<button type="submit">Create account</button>
+</form><p id="result" role="status"></p></main>
+<script>function done(){const v=id=>document.getElementById(id).value;const plan=document.querySelector('input[name=plan]:checked').value;
+document.getElementById('result').textContent='Account created for '+v('first')+' '+v('last')+' <'+v('email')+'>, country='+v('country')+', plan='+plan+', newsletter='+document.getElementById('news').checked+', bio='+v('bio');document.title='Foxy test: done';}</script>
+</body></html>

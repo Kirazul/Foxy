@@ -86,12 +86,13 @@ pub fn run_task(goal: &str) -> Result<i32> {
         println!("  (what stopped it: {})", takeover.reason());
     }
     println!(
-        "\n{} {}\n  {} steps, {} tokens, {:.1} s",
+        "\n{} {}\n  {} steps, {} tokens, {:.1} s, {} screenshots",
         if out.success { "Done:" } else { "Not done:" },
         out.summary,
         out.steps,
         out.tokens,
-        out.seconds
+        out.seconds,
+        out.screenshots
     );
     Ok(if out.success { 0 } else { 1 })
 }

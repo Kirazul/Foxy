@@ -1,0 +1,11 @@
+[package]
+name = "foxy-web"
+description = "Foxy's web engine: a small CDP client of its own for a browser Foxy launches, page snapshots with stable refs, exact actions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+foxy-core.workspace = true
+anyhow = "1.0.105"
+serde_json = "1.0.157"
