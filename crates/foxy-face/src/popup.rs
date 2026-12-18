@@ -281,6 +281,11 @@ fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<S
     })
 }
 
+/// Pure: the window rect `w` covers part of the target `t`.
+fn covers(w: RECT, t: foxy_core::Rect) -> bool {
+    w.left < t.x + t.w && t.x < w.right && w.top < t.y + t.h && t.y < w.bottom
+}
+
 /// Pure: should the chat step aside for Foxy's pointer? Only while he works and his pointer is actually over it
 /// (where it is drawn now, never where it is headed: the destination alone is no reason to hide).
 fn steps_aside(busy: bool, visible: bool, over: bool) -> bool {
@@ -439,6 +444,8 @@ struct Popup {
     paused: bool,
     /// The running task's newest phase (Thinking, Looking, Acting, …), cleared when it ends.
     task_status: Option<foxy_core::TaskStatus>,
+    /// What Foxy is about to act on (screen pixels), while a task runs: the chat never covers it.
+    target: Option<foxy_core::Rect>,
     /// The kind of the task's phase and when it began (the elapsed time of a long model call).
     phase_since: (&'static str, Instant),
     /// The header's status line as painted, the one before it, when it changed and whether it slides (a new kind
@@ -581,6 +588,7 @@ pub fn init() -> anyhow::Result<()> {
             pose: foxy_core::Pose::Peek,
             paused: false,
             task_status: None,
+            target: None,
             phase_since: ("", Instant::now()),
             line: StatusLine::default(),
             status_at: None,
@@ -1075,8 +1083,19 @@ pub fn log(line: &str) {
     });
 }
 
+/// Foxy is about to act on `r`: if the chat covers it, it steps aside until he works elsewhere or the task ends.
+pub fn set_target(r: foxy_core::Rect) {
+    with(|p| {
+        p.target = (r.w > 0 && r.h > 0).then_some(r);
+        p.update_click_through();
+    });
+}
+
 pub fn set_busy(on: bool) {
     with(|p| {
+        if !on {
+            p.target = None;
+        }
         if on && !p.busy {
             p.steps = 0;
             p.step_text.clear();
@@ -1632,7 +1651,7 @@ impl Popup {
         }
         let m = self.px(12.0);
         let inside = |(x, y): (i32, i32)| x >= rc.left - m && x < rc.right + m && y >= rc.top - m && y < rc.bottom + m;
-        foxy_core::ghost::frame().is_some_and(|f| inside((f.x, f.y)))
+        foxy_core::ghost::frame().is_some_and(|f| inside((f.x, f.y))) || self.target.is_some_and(|t| covers(rc, t))
     }
 
     /// While Foxy works, the chat steps aside when his pointer is over it, so his click lands on what is
@@ -3460,6 +3479,14 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chat_never_covers_what_foxy_works_on() {
+        let chat = RECT { left: 100, top: 100, right: 500, bottom: 700 };
+        assert!(covers(chat, foxy_core::Rect::new(450, 650, 120, 30)), "a corner under it");
+        assert!(!covers(chat, foxy_core::Rect::new(500, 100, 50, 50)), "just beside it");
+        assert!(!covers(chat, foxy_core::Rect::new(10, 10, 90, 90)));
+    }
 
     #[test]
     fn long_model_calls_show_their_time_and_never_look_stuck() {

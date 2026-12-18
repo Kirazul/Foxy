@@ -136,4 +136,5 @@ messages! {
     DoWorking,
     StatusStillWorking,
     ElapsedSecs,
+    NoticeOk,
 }

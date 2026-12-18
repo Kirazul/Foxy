@@ -367,4 +367,5 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DoWorking, "處理中"),
     (StatusStillWorking, "仍在處理…"),
     (ElapsedSecs, "{n} 秒"),
+    (NoticeOk, "確定"),
 ];

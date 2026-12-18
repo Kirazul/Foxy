@@ -258,13 +258,47 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         Some("fox") => fox_tour(args.get(1).map_or("dark", String::as_str), args.get(2).map_or(".", String::as_str))?,
+        Some("notice") => notice_tour(args.get(1).map_or("dark", String::as_str), args.get(2).map_or(".", String::as_str))?,
         Some("relaunch") => relaunch(args.get(1).map(String::as_str).unwrap_or_default(), args.get(2).map_or(".", String::as_str))?,
         _ => {
-            eprintln!("usage: ui_tour fox <dark|light> <dir> | ui_tour relaunch <foxy.exe> <dir>");
+            eprintln!("usage: ui_tour fox <dark|light> <dir> | ui_tour notice <dark|light> <dir> | ui_tour relaunch <foxy.exe> <dir>");
             2
         }
     };
     std::process::exit(code);
+}
+
+/// Foxy's own notice (in place of the system message box): shown, photographed, closed with Enter, gone.
+fn notice_tour(theme: &str, dir: &str) -> anyhow::Result<i32> {
+    std::fs::create_dir_all(dir)?;
+    // SAFETY: set before any other thread starts; process environment only.
+    unsafe {
+        std::env::set_var("FOXY_THEME", theme);
+        std::env::set_var("FOXY_SHOW_IN_CAPTURE", "1");
+    }
+    let me = std::process::id();
+    let (dir2, theme2) = (dir.to_string(), theme.to_string());
+    let checker = std::thread::spawn(move || {
+        let mut c = Checks(Vec::new());
+        let up = wait_for(2000, || !windows_of(me, "FoxyFaceNotice").is_empty());
+        c.check(up, "the notice shows");
+        if let Some(&h) = windows_of(me, "FoxyFaceNotice").first() {
+            pause(400);
+            shot(&dir2, &format!("{theme2}-notice"), around(rect_of(h), 0));
+            // SAFETY: a key posted to our own window.
+            unsafe {
+                let _ = PostMessageW(Some(h), WM_KEYDOWN, WPARAM(0x0D), LPARAM(0));
+            }
+        }
+        c
+    });
+    let t0 = Instant::now();
+    foxy_face::notice("Foxy is already running. Press Win+Shift+F or click him at the edge of your screen.");
+    let mut c = checker.join().map_err(|_| anyhow::anyhow!("checker"))?;
+    c.check(t0.elapsed() < Duration::from_secs(5), "Enter closes it and the call returns");
+    c.check(windows_of(me, "FoxyFaceNotice").is_empty(), "nothing of it stays");
+    println!("{}", if c.0.is_empty() { "PASS" } else { "FAIL" });
+    Ok(i32::from(!c.0.is_empty()))
 }
 
 fn fox_tour(theme: &str, dir: &str) -> anyhow::Result<i32> {

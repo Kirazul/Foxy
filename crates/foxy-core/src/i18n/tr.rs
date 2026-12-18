@@ -366,4 +366,5 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DoWorking, "Çalışıyor"),
     (StatusStillWorking, "Hâlâ üzerinde çalışıyor…"),
     (ElapsedSecs, "{n} sn"),
+    (NoticeOk, "Tamam"),
 ];

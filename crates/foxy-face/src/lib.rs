@@ -31,6 +31,7 @@ mod hit;
 mod ink;
 mod md;
 mod menu;
+mod notice;
 mod onboarding;
 mod overlay;
 #[doc(hidden)]
@@ -364,6 +365,12 @@ impl std::fmt::Debug for Secret {
 #[doc(hidden)]
 pub fn no_input_injection() {
     win::NO_INJECT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A notice in Foxy's style (before his face is up), blocking until the user closes it: Foxy's own
+/// `MessageBoxW`.
+pub fn notice(text: &str) {
+    notice::show(text);
 }
 
 /// Open a web page in the user's browser. Only `https://` pages (and `http://` on this PC) are opened.

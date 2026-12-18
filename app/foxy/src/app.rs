@@ -30,8 +30,6 @@ use foxy_face::{Face, FaceCmd, FaceEvent, Mic, Mode, ModelList, OllamaInfo, Sett
 use foxy_guard::Takeover;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
-use windows::core::{HSTRING, w};
 
 use crate::{config, models, relaunch};
 
@@ -289,10 +287,7 @@ fn yes_or_no(text: &str) -> Option<bool> {
 }
 
 fn message(text: &str) {
-    // SAFETY: plain modal message box with valid strings.
-    unsafe {
-        MessageBoxW(None, &HSTRING::from(text), w!("Foxy"), MB_OK | MB_ICONINFORMATION);
-    }
+    foxy_face::notice(text);
 }
 
 /// Run Foxy until the user quits. Returns the process exit code.
