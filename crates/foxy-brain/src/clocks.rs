@@ -32,7 +32,7 @@ fn append(file: PathBuf, line: &str) {
     if std::fs::metadata(&file).is_ok_and(|m| m.len() > 5_000_000)
         && let Ok(text) = std::fs::read_to_string(&file)
     {
-        let _ = std::fs::write(&file, &text[text.len() / 2..].split_once('\n').map(|(_, rest)| rest).unwrap_or(""));
+        let _ = std::fs::write(&file, text[text.len() / 2..].split_once('\n').map(|(_, rest)| rest).unwrap_or(""));
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
         let _ = writeln!(f, "{line}");

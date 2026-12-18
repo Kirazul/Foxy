@@ -279,6 +279,36 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     };
 
     host.pose(Pose::Think);
+    // Instant commands ("scroll down", "next tab", "open Notepad", "again"): no model at all, same guard.
+    if let Some(calls) = crate::instant::parse(goal) {
+        let clock = Instant::now();
+        let mut failed: Option<String> = run.look().err().map(|e| tf(Msg::ScreenUnreadable, &[("error", &e)]));
+        for call in &calls {
+            if failed.is_some() {
+                break;
+            }
+            pulse.set(phase_of(call));
+            if drive(host, &call.name) {
+                run.hands_out();
+            }
+            match run.execute(call) {
+                Ok(r) => host.result(&call.name, &r),
+                Err(_) if run.cancelled() => failed = Some(t(Msg::StoppedTakeover).into()),
+                Err(e) => {
+                    host.result(&call.name, &format!("error: {e}"));
+                    failed = Some(format!("{e}"));
+                }
+            }
+        }
+        host.driving(false);
+        let ms = clock.elapsed().as_secs_f64() * 1000.0;
+        crate::clocks::instant(goal, ms, failed.is_none());
+        host.debug(&format!("timing instant command: {ms:.0} ms, no model call"));
+        return match failed {
+            None => end(true, format!("✓ {}", clip(goal.trim(), 60)), 1, 0),
+            Some(why) => end(false, why, 1, 0),
+        };
+    }
     let task = task_message(goal, host.user_name().as_deref(), &host.earlier());
     // The local decision model: what kind of request this is and the language to answer in (well under 1 ms).
     let fallback = fallback_language(std::env::var("FOXY_LANGUAGE").ok().as_deref());
@@ -547,7 +577,6 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
             }
             Flow::Reply(model.join().unwrap_or_else(|_| Err(anyhow!("the model call failed"))), results)
         });
-        drop(stop);
         let (reply, results) = match flow {
             Flow::End(o) => return o,
             Flow::Reply(r, results) => (r, results),
@@ -696,7 +725,7 @@ fn too_long(error: &str) -> bool {
 
 /// Shortens the history after a context overflow: no screenshots, only the latest screen table, and long tool
 /// results clipped. The system prompt, the task and the order of messages stay.
-fn trim_history(messages: &mut Vec<Value>) {
+fn trim_history(messages: &mut [Value]) {
     strip_shots(messages, OLD_SHOT);
     let screens: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| is_screen(m)).map(|(i, _)| i).collect();
     for &i in screens.iter().rev().skip(1) {

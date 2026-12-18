@@ -4,10 +4,12 @@
 //! - `foxy do "task"`  run one task from the command line and print what happens
 //! - `foxy mcp`        MCP server over stdio, for Claude Code, Codex, Cursor…
 //! - `foxy doctor`     check that everything Foxy needs works on this PC
+//! - `foxy bench`      measure where the time goes (see bench.rs)
 
 #![windows_subsystem = "windows"]
 
 mod app;
+mod bench;
 mod config;
 mod console;
 mod doctor;
@@ -24,6 +26,8 @@ USAGE
                        hold = talk; Ctrl+Alt+Space: hold = talk, tap = hands-free; right-click the tray
                        icon for Settings)
   foxy do \"<task>\"     run one task now and print each step (risky steps are refused)
+  foxy bench [--model N] [--clocks]
+                      measure where the time goes (offline; N model calls; the clocks of real tasks)
   foxy mcp             MCP server over stdio (e.g. `claude mcp add foxy -- foxy mcp`)
   foxy doctor          check this PC: model key and endpoint, voice, screen reading, OCR, microphone
   foxy --version
@@ -43,17 +47,78 @@ SETTINGS (the Settings window saves these in your user environment; setx works t
   FOXY_READ_ONLY=1              Foxy can look but never act
 ";
 
+/// Lets go of the modifier keys and mouse buttons that are down (Foxy may have pressed them when it crashed).
+fn release_held_input() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let keys = [VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
+    let mut events: Vec<INPUT> = Vec::new();
+    for vk in keys {
+        // SAFETY: reads the key state; no pointers.
+        if unsafe { GetAsyncKeyState(vk.0 as i32) } < 0 {
+            let mut i = INPUT { r#type: INPUT_KEYBOARD, ..Default::default() };
+            i.Anonymous.ki = KEYBDINPUT { wVk: vk, dwFlags: KEYEVENTF_KEYUP, ..Default::default() };
+            events.push(i);
+        }
+    }
+    for (vk, up) in [(VK_LBUTTON, MOUSEEVENTF_LEFTUP), (VK_RBUTTON, MOUSEEVENTF_RIGHTUP), (VK_MBUTTON, MOUSEEVENTF_MIDDLEUP)] {
+        // SAFETY: as above.
+        if unsafe { GetAsyncKeyState(vk.0 as i32) } < 0 {
+            let mut i = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+            i.Anonymous.mi = MOUSEINPUT { dwFlags: up, ..Default::default() };
+            events.push(i);
+        }
+    }
+    if !events.is_empty() {
+        // SAFETY: a valid slice of fully initialized INPUT structures.
+        unsafe {
+            SendInput(&events, size_of::<INPUT>() as i32);
+        }
+    }
+}
+
+/// Appends the panic to `%LOCALAPPDATA%\Foxy\crash.log` and returns a one-line version for the user.
+fn crash_note(panic: &str) -> String {
+    let line = panic.lines().next().unwrap_or("").chars().take(300).collect::<String>();
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Foxy")) {
+        let _ = std::fs::create_dir_all(&dir);
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let entry = format!("--- {at} foxy {}\n{panic}\n{backtrace}\n", env!("CARGO_PKG_VERSION"));
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
+            let _ = f.write_all(entry.as_bytes());
+        }
+    }
+    line
+}
+
 fn main() {
     // Physical pixels everywhere, on every monitor.
     // SAFETY: called once at startup before any window exists.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    // Whatever happens, never leave the user with Foxy's cursor.
+    // Whatever happens, never leave the user with Foxy's cursor or a key Foxy was holding. With panic = "abort"
+    // the process ends right after this hook: keep a note of why, and tell the user in the GUI build.
+    let gui = matches!(std::env::args().nth(1).as_deref(), None | Some("run"));
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         foxy_face::restore_system_cursors();
+        release_held_input();
+        let note = crash_note(&info.to_string());
         default_hook(info);
+        if gui {
+            let text = format!("Foxy ran into a problem and has to close. Sorry!\n\nDetails: {note}");
+            // SAFETY: plain modal message box with valid strings.
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    None,
+                    &windows::core::HSTRING::from(text),
+                    windows::core::w!("Foxy"),
+                    windows::Win32::UI::WindowsAndMessaging::MB_OK | windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+                );
+            }
+        }
     }));
 
     config::import_saved_settings();
@@ -64,6 +129,10 @@ fn main() {
         Some("do") => {
             console::attach();
             console::run_task(&args[1..].join(" "))
+        }
+        Some("bench") => {
+            console::attach();
+            bench::run(&args[1..])
         }
         Some("doctor") => {
             console::attach();

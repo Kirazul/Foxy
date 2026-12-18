@@ -2,6 +2,7 @@
 
 mod agent;
 mod clocks;
+pub mod instant;
 mod knowledge;
 mod llm;
 mod prompt;
@@ -10,4 +11,5 @@ pub mod skills;
 mod tools;
 
 pub use agent::{Host, Outcome, run_task};
+pub use clocks::path as clocks_path;
 pub use llm::{Client, Event, Opts, Reply, ToolCall};
