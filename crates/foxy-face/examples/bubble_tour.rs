@@ -109,6 +109,8 @@ fn main() -> anyhow::Result<()> {
     unsafe {
         std::env::set_var("FOXY_THEME", &theme);
         std::env::set_var("FOXY_CHAT_HISTORY", "off");
+        // Its own saved window state, never the user's (HKCU\Software\Foxy\Test\demo).
+        std::env::set_var("FOXY_INSTANCE", "demo");
         std::env::set_var("FOXY_SHOW_IN_CAPTURE", "1");
         std::env::set_var("FOXY_SHARED_CURSOR", "0");
     }

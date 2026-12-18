@@ -383,8 +383,15 @@ pub fn icon_face() -> &'static str {
     FACE.get_or_init(|| if face_exists("Segoe Fluent Icons") { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" })
 }
 
-/// Foxy's own small UI state (window positions) lives in HKCU\Software\Foxy. Never secrets.
-const STATE_KEY: &str = "Software\\Foxy";
+/// Foxy's own small UI state (window positions, where the fox sits) lives in HKCU\Software\Foxy. Never
+/// secrets. A test copy (`FOXY_INSTANCE=<name>`: demos, stress runs) keeps its own under Software\Foxy\Test\<name>,
+/// so it never moves the user's own windows or fox.
+fn state_key() -> String {
+    match std::env::var("FOXY_INSTANCE").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        Some(i) => format!("Software\\Foxy\\Test\\{i}"),
+        None => "Software\\Foxy".into(),
+    }
+}
 
 pub fn state_get(name: &str) -> Option<String> {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
@@ -394,7 +401,7 @@ pub fn state_get(name: &str) -> Option<String> {
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            &windows::core::HSTRING::from(STATE_KEY),
+            &windows::core::HSTRING::from(state_key()),
             &windows::core::HSTRING::from(name),
             RRF_RT_REG_SZ,
             None,
@@ -416,7 +423,7 @@ pub fn state_set(name: &str, value: &str) {
     let _ = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
-            &windows::core::HSTRING::from(STATE_KEY),
+            &windows::core::HSTRING::from(state_key()),
             &windows::core::HSTRING::from(name),
             REG_SZ.0,
             Some(data.as_ptr().cast()),

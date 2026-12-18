@@ -71,6 +71,8 @@ fn main() -> anyhow::Result<()> {
     // The chat keeps its history in a file: a demo never touches the user's own.
     // SAFETY: before any other thread exists.
     unsafe { std::env::set_var("FOXY_CHAT_HISTORY", "off") };
+    // Its own saved window state, never the user's (HKCU\Software\Foxy\Test\demo).
+    unsafe { std::env::set_var("FOXY_INSTANCE", "demo") };
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("states") {
         return states(&args);

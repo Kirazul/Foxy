@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::{FaceCmd, FaceEvent, bubble, card, cursor, guard, hit, hotkey, onboarding, overlay, popup, settings, tray, win};
+use crate::{FaceCmd, FaceEvent, bubble, card, cursor, fox, guard, hit, hotkey, onboarding, overlay, popup, settings, tray, win};
 
 /// Posted to the main window when a command is waiting in the channel.
 pub const WM_FACE_CMD: u32 = WM_APP + 1;
@@ -146,6 +146,7 @@ fn setup() -> anyhow::Result<HWND> {
 
     overlay::init()?;
     bubble::init()?;
+    fox::init()?;
     card::init()?;
     popup::init()?;
     settings::init(popup::hwnds().0)?;
@@ -187,6 +188,7 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::VoiceModels(list) => settings::voice_models(list),
         FaceCmd::Ollama(info) => settings::ollama(info),
         FaceCmd::Say(text) => bubble::say(&text),
+        FaceCmd::SayReachable(text) => bubble::say_with(&text, true),
         FaceCmd::Leave => {
             bubble::say("");
             overlay::leave();
@@ -209,6 +211,7 @@ fn handle(cmd: FaceCmd) {
         FaceCmd::Busy(on) => {
             hit::set_busy(on);
             popup::set_busy(on);
+            fox::sync();
         }
         FaceCmd::CursorSkin(on) => {
             if on {
@@ -299,6 +302,7 @@ pub fn quit() {
     tray::remove();
     hotkey::unregister_all(main_hwnd());
     overlay::destroy();
+    fox::destroy();
     bubble::destroy();
     card::destroy();
     popup::destroy();
@@ -313,6 +317,7 @@ fn tick() {
     let now = std::time::Instant::now();
     let a = overlay::tick(now);
     sync_anchor();
+    fox::sync();
     let b = bubble::tick(now);
     let c = popup::tick();
     let d = guard::repay();

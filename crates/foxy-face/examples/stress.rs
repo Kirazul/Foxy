@@ -141,7 +141,8 @@ fn share(w: i32, h: i32, px: &[u32], colors: &[u32]) -> f64 {
 }
 
 const DARK: [u32; 2] = [0x262624, 0x30302E];
-const BUBBLE: [u32; 1] = [0xFAF9F5];
+// The bubble: light, or the raised dark surface in dark mode.
+const BUBBLE: [u32; 2] = [0xFAF9F5, 0x30302E];
 
 /// What a painted window of this class mostly shows (dark theme) and the least share of it, or None for windows
 /// without a check (the fox, his cursor, the lane: sprites that are mostly transparent).
@@ -701,6 +702,8 @@ fn main() -> anyhow::Result<()> {
     // The chat keeps its history in a file: never the user's own.
     // SAFETY: before any other thread exists.
     unsafe { std::env::set_var("FOXY_CHAT_HISTORY", format!("{out}/chat-history.txt")) };
+    // Its own saved window state, never the user's (HKCU\Software\Foxy\Test\demo).
+    unsafe { std::env::set_var("FOXY_INSTANCE", "demo") };
     let mut run = Run { out, failures: Vec::new(), shots: 0 };
     let (tx, rx) = std::sync::mpsc::channel();
     let face = Face::start(tx)?;

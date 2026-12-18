@@ -140,12 +140,15 @@ restart.
 - **General:** language (Automatic follows Windows; previewed live, Cancel goes back), fox size, dark / light /
   system theme, your hotkey, full access.
 
-Settings are saved as user environment variables, so scripts and `foxy do` see the same values:
+Settings are saved as user environment variables, so scripts and `foxy do` see the same values. Keys are the
+exception: Settings keeps them in Windows Credential Manager (`Foxy/<provider>`, `Foxy/active`); a key set as an
+environment variable still works and wins. Keys an older version saved in plain text move there on the next start
+(the plain copy is removed only after the stored one reads back the same).
 
 | Variable | Default | What |
 |---|---|---|
-| `FOXY_API_KEY` (or `GROQ_API_KEY`) | — | The active model key |
-| `FOXY_KEY_<PROVIDER>` | — | Each provider's own key (`FOXY_KEY_ANTHROPIC`, `FOXY_KEY_OPENROUTER`…), written by Settings so switching providers keeps keys |
+| `FOXY_API_KEY` (or `GROQ_API_KEY`) | — | The active model key (Settings stores it in Credential Manager instead) |
+| `FOXY_KEY_<PROVIDER>` | — | Each provider's own key (`FOXY_KEY_ANTHROPIC`, `FOXY_KEY_OPENROUTER`…); Settings stores them in Credential Manager so switching providers keeps keys |
 | `FOXY_BASE_URL` | `https://api.groq.com/openai/v1` | `https://api.anthropic.com/v1` for Claude, or any OpenAI-compatible endpoint |
 | `FOXY_API_STYLE` | from the endpoint | `responses` (OpenAI's Responses API; the default on `api.openai.com`), `chat` (Chat Completions), `anthropic` (Claude's Messages API) |
 | `FOXY_MODEL` | `openai/gpt-oss-120b` | Agent model, e.g. `claude-haiku-5-5` |
@@ -153,6 +156,14 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_HOTKEY` | `Win+Shift+F` | Any Ctrl / Alt / Win combo, e.g. `Ctrl+Alt+F` |
 | `FOXY_VOICE_HOTKEY` | `Ctrl+Alt+Space` | The voice shortcut (`Ctrl+Alt+V` if Space is taken) |
 | `FOXY_WAKE_WORD` | on | `0` to stop listening for "Foxy" (the microphone is then released) |
+| `FOXY_WAKE_PHRASE` | `Foxy` | What he listens for: `Hey Foxy`, `OK Foxy`, or your own phrase (checked in Settings › Voice) |
+| `FOXY_WAKE_SENSITIVITY` | `50` | `0`–`100`: higher hears you more easily and wakes by mistake more often |
+| `FOXY_VOICE_MODEL` | the installed one | Offline speech model id (Settings › Voice downloads, switches and deletes them) |
+| `FOXY_SPEAK_REPLIES` | off | `1` = Foxy reads his answers aloud, offline (Esc stops) |
+| `FOXY_SOUNDS` | on | `0` = no chimes (listening, sent, done, needs your OK, stopped) |
+| `FOXY_SOUND_VOLUME` | `70` | `0`–`100` |
+| `FOXY_MODE` | ask first | How he works (the chat header's switch): `ask` (your saved settings), `background` (his own pointer), `drive` (the real mouse), `guide` (shows the way, you act) |
+| `FOXY_CHAT_HISTORY` | on | `off` = the chat isn't kept in `%LOCALAPPDATA%\Foxy\` (keys are never written there) |
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
 | `FOXY_LANGUAGE` | the installer's choice | Interface language and Foxy's fallback reply language: `auto` (Windows display language, else English), `en`, `fr`, `ar`, `de`, `es`, `it`, `ptbr`, `pt`, `nl`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zhcn`, `zhtw` (BCP-47 tags such as `pt-BR` work too) |

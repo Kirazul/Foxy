@@ -14,6 +14,7 @@ mod config;
 mod console;
 mod doctor;
 mod models;
+mod relaunch;
 mod secrets;
 mod signin;
 

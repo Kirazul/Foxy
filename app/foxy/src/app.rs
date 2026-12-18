@@ -33,7 +33,7 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
 use windows::core::{HSTRING, w};
 
-use crate::{config, models};
+use crate::{config, models, relaunch};
 
 /// State shared between the event router and the agent's host.
 #[derive(Default)]
@@ -297,15 +297,23 @@ pub fn run() -> Result<i32> {
     config::apply_language();
     // One Foxy per user session.
     // SAFETY: creating a named mutex; the handle lives for the whole process.
-    let _instance = unsafe { CreateMutexW(None, true, w!("Local\\FoxyAgent-1")) };
+    let _instance = unsafe { CreateMutexW(None, true, &relaunch::object_name("FoxyAgent-1")) };
     // SAFETY: reads the last error of the call above on this thread.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        message(t(Msg::AlreadyRunning));
+        // Foxy is already running: wake that one up (he peeks out and says how to reach him) and leave quietly.
+        // A running Foxy too old to listen for this gets the old message box.
+        if !relaunch::signal() {
+            message(t(Msg::AlreadyRunning));
+        }
         return Ok(0);
     }
+    // Opened before anything is shown, so a second launch from now on reaches this one.
+    let relaunched = relaunch::listen();
 
     // Keys saved in plain text by older versions move to Windows Credential Manager.
-    config::migrate_keys();
+    if relaunch::instance().is_none() {
+        config::migrate_keys();
+    }
     apply_mode(config::mode());
     let (events_tx, events_rx) = mpsc::channel::<FaceEvent>();
     let face = Face::start(events_tx.clone())?;
@@ -319,6 +327,14 @@ pub fn run() -> Result<i32> {
     face.send(FaceCmd::VoiceEngine(voice_engine()));
 
     greet(&face, &shared);
+    if let Some(ev) = relaunched {
+        let (face, shared) = (face.clone(), shared.clone());
+        std::thread::Builder::new().name("foxy-relaunch".into()).spawn(move || {
+            while ev.wait() {
+                say_here(&face, &shared);
+            }
+        })?;
+    }
     set_wake_word(&face, &shared, &events_tx, config::wake_word());
     route_events(&face, &shared, &takeover, &tasks_tx, &events_tx, events_rx);
     face.join();
@@ -358,13 +374,44 @@ fn announce(face: &Face, shared: &Arc<Shared>, pose: Pose, text: &str) {
     face.send(FaceCmd::Enter { target: None });
     face.send(FaceCmd::Pose(pose));
     face.send(FaceCmd::Say(text.to_string()));
-    let (face, shared, wait) = (face.clone(), shared.clone(), reading_time(text));
+    leave_after(face, shared, reading_time(text));
+}
+
+/// Each announcement's leave timer: only the newest one sends Foxy away (an older one ending while a newer
+/// bubble shows would take him away mid-sentence).
+static ANNOUNCED: AtomicU64 = AtomicU64::new(0);
+
+fn leave_after(face: &Face, shared: &Arc<Shared>, wait: Duration) {
+    let me = ANNOUNCED.fetch_add(1, Ordering::SeqCst) + 1;
+    let (face, shared) = (face.clone(), shared.clone());
     std::thread::spawn(move || {
         std::thread::sleep(wait);
-        if !shared.busy.load(Ordering::SeqCst) {
+        if ANNOUNCED.load(Ordering::SeqCst) == me && !shared.busy.load(Ordering::SeqCst) {
             face.send(FaceCmd::Leave);
         }
     });
+}
+
+/// How long the "I'm already here" bubble keeps Foxy on screen (clicking him or it opens the chat meanwhile).
+const HERE_FOR: Duration = Duration::from_secs(20);
+
+/// Foxy was launched again while running: he peeks out and says how to reach him. He stays while the bubble does.
+fn say_here(face: &Face, shared: &Arc<Shared>) {
+    let (phrase, _) = wake_setting();
+    let text = here_text(&face.hotkey(), config::wake_word().then_some(phrase.as_str()));
+    face.send(FaceCmd::Enter { target: None });
+    face.send(FaceCmd::Pose(Pose::Happy));
+    face.send(FaceCmd::SayReachable(text));
+    leave_after(face, shared, HERE_FOR);
+}
+
+/// Pure: "I'm already here! Press Win+Shift+F, say “Hey Foxy”, or click me." (only what works right now).
+fn here_text(hotkey: &str, phrase: Option<&str>) -> String {
+    match (hotkey.trim(), phrase.map(str::trim).filter(|p| !p.is_empty())) {
+        ("", _) => t(Msg::RelaunchClick).to_string(),
+        (key, Some(phrase)) => tf(Msg::RelaunchVoice, &[("key", &key), ("phrase", &phrase)]),
+        (key, None) => tf(Msg::RelaunchKey, &[("key", &key)]),
+    }
 }
 
 /// No model key: say so and open Settings.
@@ -1356,6 +1403,17 @@ mod tests {
                 "the demo only talks and poses"
             );
         }
+    }
+
+    #[test]
+    fn the_relaunch_bubble_says_only_what_works() {
+        foxy_core::i18n::set(foxy_core::i18n::Lang::En);
+        let both = here_text("Win+Shift+F", Some("Hey Foxy"));
+        assert!(both.contains("Win+Shift+F") && both.contains("Hey Foxy") && both.contains("click me"), "{both}");
+        let key = here_text("Win+Shift+F", None);
+        assert!(key.contains("Win+Shift+F") && !key.contains('“'), "{key}");
+        assert_eq!(here_text("", Some("Foxy")), t(Msg::RelaunchClick));
+        assert_eq!(here_text("Ctrl+Alt+F", Some("  ")), here_text("Ctrl+Alt+F", None));
     }
 
     #[test]

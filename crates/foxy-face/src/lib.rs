@@ -26,6 +26,7 @@ mod gfx;
 #[doc(hidden)]
 pub mod guard;
 mod hotkey;
+mod fox;
 mod hit;
 mod ink;
 mod md;
@@ -64,6 +65,8 @@ pub enum FaceCmd {
     Pose(foxy_core::Pose),
     /// Speech bubble, typed out; "" hides it.
     Say(String),
+    /// Like `Say`, but the bubble stays a while and clicking it (or Foxy) opens the chat.
+    SayReachable(String),
     /// Bye pose, anticipation, slide out.
     Leave,
     /// Approval card next to Foxy: Allow (Enter, default) / Deny (Esc). Answered with [`FaceEvent::Approval`].
