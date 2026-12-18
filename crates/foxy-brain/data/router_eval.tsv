@@ -1,0 +1,317 @@
+chat	en	hiya foxy
+chat	en	Hey! How's your day been?
+chat	en	thx mate
+chat	en	appreciate it
+chat	en	morning!
+chat	en	you did great, thank you
+chat	en	good night foxy, see you tomorrow
+chat	en	heyyy buddy
+chat	en	that was quick, nice
+chat	en	awesome, cheers!
+chat	en	how are things?
+chat	en	catch you later
+answer	en	what's 17 * 23?
+answer	en	how many centimeters in an inch
+answer	en	who invented the telephone
+answer	en	explain quantum computing in one sentence
+answer	en	what's the plural of mouse
+answer	en	give me three tips to sleep better
+answer	en	what is the boiling point of water in fahrenheit
+answer	en	how old is the universe
+answer	en	recommend a good sci-fi book
+answer	en	what does HTTP stand for
+answer	en	is it rude to text during dinner
+answer	en	what's the capital of Australia
+answer	en	write me a short poem about rain
+screen	en	what am I looking at?
+screen	en	can you read me what this says
+screen	en	tl;dr this page
+screen	en	hit the submit button
+screen	en	press the X on this popup
+screen	en	scroll down a bit more
+screen	en	what's the total in this cart
+screen	en	click "Accept all"
+screen	en	is this email a scam?
+screen	en	who's the sender of the mail I have open
+screen	en	close this dialog
+screen	en	what's wrong with this code
+screen	en	mute this tab
+task	en	hi, can you open notepad for me
+task	en	thanks, now open spotify and play some jazz
+task	en	turn the volume down to 20
+task	en	put my pc in dark mode
+task	en	search youtube for minecraft speedruns
+task	en	make a folder named invoices on my desktop
+task	en	email John that I'll be late
+task	en	open excel and make a table of my expenses
+task	en	what's the weather like in London today? check online
+task	en	get me the latest news from bbc.com
+task	en	start a new word document
+task	en	clear my downloads folder
+task	en	enable bluetooth
+visual	en	let's play a game of chess
+visual	en	your move, play black's reply
+visual	en	draw me a dog in Paint please
+visual	en	can you beat this tic-tac-toe board
+visual	en	sketch a tree on the canvas
+visual	en	drag the piece onto the empty square
+visual	en	paint the background green in paint
+visual	en	solve the sudoku on my screen
+visual	en	knight to c6
+visual	en	keep playing until the game ends
+chat	fr	slt foxy
+chat	fr	coucou toi
+chat	fr	merci infiniment
+chat	fr	ça roule ?
+chat	fr	t'es trop fort
+chat	fr	bonne soirée Foxy
+chat	fr	à tout à l'heure
+chat	fr	nickel merci
+chat	fr	bien dormi ?
+chat	fr	re
+chat	fr	yo ça va bien ?
+chat	fr	c'était parfait, merci
+answer	fr	ça fait combien 45 fois 12
+answer	fr	c'est quoi un trou noir
+answer	fr	qui a inventé l'imprimerie
+answer	fr	donne-moi trois idées de dîner
+answer	fr	comment on conjugue aller au futur
+answer	fr	quelle est la plus haute montagne du monde
+answer	fr	explique-moi la blockchain simplement
+answer	fr	traduis "chat" en allemand
+answer	fr	combien de litres dans un gallon
+answer	fr	c'est quoi la différence entre un virus et une bactérie
+answer	fr	écris-moi une petite poésie sur l'automne
+answer	fr	qui a gagné la coupe du monde 2018
+screen	fr	c'est quoi ce truc à l'écran
+screen	fr	lis-moi le texte affiché
+screen	fr	fais-moi un résumé de cette page
+screen	fr	appuie sur valider
+screen	fr	ferme cette pop-up
+screen	fr	descends plus bas
+screen	fr	combien coûte ce produit
+screen	fr	clique sur "Tout accepter"
+screen	fr	ce mail est une arnaque ?
+screen	fr	qu'est-ce qui cloche dans ce code
+screen	fr	coupe le son de cet onglet
+screen	fr	ferme la boîte de dialogue
+task	fr	salut, ouvre-moi le bloc-notes
+task	fr	merci, maintenant mets de la musique sur spotify
+task	fr	baisse le son à 20
+task	fr	passe mon pc en mode sombre
+task	fr	cherche des vidéos de minecraft sur youtube
+task	fr	crée un dossier factures sur le bureau
+task	fr	envoie un mail à Jean pour dire que je serai en retard
+task	fr	ouvre excel et fais un tableau de mes dépenses
+task	fr	quel temps il fait à Lyon ? regarde sur internet
+task	fr	ouvre un nouveau document word
+task	fr	vide mon dossier téléchargements
+task	fr	allume le bluetooth
+task	fr	calcule 12 fois 12 avec la calculatrice
+visual	fr	on fait une partie d'échecs ?
+visual	fr	à toi de jouer, joue la réponse des noirs
+visual	fr	dessine-moi un chien dans paint
+visual	fr	gagne cette partie de morpion
+visual	fr	fais un arbre sur le canevas
+visual	fr	glisse la pièce sur la case vide
+visual	fr	remplis le fond en vert dans paint
+visual	fr	termine le sudoku à l'écran
+visual	fr	cavalier en c6
+visual	fr	continue à jouer jusqu'à la fin de la partie
+chat	de	Hallo foxy.
+chat	de	hallo
+chat	de	Moin moin
+chat	de	danke dir
+chat	de	wie läuft's bei dir?
+chat	de	gute nacht und bis morgen
+chat	de	mega, danke!
+chat	de	tschau
+chat	de	du bist echt klasse
+chat	de	alles gut bei dir?
+chat	de	vielen lieben dank foxy
+chat	de	hi foxy, schön dich zu sehen
+answer	de	was ist 15 mal 15
+answer	de	wer hat das Telefon erfunden
+answer	de	erklär mir schwarze Löcher
+answer	de	wie viele Zentimeter hat ein Zoll
+answer	de	gib mir drei Tipps für besseren Schlaf
+answer	de	wie hoch ist die Zugspitze
+answer	de	was heißt Katze auf Französisch
+answer	de	schreib ein kurzes Gedicht über Regen
+answer	de	was ist die Hauptstadt von Australien
+answer	de	wie alt ist das Universum
+answer	de	was bedeutet HTTP
+answer	de	empfiehl mir ein gutes Buch
+screen	de	was sehe ich da gerade
+screen	de	lies mir den Text vor
+screen	de	fass mir die Seite kurz zusammen
+screen	de	drück auf absenden
+screen	de	schließ das Popup
+screen	de	scroll weiter runter
+screen	de	was kostet der Warenkorb
+screen	de	klick auf "Alle akzeptieren"
+screen	de	ist die Mail Betrug?
+screen	de	was stimmt an diesem Code nicht
+screen	de	schalte diesen Tab stumm
+screen	de	schließ den Dialog
+task	de	hallo, öffne bitte den Editor
+task	de	danke, jetzt spiel Musik auf Spotify
+task	de	mach die Lautstärke auf 20
+task	de	schalte den Dunkelmodus ein
+task	de	such auf youtube nach Minecraft Videos
+task	de	leg einen Ordner Rechnungen auf dem Desktop an
+task	de	schreib Jan eine Mail dass ich später komme
+task	de	öffne Excel und mach eine Ausgabentabelle
+task	de	wie ist das Wetter in Hamburg? schau online nach
+task	de	öffne ein neues Word-Dokument
+task	de	leere meinen Download-Ordner
+task	de	schalte Bluetooth an
+task	de	rechne 12 mal 12 im Taschenrechner
+visual	de	lass uns Schach spielen
+visual	de	du bist dran, spiel die Antwort für Schwarz
+visual	de	mal mir einen Hund in Paint
+visual	de	gewinn diese Tic-Tac-Toe Partie
+visual	de	zeichne einen Baum auf die Leinwand
+visual	de	zieh die Figur auf das leere Feld
+visual	de	füll den Hintergrund in Paint grün
+visual	de	lös das Sudoku auf dem Bildschirm
+visual	de	Springer nach c6
+visual	de	spiel weiter bis das Spiel vorbei ist
+chat	es	holaa
+chat	es	buenas foxy
+chat	es	muchísimas gracias
+chat	es	qué tal todo?
+chat	es	hasta la próxima
+chat	es	eres un crack
+chat	es	que descanses
+chat	es	genial, gracias!
+chat	es	cómo andas
+chat	es	hola amigo
+chat	es	todo bien?
+chat	es	nos vemos mañana
+answer	es	cuánto es 13 por 7
+answer	es	quién inventó la bombilla
+answer	es	explícame qué es un agujero negro
+answer	es	cuántos gramos tiene una libra
+answer	es	dame tres consejos para dormir mejor
+answer	es	cuál es el río más largo del mundo
+answer	es	cómo se dice perro en francés
+answer	es	escribe un poema corto sobre la lluvia
+answer	es	cuál es la capital de Australia
+answer	es	qué significa HTTP
+answer	es	recomiéndame una película
+answer	es	quién ganó el mundial de 2010
+screen	es	qué estoy viendo
+screen	es	léeme lo que pone aquí
+screen	es	hazme un resumen de esta página
+screen	es	dale a enviar
+screen	es	cierra esta ventana emergente
+screen	es	baja más
+screen	es	cuánto cuesta el carrito
+screen	es	pulsa "Aceptar todo"
+screen	es	este correo es una estafa?
+screen	es	qué falla en este código
+screen	es	silencia esta pestaña
+screen	es	cierra el diálogo
+task	es	hola, ábreme el bloc de notas
+task	es	gracias, ahora pon música en spotify
+task	es	baja el volumen a 20
+task	es	pon el modo oscuro
+task	es	busca vídeos de minecraft en youtube
+task	es	crea una carpeta facturas en el escritorio
+task	es	mándale un correo a Juan diciendo que llego tarde
+task	es	abre excel y haz una tabla de gastos
+task	es	qué tiempo hace en Sevilla? míralo en internet
+task	es	abre un documento nuevo de word
+task	es	vacía mi carpeta de descargas
+task	es	enciende el bluetooth
+task	es	calcula 12 por 12 en la calculadora
+visual	es	echamos una partida de ajedrez
+visual	es	te toca, juega la respuesta de las negras
+visual	es	dibújame un perro en paint
+visual	es	gana esta partida de tres en raya
+visual	es	dibuja un árbol en el lienzo
+visual	es	arrastra la ficha a la casilla vacía
+visual	es	rellena el fondo de verde en paint
+visual	es	resuelve el sudoku de la pantalla
+visual	es	caballo a c6
+visual	es	sigue jugando hasta que acabe la partida
+chat	ar	هاي فوكسي
+chat	ar	أهلين
+chat	ar	ألف شكر
+chat	ar	كيفك اليوم؟
+chat	ar	تصبح على خير يا فوكسي
+chat	ar	يعطيك العافية
+chat	ar	ما شاء الله عليك
+chat	ar	مساء النور
+chat	ar	شكرا لك يا صديقي
+chat	ar	سلام
+chat	ar	كيف حالك يا فوكسي
+chat	ar	الله يسلمك
+answer	ar	كم يساوي 9 ضرب 8
+answer	ar	من اخترع المصباح الكهربائي
+answer	ar	اشرح لي ما هو الثقب الأسود
+answer	ar	كم سنتيمتر في البوصة
+answer	ar	أعطني ثلاث نصائح للنوم الجيد
+answer	ar	ما هو أطول نهر في العالم
+answer	ar	كيف أقول قطة بالفرنسية
+answer	ar	اكتب لي قصيدة قصيرة عن المطر
+answer	ar	ما عاصمة أستراليا
+answer	ar	ماذا يعني HTTP
+answer	ar	انصحني بكتاب جيد
+screen	ar	ماذا أرى على الشاشة الآن
+screen	ar	اقرأ لي النص الظاهر
+screen	ar	لخص لي هذه الصفحة
+screen	ar	اضغط على زر الإرسال
+screen	ar	أغلق هذه النافذة المنبثقة
+screen	ar	انزل أكثر
+screen	ar	كم سعر السلة
+screen	ar	هل هذا البريد احتيال؟
+screen	ar	ما المشكلة في هذا الكود
+screen	ar	اكتم صوت هذا التبويب
+task	ar	مرحبا، افتح لي المفكرة
+task	ar	شكرا، الآن شغل موسيقى على سبوتيفاي
+task	ar	اخفض الصوت إلى عشرين
+task	ar	فعّل الوضع الداكن
+task	ar	ابحث في يوتيوب عن فيديوهات ماينكرافت
+task	ar	أنشئ مجلدا اسمه فواتير على سطح المكتب
+task	ar	أرسل بريدا إلى أحمد أنني سأتأخر
+task	ar	افتح إكسل واعمل جدول مصاريف
+task	ar	افتح مستند وورد جديد
+task	ar	شغل البلوتوث
+task	ar	احسب 12 ضرب 12 في الآلة الحاسبة
+visual	ar	هيا نلعب الشطرنج
+visual	ar	دورك، العب نقلة الأسود
+visual	ar	ارسم لي كلبا في الرسام
+visual	ar	اربح هذه اللعبة إكس أو
+visual	ar	ارسم شجرة على اللوحة
+visual	ar	اسحب القطعة إلى المربع الفارغ
+visual	ar	حل السودوكو الذي على الشاشة
+visual	ar	استمر في اللعب حتى نهاية اللعبة
+task	en	good morning! please open my calendar
+screen	en	ok now click on the second one
+task	en	thanks a lot, can you also mute the pc
+answer	en	how do I take a screenshot on windows?
+screen	en	does this page say when the store closes
+task	en	play some lofi
+chat	en	lmao you're funny
+answer	fr	comment on fait une capture d'écran sur windows ?
+task	fr	bonjour, peux-tu mettre le volume à fond
+screen	fr	bon, clique sur le deuxième
+task	fr	mets un peu de musique
+chat	fr	ah d'accord merci
+screen	fr	cette page dit à quelle heure ferme le magasin ?
+task	de	guten morgen, öffne bitte meinen Kalender
+screen	de	ok jetzt klick auf das zweite
+answer	de	wie mache ich einen Screenshot unter Windows?
+task	de	mach ein bisschen Musik an
+chat	de	ach so, danke
+task	es	buenos días, abre mi calendario por favor
+screen	es	vale, ahora pulsa el segundo
+answer	es	cómo hago una captura de pantalla en windows?
+task	es	pon algo de música
+chat	es	ah vale, gracias
+task	ar	صباح الخير، افتح التقويم من فضلك
+screen	ar	الآن اضغط على الثاني
+answer	ar	كيف آخذ لقطة شاشة في ويندوز؟
+chat	ar	تمام شكرا

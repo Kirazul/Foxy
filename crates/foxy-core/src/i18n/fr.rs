@@ -273,4 +273,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "Le fournisseur du modèle rencontre des problèmes. Réessayez dans un moment."),
     (ErrOffline, "Je n’arrive pas à joindre le modèle. Vérifiez votre connexion Internet."),
     (ErrCall, "L’appel au modèle a échoué : {error}"),
+    (StatusThinking, "Je réfléchis…"),
+    (StatusLooking, "Je regarde l’écran…"),
+    (StatusYourOk, "J’attends votre accord…"),
+    (StatusYourAnswer, "J’attends votre réponse…"),
+    (StatusRetrying, "Le modèle n’a pas répondu ; nouvel essai dans {s} s…"),
+    (StatusStalled, "Toujours en cours après {s} s : {what}. Dites « stop » pour annuler."),
+    (Stuck, "Je suis resté bloqué pendant : {what}, et je me suis arrêté. Dites « continue » pour réessayer."),
+    (ResumedAfterPause, "J’ai attendu sans rien entendre de plus, alors je continue."),
 ];

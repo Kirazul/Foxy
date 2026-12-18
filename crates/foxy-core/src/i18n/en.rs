@@ -277,4 +277,13 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "The model provider is having trouble right now. Try again shortly."),
     (ErrOffline, "I can't reach the model. Check your internet connection."),
     (ErrCall, "The model call failed: {error}"),
+    // What Foxy is doing now (the status line) and the watchdog.
+    (StatusThinking, "Thinking…"),
+    (StatusLooking, "Looking at the screen…"),
+    (StatusYourOk, "Waiting for your OK…"),
+    (StatusYourAnswer, "Waiting for your answer…"),
+    (StatusRetrying, "The model didn't answer; trying again in {s} s…"),
+    (StatusStalled, "Still on it after {s} s: {what}. Say “stop” to cancel."),
+    (Stuck, "I got stuck while {what} and stopped. Say “continue” to try again."),
+    (ResumedAfterPause, "I waited a while without hearing more, so I'm carrying on."),
 ];

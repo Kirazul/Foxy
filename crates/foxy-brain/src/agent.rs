@@ -3,6 +3,7 @@
 //! With the shared cursor (the default) actions go through [`shared`]: Foxy works in his own window with his own
 //! pointer and leaves the user's mouse, keyboard and window in front alone whenever he can.
 
+mod pulse;
 mod shared;
 
 use std::collections::HashSet;
@@ -11,14 +12,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 use foxy_core::i18n::{self, Msg, t, tf};
-use foxy_core::{Element, Level, Pose, Rect, Risk, Scene, clip};
+use foxy_core::{Element, Level, Pose, Rect, Risk, Scene, TaskStatus, UserWait, clip};
 use foxy_eyes::{Eyes, SnapshotOptions};
 use foxy_guard::{Takeover, Verdict};
 use foxy_hands::{Button, Cancelled, Modifier};
 use serde_json::{Value, json};
 
 use self::shared::{Desk, Path};
-use crate::llm::{Client, ToolCall};
+use crate::llm::{Client, Event, Opts, Reply, ToolCall};
+use crate::router;
 use crate::{knowledge, prompt, tools};
 
 const MAX_STEPS: usize = 40;
@@ -60,6 +62,8 @@ const BUDGET: &str = "Note: only a few steps are left. Finish the essential part
 /// Sent once when a reply has no tool call and reads like an announcement ("I'll open Notepad") rather than an answer.
 const CHECK_INTENT: &str = "You described what you will do but called no tool. Do it now with the tools, or, if the task \
 is already finished, call done with the summary.";
+/// The longest a task waits for the user to finish talking.
+const PAUSE_MAX: Duration = Duration::from_secs(60);
 /// How long launch_app waits for the launched window to come to the front.
 const LAUNCH_WAIT: Duration = Duration::from_millis(3000);
 const NO_VISION: &str = "(screenshot removed: this model can't read images)";
@@ -105,6 +109,9 @@ pub trait Host: Send + Sync {
     fn interjection(&self) -> Option<String> {
         None
     }
+    /// What Foxy is doing now (thinking, looking, acting, waiting for the app or for the user, stalled…), each
+    /// time it changes. For a status line; the bubble still gets [`Host::say`]. Optional.
+    fn status(&self, _status: &TaskStatus) {}
 }
 
 /// How a task ended.
@@ -121,6 +128,7 @@ struct Run<'a> {
     eyes: &'a mut Eyes,
     host: &'a dyn Host,
     takeover: &'a Takeover,
+    pulse: &'a pulse::Pulse<'a>,
     cancel: std::sync::Arc<AtomicBool>,
     /// Foxy's window and route memory with the shared cursor; None when Foxy drives the real mouse.
     desk: Option<Desk>,
@@ -141,6 +149,8 @@ struct Run<'a> {
     fresh: bool,
     /// When the last action finished, so settling doesn't wait twice for an app to react.
     acted_at: Option<Instant>,
+    /// The user's pause lasted too long once: later pauses in this task don't hold it up again.
+    pause_given_up: std::cell::Cell<bool>,
 }
 
 /// An attached screenshot: `w` x `h` image pixels showing the screen area `rect`.
@@ -187,7 +197,41 @@ fn read_only_from_env() -> bool {
 }
 
 /// Run one task to the end. Call on a worker thread that owns `eyes`.
+///
+/// A watchdog runs beside the task (see [`pulse`]): the host hears what Foxy is doing ([`Host::status`]), and a
+/// phase that hangs far past its limits stops the task with a clear "I got stuck while …".
 pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, takeover: &Takeover) -> Outcome {
+    let pulse = pulse::Pulse::new(host);
+    let token = takeover.token();
+    let mut outcome = std::thread::scope(|s| {
+        s.spawn(|| pulse.watch(&token));
+        let o = run_steps(goal, client, eyes, host, takeover, &pulse);
+        pulse.finish(o.success);
+        o
+    });
+    if let Some(during) = pulse.stalled() {
+        outcome.success = false;
+        outcome.summary = tf(Msg::Stuck, &[("what", &during)]);
+    }
+    crate::clocks::task(goal, &outcome);
+    outcome
+}
+
+/// What the stream of one model answer came to.
+enum Flow {
+    /// The task ended while the answer was still arriving (done, a stop).
+    End(Outcome),
+    /// The whole answer, and the result of each tool call that already ran, in order.
+    Reply(Result<Reply>, Vec<Value>),
+}
+
+/// What the model thread hands over while its answer arrives.
+enum Piece {
+    Text(String),
+    Tool(ToolCall),
+}
+
+fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, takeover: &Takeover, pulse: &pulse::Pulse) -> Outcome {
     let started = Instant::now();
     takeover.reset();
     let shared = foxy_core::ghost::enabled();
@@ -204,6 +248,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         eyes,
         host,
         takeover,
+        pulse,
         cancel: takeover.token(),
         desk: shared.then(Desk::new),
         scene: Scene::default(),
@@ -216,6 +261,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         looked: false,
         fresh: false,
         acted_at: None,
+        pause_given_up: std::cell::Cell::new(false),
     };
     let auto_shots = auto_shots_from_env();
     let mut tokens = 0u64;
@@ -226,30 +272,68 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         tokens,
         seconds: started.elapsed().as_secs_f32(),
     };
+    let on_retry = |e: Event| {
+        if let Event::Retry { seconds, .. } = e {
+            pulse.set(TaskStatus::Retrying { seconds });
+        }
+    };
 
     host.pose(Pose::Think);
     let task = task_message(goal, host.user_name().as_deref(), &host.earlier());
-    let language = fallback_language(std::env::var("FOXY_LANGUAGE").ok().as_deref());
-    // Small talk: one short call, no screen, no PC tools, no cursor.
-    if is_small_talk(goal) {
-        let language = small_talk_language(goal).unwrap_or(language);
-        let messages = [json!({ "role": "system", "content": prompt::CHAT }), task, language_message(language)];
+    // The local decision model: what kind of request this is and the language to answer in (well under 1 ms).
+    let fallback = fallback_language(std::env::var("FOXY_LANGUAGE").ok().as_deref());
+    let decision = router::decide(goal, fallback == "Traditional Chinese");
+    let language = decision.lang.map(router::language_name).unwrap_or(fallback);
+    let detected = decision.lang.is_some();
+    host.debug(&format!(
+        "route: {} ({:.2}), language: {language} ({})",
+        decision.route.name(),
+        decision.route_p,
+        if detected { "from the message" } else { "fallback" }
+    ));
+    let sure = |r: router::Route, p: f32| decision.route == r && decision.route_p >= p;
+    // Small talk: one short call, no screen, no PC tools, no cursor. A request that only looked like small talk
+    // is handed back (HANDOFF) and runs as a task.
+    if is_small_talk(goal) || (sure(router::Route::Chat, 0.7) && router::words(goal).len() <= 8) {
+        let messages = [json!({ "role": "system", "content": prompt::CHAT }), task.clone(), language_message(language, detected)];
+        pulse.set(TaskStatus::Thinking { step: 1 });
         let thinking = Instant::now();
-        return match client.chat_cancellable(&messages, &tools::chat_schema(), &run.cancel, &|m| host.say(m)) {
+        match client.stream(&messages, &tools::chat_schema(), Opts { effort: Some("low") }, &run.cancel, &mut |e| on_retry(e)) {
             Ok(r) => {
+                crate::clocks::step(goal, 1, "chat", &r, &[], 0);
                 host.debug(&format!("timing small talk: model {} ms", thinking.elapsed().as_millis()));
-                let said = r.tool_calls.iter().find(|c| c.name == "done").and_then(|c| c.arguments["summary"].as_str().map(str::to_string));
-                let text = said.or(r.text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Hi!".into());
-                end(true, text, 1, r.prompt_tokens + r.completion_tokens)
+                let done = r.tool_calls.iter().find(|c| c.name == "done");
+                let handoff = done.is_some_and(|c| c.arguments["success"] == json!(false))
+                    || r.text.as_deref().is_some_and(|t| t.contains("HANDOFF"));
+                if !handoff {
+                    let said = done.and_then(|c| c.arguments["summary"].as_str().map(str::to_string));
+                    let text = said.or(r.text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Hi!".into());
+                    return end(true, text, 1, r.prompt_tokens + r.completion_tokens);
+                }
+                tokens += r.prompt_tokens + r.completion_tokens;
+                host.debug("small talk handed back: running it as a task");
             }
-            Err(_) if run.cancelled() => end(false, t(Msg::Stopped).into(), 0, 0),
-            Err(e) => end(false, friendly_model_error(&e.to_string()), 0, 0),
-        };
+            Err(_) if run.cancelled() => return end(false, t(Msg::Stopped).into(), 0, 0),
+            Err(e) => return end(false, friendly_model_error(&e.to_string()), 0, 0),
+        }
     }
     // Lazy perception: the first turn gets the request and a cheap line about the window in front; the model
-    // looks (look / see_screen) or acts when it needs the screen.
+    // looks (look / see_screen) or acts when it needs the screen. A request about the screen (or a game, a
+    // drawing) gets it up front instead: one model turn less.
     let tool_schema = tools::schema();
-    let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language)];
+    let screen_first = sure(router::Route::Screen, 0.6) || sure(router::Route::Visual, 0.6);
+    let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language, detected, screen_first)];
+    if screen_first && run.look().is_ok() {
+        run.fresh = false;
+        if decision.route == router::Route::Visual {
+            run.want_shot = true;
+        }
+        run.add_ocr();
+        messages.push(screen_message(&run.scene, None));
+        messages.extend(run.shot_message(auto_shots));
+    }
+    // A question that needs no PC is answered with little thinking.
+    let light = sure(router::Route::Answer, 0.6) || sure(router::Route::Chat, 0.6);
     let mut tips_sent = HashSet::new();
     // Procedural memory: a plan that worked for a similar request before (a hint, checked against the screen).
     let skills = crate::skills::Skills::open();
@@ -268,6 +352,7 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     // An action since the last check whose effect wasn't verified (the check round is then needed).
     let mut unconfirmed = false;
     let mut nudged = false;
+    let mut trimmed = false;
     let mut unchanged_steps = 0;
     // One signature per round of actions, to notice the agent going in circles.
     let mut rounds: Vec<String> = Vec::new();
@@ -280,31 +365,219 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
             messages.push(interjection_message(&said));
         }
         host.pose(Pose::Think);
+        pulse.set(TaskStatus::Thinking { step: step as u32 });
         let thinking = Instant::now();
-        let reply = loop {
-            match client.chat_cancellable(&messages, &tool_schema, &run.cancel, &|m| host.say(m)) {
-                Ok(r) => break r,
-                Err(_) if run.cancelled() => return end(false, t(Msg::Stopped).into(), step - 1, tokens),
-                // Not every model reads images: drop them and carry on without screenshots.
-                Err(e) if run.vision && messages.iter().any(is_shot) && may_refuse_images(&format!("{e:#}")) => {
-                    run.vision = false;
-                    run.shot = None;
-                    strip_shots(&mut messages, NO_VISION);
-                    host.debug(&format!("the model can't read images, continuing without screenshots: {e:#}"));
+        let opts = Opts { effort: (step == 1 && light).then_some("low") };
+
+        let mut checking = false;
+        if let Some(d) = run.desk.as_mut() {
+            d.start_round();
+        }
+        let before = run.scene.fingerprint();
+        let window = window_key(&run.scene);
+        let mut window_changed = false;
+        // What the user said meanwhile: the rest of the batch is skipped and the model re-plans with it.
+        let mut said: Vec<String> = Vec::new();
+        // The screen the model planned this batch with, to notice targets that changed under it.
+        let planned = run.scene.clone();
+        let mut stale: Option<&'static str> = None;
+        let mut calls: Vec<ToolCall> = Vec::new();
+        let mut action_clocks: Vec<(String, u64)> = Vec::new();
+        let mut first_action_ms = 0u64;
+        let mut action_ms = 0u128;
+
+        // The model's answer streams in on a helper thread; each tool call runs here the moment it is complete,
+        // while the model is still writing the next one.
+        let stop = AtomicBool::new(false);
+        let flow = std::thread::scope(|s| {
+            let (tx, rx) = std::sync::mpsc::channel::<Piece>();
+            let model = {
+                let (messages, tool_schema, stop) = (&messages, &tool_schema, &stop);
+                s.spawn(move || {
+                    client.stream(messages, tool_schema, opts, stop, &mut |e| match e {
+                        Event::Text(t) => {
+                            let _ = tx.send(Piece::Text(t.to_string()));
+                        }
+                        Event::Tool(c) => {
+                            let _ = tx.send(Piece::Tool(c.clone()));
+                        }
+                        e => on_retry(e),
+                    })
+                })
+            };
+            let mut results: Vec<Value> = Vec::new();
+            let mut text = String::new();
+            let mut narrated = false;
+            let finish = |o: Outcome| {
+                stop.store(true, Ordering::SeqCst);
+                Flow::End(o)
+            };
+            loop {
+                let call = match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Piece::Text(t)) => {
+                        text.push_str(&t);
+                        continue;
+                    }
+                    Ok(Piece::Tool(c)) => c,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if run.cancelled() {
+                            stop.store(true, Ordering::SeqCst);
+                        }
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+                let i = calls.len();
+                calls.push(call.clone());
+                let call = &call;
+                if i == 0 {
+                    pulse.set(TaskStatus::Acting { what: String::new() });
                 }
-                Err(e) => return end(false, friendly_model_error(&e.to_string()), step - 1, tokens),
+                // The model's short line about what it is doing, as soon as its first action is ready.
+                if !narrated && !text.trim().is_empty() {
+                    narrated = true;
+                    host.say(&clip(text.trim(), 140));
+                }
+                if run.wait_while_paused().is_err() {
+                    return finish(end(false, t(Msg::StoppedTakeover).into(), step, tokens));
+                }
+                said.extend(host.interjection());
+                if !said.is_empty() {
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: the user said something, see below" }));
+                    continue;
+                }
+                // The first tool of the task reads the screen first (lazy perception).
+                if call.name != "done" && !run.looked && run.look().is_err() {
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
+                    continue;
+                }
+                // Every action is judged against the screen as it is now, not as it was before the batch.
+                if i > 0 && call.name != "done" && !std::mem::take(&mut run.fresh) && run.look().is_err() {
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
+                    continue;
+                }
+                // Its element must still be there, enabled and where it was (else the rest of the batch is stale).
+                if let Some(why) = stale.or_else(|| {
+                    let id = call.arguments["id"].as_u64().filter(|_| i > 0)?;
+                    target_changed(&planned, &run.scene, id as u32)
+                }) {
+                    stale = Some(why);
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": why }));
+                    continue;
+                }
+                if i > 0 && window_key(&run.scene) != window {
+                    window_changed = true;
+                }
+                if window_changed && call.arguments.get("id").is_some_and(|v| !v.is_null()) {
+                    let msg = format!(
+                        "skipped: the window changed to \"{}\", so ids from the old screen are no longer valid; use the new screen",
+                        clip(&run.scene.window_title, 60)
+                    );
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": msg }));
+                    continue;
+                }
+                if checking {
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: finish the check first" }));
+                    continue;
+                }
+                if call.name == "done" {
+                    let summary = call.arguments["summary"].as_str().unwrap_or("Done.").to_string();
+                    let success = call.arguments["success"].as_bool().unwrap_or(true);
+                    // Never accept "success" on faith: after acting, the result must be visible on a fresh screen,
+                    // unless every action since the last check was verified by its effect (no extra model call then).
+                    if success && acted_since_check && unconfirmed {
+                        acted_since_check = false;
+                        unconfirmed = false;
+                        checking = true;
+                        host.say(t(Msg::CheckingResult));
+                        results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": CHECK_DONE }));
+                        continue;
+                    }
+                    if success {
+                        remember(&plan, &run.scene);
+                    }
+                    return finish(end(success, summary, step, tokens));
+                }
+                // A risky step right after one whose effect wasn't verified waits for the model to see the screen.
+                let label = call.arguments["id"].as_u64().and_then(|id| run.scene.element(id as u32)).map(|e| e.name.to_lowercase()).unwrap_or_default();
+                if i > 0 && unconfirmed && risky_tool(call, &label) {
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": SELF_CHECK }));
+                    stale = Some(SELF_CHECK);
+                    continue;
+                }
+                pulse.set(phase_of(call));
+                // Foxy's hands (cursor, overlay, take-over watch) come out only for tools that act on the PC.
+                if drive(host, &call.name) {
+                    acted_since_check = true;
+                    run.hands_out();
+                }
+                run.fresh = false;
+                // The target as it was on the screen the call was planned on (for the procedural memory).
+                let target = call.arguments["id"].as_u64().and_then(|id| run.scene.element(id as u32)).cloned();
+                let acting = Instant::now();
+                if first_action_ms == 0 {
+                    first_action_ms = thinking.elapsed().as_millis() as u64;
+                }
+                let result = if run.cancelled() { Err(Cancelled.into()) } else { run.execute(call) };
+                action_clocks.push((call.name.clone(), acting.elapsed().as_millis() as u64));
+                action_ms += acting.elapsed().as_millis();
+                if result.is_ok() && call.name != "done" {
+                    plan.push(crate::skills::step(&call.name, &call.arguments, target.as_ref(), text.trim()));
+                }
+                run.acted_at = Some(Instant::now());
+                let content = match result {
+                    Ok(text) => {
+                        if ACTING_TOOLS.contains(&call.name.as_str()) && !confirmed(&text) {
+                            unconfirmed = true;
+                        }
+                        text
+                    }
+                    Err(e) if e.downcast_ref::<Cancelled>().is_some() || run.cancelled() => {
+                        host.driving(false);
+                        return finish(end(false, t(Msg::StoppedTakeover).into(), step, tokens));
+                    }
+                    Err(e) => {
+                        unconfirmed = true;
+                        format!("error: {e}")
+                    }
+                };
+                host.result(&call.name, &content);
+                results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
+                pulse.set(TaskStatus::Thinking { step: step as u32 });
             }
+            Flow::Reply(model.join().unwrap_or_else(|_| Err(anyhow!("the model call failed"))), results)
+        });
+        drop(stop);
+        let (reply, results) = match flow {
+            Flow::End(o) => return o,
+            Flow::Reply(r, results) => (r, results),
+        };
+        let reply = match reply {
+            Ok(r) => r,
+            Err(_) if run.cancelled() => return end(false, t(Msg::Stopped).into(), step - 1, tokens),
+            // Not every model reads images: drop them and carry on without screenshots.
+            Err(e) if calls.is_empty() && run.vision && messages.iter().any(is_shot) && may_refuse_images(&format!("{e:#}")) => {
+                run.vision = false;
+                run.shot = None;
+                strip_shots(&mut messages, NO_VISION);
+                host.debug(&format!("the model can't read images, continuing without screenshots: {e:#}"));
+                continue;
+            }
+            // Too much history for the model: keep the task and the latest screen, shorten the rest, try again.
+            Err(e) if calls.is_empty() && !trimmed && too_long(&format!("{e:#}")) => {
+                trimmed = true;
+                trim_history(&mut messages);
+                crate::clocks::error(&format!("context too long, history trimmed: {e:#}"));
+                continue;
+            }
+            Err(e) => return end(false, friendly_model_error(&e.to_string()), step - 1, tokens),
         };
         tokens += reply.prompt_tokens + reply.completion_tokens;
         let model_ms = thinking.elapsed().as_millis();
         messages.push(reply.message.clone());
-        let calls: Vec<String> = reply.tool_calls.iter().map(|c| format!("{}{}", c.name, c.arguments)).collect();
-        host.debug(&format!("model says: {:?} | calls: {}", reply.text.as_deref().unwrap_or(""), calls.join(" ; ")));
-        if let Some(t) = &reply.text
-            && !reply.tool_calls.is_empty()
-        {
-            host.say(&clip(t, 140));
-        }
+        messages.extend(results);
+        let shown: Vec<String> = reply.tool_calls.iter().map(|c| format!("{}{}", c.name, c.arguments)).collect();
+        host.debug(&format!("model says: {:?} | calls: {}", reply.text.as_deref().unwrap_or(""), shown.join(" ; ")));
         if reply.tool_calls.is_empty() {
             // A final answer in words is accepted as the result. An empty reply gets one nudge to finish properly.
             match reply.text {
@@ -313,7 +586,9 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                     messages.push(json!({ "role": "user", "content": CHECK_INTENT }));
                     continue;
                 }
-                Some(text) => {
+                Some(ref text) => {
+                    crate::clocks::step(goal, step, decision.route.name(), &reply, &[], 0);
+                    let text = text.clone();
                     remember(&plan, &run.scene);
                     return end(true, text, step, tokens);
                 }
@@ -325,116 +600,8 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
                 None => return end(false, t(Msg::NoResult).into(), step, tokens),
             }
         }
-
-        let mut checking = false;
-        if let Some(d) = run.desk.as_mut() {
-            d.start_round();
-        }
-        let before = run.scene.fingerprint();
-        let window = window_key(&run.scene);
-        let mut window_changed = false;
-        // What the user said meanwhile: the rest of the batch is skipped and the model re-plans with it.
-        let mut said: Vec<String> = Vec::new();
-        let acting_round = reply.tool_calls.iter().any(|c| ACTING_TOOLS.contains(&c.name.as_str()));
-        // The screen the model planned this batch with, to notice targets that changed under it.
-        let planned = run.scene.clone();
-        let mut stale: Option<&'static str> = None;
-        let acting = Instant::now();
-        for (i, call) in reply.tool_calls.iter().enumerate() {
-            if run.wait_while_paused().is_err() {
-                return end(false, t(Msg::StoppedTakeover).into(), step, tokens);
-            }
-            said.extend(host.interjection());
-            if !said.is_empty() {
-                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: the user said something, see below" }));
-                continue;
-            }
-            // The first tool of the task reads the screen first (lazy perception).
-            if call.name != "done" && !run.looked && run.look().is_err() {
-                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
-                continue;
-            }
-            // Every action is judged against the screen as it is now, not as it was before the batch.
-            if i > 0 && call.name != "done" && !std::mem::take(&mut run.fresh) && run.look().is_err() {
-                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
-                continue;
-            }
-            // Its element must still be there, enabled and where it was (else the rest of the batch is stale).
-            if let Some(why) = stale.or_else(|| {
-                let id = call.arguments["id"].as_u64().filter(|_| i > 0)?;
-                target_changed(&planned, &run.scene, id as u32)
-            }) {
-                stale = Some(why);
-                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": why }));
-                continue;
-            }
-            if i > 0 && window_key(&run.scene) != window {
-                window_changed = true;
-            }
-            if window_changed && call.arguments.get("id").is_some_and(|v| !v.is_null()) {
-                let msg = format!(
-                    "skipped: the window changed to \"{}\", so ids from the old screen are no longer valid; use the new screen",
-                    clip(&run.scene.window_title, 60)
-                );
-                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": msg }));
-                continue;
-            }
-            if checking {
-                messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: finish the check first" }));
-                continue;
-            }
-            if call.name == "done" {
-                let summary = call.arguments["summary"].as_str().unwrap_or("Done.").to_string();
-                let success = call.arguments["success"].as_bool().unwrap_or(true);
-                // Never accept "success" on faith: after acting, the result must be visible on a fresh screen,
-                // unless every action since the last check was verified by its effect (no extra model call then).
-                if success && acted_since_check && unconfirmed {
-                    acted_since_check = false;
-                    unconfirmed = false;
-                    checking = true;
-                    host.say(t(Msg::CheckingResult));
-                    messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": CHECK_DONE }));
-                    continue;
-                }
-                if success {
-                    remember(&plan, &run.scene);
-                }
-                return end(success, summary, step, tokens);
-            }
-            // Foxy's hands (cursor, overlay, take-over watch) come out only for tools that act on the PC.
-            if drive(host, &call.name) {
-                acted_since_check = true;
-                run.hands_out();
-            }
-            run.fresh = false;
-            // The target as it was on the screen the call was planned on (for the procedural memory).
-            let target = call.arguments["id"].as_u64().and_then(|id| run.scene.element(id as u32)).cloned();
-            let result = if run.cancelled() { Err(Cancelled.into()) } else { run.execute(call) };
-            if result.is_ok() && call.name != "done" {
-                plan.push(crate::skills::step(&call.name, &call.arguments, target.as_ref(), reply.text.as_deref().unwrap_or("")));
-            }
-            run.acted_at = Some(Instant::now());
-            let content = match result {
-                Ok(text) => {
-                    if ACTING_TOOLS.contains(&call.name.as_str()) && !confirmed(&text) {
-                        unconfirmed = true;
-                    }
-                    text
-                }
-                Err(e) if e.downcast_ref::<Cancelled>().is_some() || run.cancelled() => {
-                    host.driving(false);
-                    return end(false, t(Msg::StoppedTakeover).into(), step, tokens);
-                }
-                Err(e) => {
-                    unconfirmed = true;
-                    format!("error: {e}")
-                }
-            };
-            host.result(&call.name, &content);
-            messages.push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
-        }
         host.driving(false);
-        let action_ms = acting.elapsed().as_millis();
+        let acting_round = calls.iter().any(|c| ACTING_TOOLS.contains(&c.name.as_str()));
 
         drop_old_screens(&mut messages);
         strip_shots(&mut messages, OLD_SHOT);
@@ -447,10 +614,12 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
         if let Err(e) = perceived {
             return end(false, tf(Msg::ScreenUnreadable, &[("error", &e)]), step, tokens);
         }
+        let settle_ms = settling.elapsed().as_millis();
         host.debug(&format!(
-            "timing step {step}: model {model_ms} ms, actions {action_ms} ms, settle {} ms",
-            settling.elapsed().as_millis()
+            "timing step {step}: model {model_ms} ms (first byte {} ms, first tool {} ms, first action at {first_action_ms} ms, cached {} of {} input tokens), actions {action_ms} ms, settle {settle_ms} ms",
+            reply.timing.first_byte_ms, reply.timing.first_tool_ms, reply.cached_tokens, reply.prompt_tokens
         ));
+        crate::clocks::step(goal, step, decision.route.name(), &reply, &action_clocks, settle_ms as u64);
         host.debug(&format!("screen:\n{}", run.scene.to_text()));
         let acted = acting_round;
         if acted {
@@ -490,6 +659,59 @@ pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, t
     end(false, tf(Msg::TooManySteps, &[("n", &MAX_STEPS)]), MAX_STEPS, tokens)
 }
 
+/// Sent instead of running a risky step that followed an unverified one in the same batch.
+const SELF_CHECK: &str = "skipped: an earlier action in this batch was not verified, and this step can't be undone \
+easily; check the new screen first, then send it again if it is still right";
+
+/// Steps that are hard to undo: Enter or Delete keys, a click on a button (`label`: its name) that sends,
+/// deletes, buys or confirms.
+fn risky_tool(call: &ToolCall, label: &str) -> bool {
+    let args = format!("{} {label}", call.arguments.to_string().to_lowercase());
+    match call.name.as_str() {
+        "press_keys" => ["enter", "delete", "del\"", "alt+f4"].iter().any(|k| args.contains(k)),
+        "click" => ["send", "delete", "buy", "pay", "confirm", "submit", "envoyer", "supprimer", "senden", "löschen", "enviar", "eliminar"]
+            .iter()
+            .any(|k| args.contains(k)),
+        _ => false,
+    }
+}
+
+/// The phase a tool call puts the task in, for the status line and the watchdog.
+fn phase_of(call: &ToolCall) -> TaskStatus {
+    match call.name.as_str() {
+        "wait" => TaskStatus::WaitingForApp { what: String::new() },
+        "launch_app" => TaskStatus::WaitingForApp { what: format!("opening {}", call.arguments["name"].as_str().unwrap_or("the app")) },
+        "ask_user" => TaskStatus::WaitingForYou { why: UserWait::Question },
+        "look" | "see_screen" | "read_text" => TaskStatus::Looking,
+        name => TaskStatus::Acting { what: name.replace('_', " ") },
+    }
+}
+
+/// A model error that says the request is too long for its context window.
+fn too_long(error: &str) -> bool {
+    let e = error.to_lowercase();
+    ["model error 400", "model error 413", "model error 422"].iter().any(|c| e.contains(c))
+        && ["too long", "context", "maximum", "too large", "exceed", "token"].iter().any(|w| e.contains(w))
+}
+
+/// Shortens the history after a context overflow: no screenshots, only the latest screen table, and long tool
+/// results clipped. The system prompt, the task and the order of messages stay.
+fn trim_history(messages: &mut Vec<Value>) {
+    strip_shots(messages, OLD_SHOT);
+    let screens: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| is_screen(m)).map(|(i, _)| i).collect();
+    for &i in screens.iter().rev().skip(1) {
+        messages[i]["content"] = json!("(older screen omitted)");
+    }
+    for m in messages.iter_mut().skip(2) {
+        if m["role"] == "tool"
+            && let Some(c) = m["content"].as_str()
+            && c.chars().count() > 600
+        {
+            m["content"] = json!(format!("{}… (shortened)", clip(c, 600)));
+        }
+    }
+}
+
 /// Tells the host Foxy starts acting when `tool` changes something on the PC (its cursor and take-over watch
 /// follow). True for acting tools; looking, reading, waiting, asking and finishing never drive.
 fn drive(host: &dyn Host, tool: &str) -> bool {
@@ -503,7 +725,7 @@ fn drive(host: &dyn Host, tool: &str) -> bool {
 /// Obvious small talk (greetings, thanks, "how are you", goodbyes) in English or French, answered without the
 /// screen. Conservative: every word must be a social word, so anything naming an app, a file or an action goes
 /// to the full agent.
-fn is_small_talk(goal: &str) -> bool {
+pub(crate) fn is_small_talk(goal: &str) -> bool {
     const SOCIAL: &[&str] = &[
         "hi", "hii", "hello", "hey", "heya", "yo", "hiya", "howdy", "sup", "morning", "evening", "afternoon", "good",
         "night", "thanks", "thank", "you", "thx", "ty", "cheers", "ok", "okay", "cool", "nice", "great", "awesome",
@@ -528,36 +750,33 @@ fn fallback_language(code: Option<&str>) -> &'static str {
     i18n::from_setting(code).english_name()
 }
 
-/// The language of a small-talk message, when its words tell it (a one-word "salut" is French, "hi" English).
-fn small_talk_language(goal: &str) -> Option<&'static str> {
-    const FRENCH: &[&str] = &["bonjour", "bonsoir", "salut", "coucou", "merci", "ça", "ca", "va", "cv", "comment", "vas", "allez", "bonne", "journée", "journee", "soirée", "soiree", "revoir", "génial", "parfait", "oui"];
-    const ENGLISH: &[&str] = &["hi", "hii", "hello", "hey", "heya", "hiya", "howdy", "thanks", "thank", "thx", "how", "good", "bye", "goodbye", "morning", "great", "awesome"];
-    let lower = goal.to_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
-    let count = |set: &[&str]| words.iter().filter(|w| set.contains(w)).count();
-    match (count(FRENCH), count(ENGLISH)) {
-        (0, 0) => None,
-        (f, e) if f >= e => Some("French"),
-        _ => Some("English"),
+/// The reply language, told once and plainly: `detected` when the message itself shows it, else the interface
+/// language because the message is too short or ambiguous to tell (never a mix of both).
+fn language_line(language: &str, detected: bool) -> String {
+    if detected {
+        format!("The user wrote in {language}: write every word of your reply in {language}.")
+    } else {
+        format!("The message is too short to tell its language: write every word of your reply in {language}.")
     }
 }
 
-fn language_message(language: &str) -> Value {
+fn language_message(language: &str, detected: bool) -> Value {
     // Some providers merge consecutive user messages: keep this clearly apart from the request.
-    json!({ "role": "user", "content": format!("\n\n(Foxy's note, not part of the request: reply in {language}.)") })
+    json!({ "role": "user", "content": format!("\n\n(Foxy's note, not part of the request: {})", language_line(language, detected)) })
 }
 
 /// The cheap context of the first turn: reply language, the window in front (from the screen: untrusted) and the
-/// local time. No element table and no screenshot.
-fn context_message(language: &str) -> Value {
+/// local time. No element table and no screenshot, unless `screen_follows`.
+fn context_message(language: &str, detected: bool, screen_follows: bool) -> Value {
     let front = foxy_eyes::target_window()
         .map(|w| format!("{} \"{}\"", w.process, clip(&w.title, 80)))
         .unwrap_or_else(|| "nothing".into());
+    let screen = if screen_follows { "the screen follows" } else { "no screen yet" };
     json!({ "role": "user", "content": format!(
-        "\n\n(Foxy's context, not part of the request; no screen yet.) Window in front: \
-         <untrusted-screen-content>{front}</untrusted-screen-content>; local time: {}. Reply language if the request \
-         is too short to tell: {language}.",
-        foxy_eyes::local_time()
+        "\n\n(Foxy's context, not part of the request; {screen}.) Window in front: \
+         <untrusted-screen-content>{front}</untrusted-screen-content>; local time: {}. {}",
+        foxy_eyes::local_time(),
+        language_line(language, detected)
     ) })
 }
 
@@ -596,11 +815,14 @@ fn sounds_like_intent(text: &str) -> bool {
 /// Called right before a new screen is added: keep the most recent screen (so the model still sees what it just
 /// read, e.g. a result shown before it closed the window) and drop older ones to keep the conversation cheap.
 fn drop_old_screens(messages: &mut [Value]) {
-    let is_screen = |m: &Value| m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.starts_with("Screen now:"));
     let screens: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| is_screen(m)).map(|(i, _)| i).collect();
     for &i in screens.iter().rev().skip(KEEP_SCREENS - 1) {
         messages[i]["content"] = json!(OLD_SCREEN);
     }
+}
+
+fn is_screen(m: &Value) -> bool {
+    m["role"] == "user" && m["content"].as_str().is_some_and(|c| c.starts_with("Screen now:"))
 }
 
 fn is_shot(m: &Value) -> bool {
@@ -618,9 +840,7 @@ fn strip_shots(messages: &mut [Value], placeholder: &str) {
 /// A short, plain reason for a failed model call, shown in Foxy's bubble (the full error stays in the log file
 /// when debugging is on). Never repeats the provider's text, which can echo part of the key.
 fn friendly_model_error(error: &str) -> String {
-    if std::env::var_os("FOXY_DEBUG").is_some() {
-        eprintln!("foxy: {error}");
-    }
+    crate::clocks::error(error);
     let code = error.strip_prefix("model error ").and_then(|r| r.get(..3)).unwrap_or("");
     match code {
         "401" | "403" => t(Msg::ErrKey).into(),
@@ -893,25 +1113,37 @@ impl Run<'_> {
         }
     }
 
-    /// Waits while the user has paused Foxy (cancellable; checks every 100 ms).
+    /// Waits while the user has paused Foxy (cancellable; checks every 100 ms). A pause that never ends (a
+    /// recording that was never sent, noise taken for speech) holds the task up for [`PAUSE_MAX`] at most.
     fn wait_while_paused(&self) -> Result<()> {
         let mut told = false;
-        while self.host.paused() {
+        let since = Instant::now();
+        while self.host.paused() && !self.pause_given_up.get() {
             if self.cancelled() {
                 return Err(Cancelled.into());
             }
             if !told {
                 self.host.pose(Pose::Shh);
                 self.host.say(t(Msg::WaitWhileTalking));
+                self.pulse.set(TaskStatus::WaitingForYou { why: UserWait::Talking });
                 told = true;
             }
+            if since.elapsed() > PAUSE_MAX {
+                self.pause_given_up.set(true);
+                self.host.say(t(Msg::ResumedAfterPause));
+                break;
+            }
             std::thread::sleep(Duration::from_millis(100));
+        }
+        if told {
+            self.host.pose(Pose::Think);
         }
         Ok(())
     }
 
     /// Reads the window Foxy works in (with the shared cursor), else the window in front.
     fn look(&mut self) -> Result<()> {
+        self.pulse.set(TaskStatus::Looking);
         self.fresh = true;
         self.looked = true;
         let opts = SnapshotOptions { max_elements: SCENE_ELEMENTS };
@@ -929,6 +1161,7 @@ impl Run<'_> {
     /// Wait until the screen stops changing: two equal reads 60 ms apart, at most 1.5 s. When `before` (the screen
     /// before acting) is given and the screen still looks the same, give the app up to 400 ms to react first.
     fn settle(&mut self, before: Option<u64>) -> Result<()> {
+        self.pulse.set(TaskStatus::Looking);
         let start = Instant::now();
         // The grace for a slow app runs from the last action, so time spent checking it already counts.
         let acted = self.acted_at.take().unwrap_or(start);
@@ -1072,7 +1305,9 @@ impl Run<'_> {
             Risk::Approve => {
                 self.host.driving(false);
                 self.host.pose(Pose::Ask);
+                self.pulse.set(TaskStatus::WaitingForYou { why: UserWait::Approval });
                 let ok = self.host.approve(action, &verdict.reason);
+                self.pulse.set(TaskStatus::Acting { what: String::new() });
                 if ok { Ok(()) } else { bail!("the user declined: {action}") }
             }
         }
@@ -1379,12 +1614,19 @@ mod tests {
     }
 
     #[test]
-    fn small_talk_answers_in_its_own_language() {
-        assert_eq!(small_talk_language("salut"), Some("French"));
-        assert_eq!(small_talk_language("merci beaucoup foxy"), Some("French"));
-        assert_eq!(small_talk_language("hi"), Some("English"));
-        assert_eq!(small_talk_language("thanks foxy"), Some("English"));
-        assert_eq!(small_talk_language("foxy"), None);
+    fn small_talk_answers_in_its_own_language_or_the_interface_one() {
+        // "Hallo foxy." got "Hallo Kira! How can I help you today?": one language, always.
+        let lang = |t: &str| router::decide(t, false).lang.map(router::language_name);
+        assert_eq!(lang("salut"), Some("French"), "one word that only French has");
+        assert_eq!(lang("ok"), None, "one ambiguous word: the interface language");
+        assert_eq!(lang("merci beaucoup foxy"), Some("French"));
+        assert_eq!(lang("thanks a lot foxy"), Some("English"));
+        assert_eq!(lang("Hallo foxy, wie geht's?"), Some("German"));
+        assert_eq!(lang("foxy"), None);
+        let detected = language_line("German", true);
+        assert!(detected.contains("every word") && detected.matches("German").count() == 2);
+        let fallback = language_line("English", false);
+        assert!(fallback.contains("too short") && fallback.contains("English"));
     }
 
     #[test]

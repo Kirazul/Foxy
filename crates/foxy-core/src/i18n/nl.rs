@@ -272,4 +272,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "De modelprovider heeft nu problemen. Probeer het zo opnieuw."),
     (ErrOffline, "Ik kan het model niet bereiken. Controleer je internetverbinding."),
     (ErrCall, "De modelaanroep is mislukt: {error}"),
+    (StatusThinking, "Even nadenken…"),
+    (StatusLooking, "Ik kijk naar het scherm…"),
+    (StatusYourOk, "Ik wacht op je OK…"),
+    (StatusYourAnswer, "Ik wacht op je antwoord…"),
+    (StatusRetrying, "Het model antwoordde niet; opnieuw over {s} s…"),
+    (StatusStalled, "Nog bezig na {s} s: {what}. Zeg „stop” om te annuleren."),
+    (Stuck, "Ik liep vast bij: {what}, en ben gestopt. Zeg „ga door” om het opnieuw te proberen."),
+    (ResumedAfterPause, "Ik heb even gewacht zonder meer te horen, dus ik ga verder."),
 ];

@@ -271,4 +271,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "O provedor do modelo está com problemas no momento. Tente novamente em breve."),
     (ErrOffline, "Não consigo acessar o modelo. Verifique sua conexão com a internet."),
     (ErrCall, "A chamada ao modelo falhou: {error}"),
+    (StatusThinking, "Pensando…"),
+    (StatusLooking, "Olhando a tela…"),
+    (StatusYourOk, "Aguardando seu OK…"),
+    (StatusYourAnswer, "Aguardando sua resposta…"),
+    (StatusRetrying, "O modelo não respondeu; tentando de novo em {s} s…"),
+    (StatusStalled, "Ainda trabalhando após {s} s: {what}. Diga “pare” para cancelar."),
+    (Stuck, "Travei em: {what}, e parei. Diga “continue” para tentar de novo."),
+    (ResumedAfterPause, "Esperei um pouco sem ouvir mais nada, então vou continuar."),
 ];

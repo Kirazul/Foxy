@@ -20,15 +20,25 @@ pub fn is_anthropic(base_url: &str) -> bool {
     base_url.contains("api.anthropic.com")
 }
 
-/// Thinking effort. Default "medium" (Claude Haiku 5.5's own default); FOXY_REASONING=low|medium|high|xhigh|max.
-fn effort() -> String {
-    std::env::var("FOXY_REASONING")
-        .ok()
-        .filter(|v| matches!(v.as_str(), "low" | "medium" | "high" | "xhigh" | "max"))
-        .unwrap_or_else(|| "medium".into())
+/// Thinking effort: the call's own (a greeting needs little), else FOXY_REASONING=low|medium|high|xhigh|max, else
+/// "medium" (Claude Haiku 5.5's own default).
+fn effort(own: Option<&str>) -> String {
+    let valid = |v: &str| matches!(v, "low" | "medium" | "high" | "xhigh" | "max");
+    if let Some(e) = own.filter(|e| valid(e)) {
+        return e.into();
+    }
+    std::env::var("FOXY_REASONING").ok().filter(|v| valid(v)).unwrap_or_else(|| "medium".into())
 }
 
+#[cfg(test)]
 pub fn request(model: &str, messages: &[Value], tools: &Value) -> Value {
+    request_with(model, messages, tools, None)
+}
+
+/// The Messages request. Caching: an explicit breakpoint on the system prompt (tools and system, the big stable
+/// part, always get a read point, whatever happens to the history later) plus automatic caching of the growing
+/// conversation (the top-level `cache_control`).
+pub fn request_with(model: &str, messages: &[Value], tools: &Value, own_effort: Option<&str>) -> Value {
     let mut system = String::new();
     let mut out: Vec<Value> = Vec::new();
     let mut push = |role: &str, blocks: Vec<Value>| {
@@ -72,12 +82,12 @@ pub fn request(model: &str, messages: &[Value], tools: &Value) -> Value {
     json!({
         "model": model,
         "max_tokens": 16000,
-        "system": system,
+        "system": [{ "type": "text", "text": system, "cache_control": { "type": "ephemeral" } }],
         "messages": out,
         "tools": tools,
         "tool_choice": { "type": "auto" },
         "thinking": { "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
-        "output_config": { "effort": effort() },
+        "output_config": { "effort": effort(own_effort) },
         // Caches the stable prefix (system prompt, tools, the task) between steps.
         "cache_control": { "type": "ephemeral" },
     })
@@ -150,6 +160,7 @@ pub fn parse(text: &str) -> Result<Reply> {
         message["tool_calls"] = json!(tool_calls_json);
     }
     let u = &v["usage"];
+    let cached = u["cache_read_input_tokens"].as_u64().unwrap_or(0);
     let input = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
         .iter()
         .map(|k| u[*k].as_u64().unwrap_or(0))
@@ -160,6 +171,8 @@ pub fn parse(text: &str) -> Result<Reply> {
         message,
         prompt_tokens: input,
         completion_tokens: u["output_tokens"].as_u64().unwrap_or(0),
+        cached_tokens: cached,
+        ..Default::default()
     })
 }
 
@@ -181,7 +194,8 @@ mod tests {
             json!({ "role": "user", "content": "Screen now: b" }),
         ];
         let r = request("claude-haiku-5-5", &msgs, &tools);
-        assert_eq!(r["system"], "be good");
+        assert_eq!(r["system"][0]["text"], "be good");
+        assert_eq!(r["system"][0]["cache_control"]["type"], "ephemeral", "tools + system always cached");
         let m = r["messages"].as_array().unwrap();
         assert_eq!(m.len(), 3, "user turns merge, alternation holds");
         assert_eq!(m[0]["content"].as_array().unwrap().len(), 2);

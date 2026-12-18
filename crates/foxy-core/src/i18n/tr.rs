@@ -271,4 +271,12 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrProvider, "Model sağlayıcısı şu anda sorun yaşıyor. Birazdan yeniden deneyin."),
     (ErrOffline, "Modele ulaşamıyorum. İnternet bağlantınızı kontrol edin."),
     (ErrCall, "Model çağrısı başarısız oldu: {error}"),
+    (StatusThinking, "Düşünüyorum…"),
+    (StatusLooking, "Ekrana bakıyorum…"),
+    (StatusYourOk, "Onayını bekliyorum…"),
+    (StatusYourAnswer, "Cevabını bekliyorum…"),
+    (StatusRetrying, "Model yanıt vermedi; {s} sn sonra yeniden deniyorum…"),
+    (StatusStalled, "{s} sn sonra hâlâ üzerinde çalışıyorum: {what}. İptal için “dur” de."),
+    (Stuck, "Şu adımda takıldım: {what}, ve durdum. Yeniden denemek için “devam” de."),
+    (ResumedAfterPause, "Bir süre bekledim ve başka bir şey duymadım, devam ediyorum."),
 ];
