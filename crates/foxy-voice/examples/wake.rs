@@ -24,6 +24,8 @@ fn main() -> anyhow::Result<()> {
             let what = match h {
                 Heard::Wake(a) => format!("WAKE (pre-roll {} ms)", a.len() / 16),
                 Heard::Speech(a) => format!("speech (pre-roll {} ms)", a.len() / 16),
+                Heard::Onset => "onset".into(),
+                Heard::Quiet => "quiet".into(),
             };
             println!("{:6.1} s  {what}", started.elapsed().as_secs_f32());
         })?;
@@ -46,21 +48,25 @@ fn main() -> anyhow::Result<()> {
                 d = d.always_on();
             }
             let (mut spent, mut awake, mut heard) = (Duration::ZERO, 0usize, Vec::new());
-            for (i, chunk) in samples.chunks(1600).enumerate() {
+            // 50 ms buffers, as the microphone delivers them.
+            for (i, chunk) in samples.chunks(800).enumerate() {
+                let at = (i + 1) * 50;
                 let t = Instant::now();
                 let h = d.push(chunk);
                 spent += t.elapsed();
                 awake += usize::from(d.awake());
                 match h {
-                    Some(Heard::Wake(_)) => heard.push(format!("WAKE@{:.1}s", (i + 1) as f32 / 10.0)),
-                    Some(Heard::Speech(_)) => heard.push(format!("speech@{:.1}s", (i + 1) as f32 / 10.0)),
+                    Some(Heard::Wake(_)) => heard.push(format!("WAKE@{at}ms")),
+                    Some(Heard::Speech(_)) => heard.push(format!("speech@{at}ms")),
+                    Some(Heard::Onset) => heard.push(format!("onset@{at}ms")),
+                    Some(Heard::Quiet) => heard.push(format!("quiet@{at}ms")),
                     None => {}
                 }
             }
             let mode = if always { "always on" } else { "gated    " };
             println!(
                 "{path} [{mode}] {audio_s:5.1} s audio, model awake {:3.0}%, {:5.2}% of one core  {}",
-                awake as f32 * 10.0 / audio_s,
+                awake as f32 * 5.0 / audio_s,
                 spent.as_secs_f32() * 100.0 / audio_s,
                 heard.join(" ")
             );

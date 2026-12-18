@@ -434,6 +434,9 @@ impl Run<'_> {
         let mut attempt = 0;
         while attempt < BORROW_TRIES {
             attempt += 1;
+            // Held or paused (the user talks to Foxy or took over): the real input waits, also between the pieces
+            // of a long text and before a retry.
+            self.wait_while_paused()?;
             let work = if front { self.work() } else { None };
             match foxy_hands::borrow(work, &cancel, |flag| act(self, flag)) {
                 // The user holds Ctrl, Shift, Alt, Win or a button: borrowing now would turn Foxy's keys into their

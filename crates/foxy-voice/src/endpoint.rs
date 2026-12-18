@@ -15,6 +15,9 @@ pub const PAUSE_SHORT: Duration = Duration::from_millis(900);
 pub const PAUSE_LONG: Duration = Duration::from_millis(1200);
 /// With no speech at all after this long, the take is given up.
 pub const NOTHING_AFTER: Duration = Duration::from_secs(8);
+/// After this much silence a take is transcribed early: if the words read as finished ([`sounds_complete`]),
+/// the take ends then, without waiting for the full pause.
+pub const EARLY_AFTER: Duration = Duration::from_millis(300);
 /// The longest take (the recorder keeps no more than this).
 pub const MAX_TAKE: Duration = Duration::from_secs(60);
 /// This much voiced sound, in total, counts as "the user spoke" (a cough or a click does not).
@@ -47,6 +50,16 @@ pub struct EndOfSpeech {
 impl EndOfSpeech {
     pub fn new() -> EndOfSpeech {
         EndOfSpeech::default()
+    }
+
+    /// The user spoke (enough voiced sound to be words, not a click).
+    pub fn spoke(&self) -> bool {
+        self.speech >= MIN_SPEECH
+    }
+
+    /// When the last voiced sound was heard (from the take's start).
+    pub fn last_voiced(&self) -> Option<Duration> {
+        self.last_voiced
     }
 
     /// How long it has been quiet `at` this time (since the last voiced sound; all of it if none yet).
@@ -87,6 +100,30 @@ pub fn pause_after(speech: Duration) -> Duration {
     (PAUSE_SHORT + Duration::from_secs_f64(extra)).min(PAUSE_LONG)
 }
 
+/// Pure: do these words, transcribed during a pause, read as a finished turn? A sentence that ends with its
+/// punctuation and not with a word that needs more ("and", "the", "to", "et", "le", "und", "y", "و"…), or a short
+/// command of up to three words. A turn that trails off waits for the full pause.
+pub fn sounds_complete(text: &str) -> bool {
+    const OPEN_ENDS: &[&str] = &[
+        "and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "for", "with", "my", "your", "then", "so", "because",
+        "is", "are", "et", "ou", "mais", "le", "la", "les", "un", "une", "de", "du", "des", "à", "au", "pour", "avec",
+        "mon", "ma", "mes", "puis", "und", "oder", "aber", "der", "die", "das", "ein", "eine", "zu", "mit", "für",
+        "dann", "y", "o", "pero", "el", "los", "las", "una", "con", "para", "mi", "luego", "و", "أو", "في", "على",
+        "من", "إلى", "ثم", "لكن", "uh", "um", "euh", "äh", "eh",
+    ];
+    let t = text.trim();
+    let words: Vec<String> = t
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let Some(last) = words.last() else { return false };
+    if OPEN_ENDS.contains(&last.as_str()) || t.ends_with(',') || t.ends_with("...") || t.ends_with('…') {
+        return false;
+    }
+    words.len() <= 3 || t.ends_with(['.', '!', '?', '؟', '。', '！', '？'])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +150,16 @@ mod tests {
         assert!(feed(&mut e, 300, &[0.1; 5]).iter().all(|v| *v == Verdict::Listening), "\"stop\"");
         let after = feed(&mut e, 800, &[0.002; 15]);
         assert_eq!(after.iter().position(|v| *v == Verdict::Done), Some(9), "0.9 s after the word");
+    }
+
+    #[test]
+    fn finished_turns_end_early_and_trailing_ones_wait() {
+        for t in ["Stop.", "wait", "Open Spotify.", "Use Firefox instead.", "Mets plutôt du bleu.", "Warte kurz", "¿Qué hora es?", "توقف"] {
+            assert!(sounds_complete(t), "{t}");
+        }
+        for t in ["Open Spotify and", "Then go to the", "Ouvre le", "Can you, uh", "Send it to my,", "", "and then...", "Öffne die"] {
+            assert!(!sounds_complete(t), "{t}");
+        }
     }
 
     #[test]

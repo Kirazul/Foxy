@@ -6,7 +6,9 @@
 //! is on. Voice is always offline (`foxy_voice::local`).
 //!
 //! Talking to Foxy while a task runs (the hotkeys, the mic button, "Foxy", or just starting to speak when the
-//! wake word is on) pauses the task; what the user says, or types, reaches it as an interjection.
+//! wake word is on) holds the task's next action; what the user says, or types, is classified
+//! ([`foxy_brain::interrupt`]) and stops, pauses, resumes, steers, queues behind, or replaces the task, or is
+//! answered on the side (see `interrupts`).
 //!
 //! Voice never opens the chat. With the chat closed, Foxy listens from the screen edge (his bubble shows
 //! "Listening…"), the words are sent as soon as the user stops talking, and he answers in his bubble. With the
@@ -33,6 +35,10 @@ use windows::Win32::System::Threading::CreateMutexW;
 
 use crate::{config, models, relaunch};
 
+mod interrupts;
+use foxy_brain::interrupt::control::{Control, Gate, HoldBy, Source};
+use interrupts::{apply, interject, send_view};
+
 /// State shared between the event router and the agent's host.
 #[derive(Default)]
 struct Shared {
@@ -41,10 +47,20 @@ struct Shared {
     busy: AtomicBool,
     /// A task is running (not just showing its answer).
     running: AtomicBool,
-    /// The running task waits while the user talks to Foxy (see [`Host::paused`]).
-    paused: AtomicBool,
-    /// What the user said or typed to the running task, oldest first (see [`Host::interjection`]).
-    interjections: Mutex<VecDeque<String>>,
+    /// Holds, pauses, what the user said to the task, the queue (see `interrupts`).
+    control: Control,
+    /// Where the take being transcribed came from (a "yes" by voice counts only from a deliberate take).
+    take_source: Mutex<Option<Source>>,
+    /// The running task's progress: its latest phase and the lines Foxy said (for side questions).
+    progress: Mutex<interrupts::Progress>,
+    /// Starts a task (queued, replacing, resumed) from any thread.
+    tasks: std::sync::OnceLock<Sender<(String, bool)>>,
+    /// The take-over watch, for the effects of what the user says.
+    takeover: std::sync::OnceLock<Takeover>,
+    /// A spoken reply was turned down when the user started talking, at this moment (it resumes without words).
+    ducked: Mutex<Option<Instant>>,
+    /// The text of a take transcribed early, during the pause that ended it (see `watch_take`).
+    early: Mutex<Option<String>>,
     /// A voice take is recording.
     taking: AtomicBool,
     /// A voice take is being turned into text (one at a time).
@@ -124,14 +140,31 @@ impl Host for AppHost {
     }
 
     fn paused(&self) -> bool {
-        self.shared.paused.load(Ordering::SeqCst)
+        self.shared.control.gate() != Gate::Go || self.takeover.yielded()
+    }
+
+    fn pause_why(&self) -> foxy_core::UserWait {
+        use foxy_core::{ControlPhase, UserWait};
+        if self.takeover.yielded() {
+            return UserWait::TookOver;
+        }
+        match self.shared.control.view().phase {
+            ControlPhase::TookOver => UserWait::TookOver,
+            ControlPhase::Paused => UserWait::Paused,
+            _ => UserWait::Talking,
+        }
     }
 
     fn interjection(&self) -> Option<String> {
-        self.shared.interjections.lock().unwrap_or_else(PoisonError::into_inner).pop_front()
+        self.shared.control.take_steer()
+    }
+
+    fn steer_pending(&self) -> bool {
+        self.shared.control.steer_pending()
     }
 
     fn say(&self, text: &str) {
+        self.shared.progress.lock().unwrap_or_else(PoisonError::into_inner).said(text);
         self.face.send(FaceCmd::Say(text.to_string()));
         self.face.send(FaceCmd::Log(format!("· {text}")));
     }
@@ -151,6 +184,7 @@ impl Host for AppHost {
         use foxy_core::TaskStatus;
         // The chat's state fox follows every phase.
         self.face.send(FaceCmd::TaskStatus(status.clone()));
+        self.shared.progress.lock().unwrap_or_else(PoisonError::into_inner).status(status);
         // The bubble already follows the task (say); it only needs the waits the user should know about.
         match status {
             TaskStatus::Stalled { .. } | TaskStatus::Retrying { .. } => {
@@ -205,29 +239,20 @@ impl AppHost {
         self.face.send(FaceCmd::Say(tf(Msg::MayI, &[("action", &action)])));
         self.face.send(FaceCmd::Approve { id, text });
         sound::play(Cue::Ask);
-        // The card is the main way to answer; a yes or no in the chat or by voice counts too, so a card that
-        // didn't show (or is hidden behind another one) never leaves the task waiting unseen.
+        // The card is the main way to answer; a yes or no in the chat or by voice counts too (see
+        // `interrupts`: a spoken yes only from a take the user started on purpose after the card showed).
+        self.shared.control.with(|s| s.set_awaiting(foxy_brain::interrupt::Awaiting::Approval, Instant::now()));
+        send_view(&self.face, &self.shared);
         let started = Instant::now();
         let mut reminded = false;
         let answer = loop {
-            match rx.recv_timeout(Duration::from_millis(200)) {
+            match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(a) => break Ok(a),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break Err(()),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if self.takeover.taken_over() {
                 break Err(());
-            }
-            let said = {
-                let mut q = self.shared.interjections.lock().unwrap_or_else(PoisonError::into_inner);
-                let yes_no = q.front().and_then(|t| yes_or_no(t));
-                if yes_no.is_some() {
-                    q.pop_front();
-                }
-                yes_no
-            };
-            if let Some(a) = said {
-                break Ok(a);
             }
             if !reminded && started.elapsed() > APPROVAL_REMIND {
                 reminded = true;
@@ -237,6 +262,11 @@ impl AppHost {
                 break Err(());
             }
         };
+        self.shared.control.with(|s| {
+            if s.awaiting() == foxy_brain::interrupt::Awaiting::Approval {
+                s.set_awaiting(foxy_brain::interrupt::Awaiting::Nothing, Instant::now());
+            }
+        });
         if answer.is_err() {
             // Timed out: take the card away so it can't be answered later or hide the next one.
             self.face.send(FaceCmd::CancelApproval(id));
@@ -250,6 +280,7 @@ impl AppHost {
     fn ask_now(&self, question: &str) -> Option<String> {
         let (tx, rx) = mpsc::channel();
         *self.shared.question.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
+        self.shared.control.with(|s| s.set_awaiting(foxy_brain::interrupt::Awaiting::Question, Instant::now()));
         self.face.send(FaceCmd::Log(format!("? {question}")));
         // Never pulled in front of the user's work: with the chat open the question is in it; closed, the bubble
         // asks (a click on it opens the chat to answer), with the "ask" sound either way.
@@ -259,6 +290,11 @@ impl AppHost {
         sound::play(Cue::Ask);
         let answer = rx.recv_timeout(APPROVAL_WAIT).ok();
         *self.shared.question.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.shared.control.with(|s| {
+            if s.awaiting() == foxy_brain::interrupt::Awaiting::Question {
+                s.set_awaiting(foxy_brain::interrupt::Awaiting::Nothing, Instant::now());
+            }
+        });
         // No answer: the chat stays as it is (the user may have opened it to do something else).
         answer
     }
@@ -268,23 +304,6 @@ impl AppHost {
 const APPROVAL_WAIT: Duration = Duration::from_secs(180);
 /// The bubble repeats an unanswered approval after this long.
 const APPROVAL_REMIND: Duration = Duration::from_secs(15);
-
-/// A plain yes or no typed or said while an approval waits.
-fn yes_or_no(text: &str) -> Option<bool> {
-    let words: Vec<String> = text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && *w != "foxy").map(String::from).collect();
-    if words.is_empty() || words.len() > 3 {
-        return None;
-    }
-    const YES: &[&str] = &["yes", "yeah", "yep", "ok", "okay", "allow", "sure", "go", "oui", "vas", "ja", "si", "sí", "claro", "نعم", "حسنا"];
-    const NO: &[&str] = &["no", "nope", "deny", "don", "dont", "stop", "non", "nein", "nicht", "لا"];
-    if words.iter().any(|w| NO.contains(&w.as_str())) {
-        Some(false)
-    } else if words.iter().any(|w| YES.contains(&w.as_str())) {
-        Some(true)
-    } else {
-        None
-    }
-}
 
 fn message(text: &str) {
     foxy_face::notice(text);
@@ -318,8 +337,13 @@ pub fn run() -> Result<i32> {
     let face = Face::start(events_tx.clone())?;
     face.send(FaceCmd::Mode(config::mode()));
     let takeover = Takeover::start();
+    // A click while Foxy works next to the user pauses him and hands the PC back (Esc and Stop still stop).
+    takeover.yield_clicks(true);
     let shared = Arc::new(Shared::default());
     let (tasks_tx, tasks_rx) = mpsc::channel::<(String, bool)>();
+    let _ = shared.tasks.set(tasks_tx.clone());
+    let _ = shared.takeover.set(takeover.clone());
+    interrupts::start_ticker(&face, &shared);
 
     let host = AppHost { face: face.clone(), shared: shared.clone(), takeover: takeover.clone(), overlay: AtomicBool::new(false) };
     std::thread::Builder::new().name("foxy-agent".into()).spawn(move || agent_worker(host, tasks_rx))?;
@@ -491,16 +515,16 @@ fn route_events(
                     continue;
                 }
                 let voice = shared.from_voice.swap(false, Ordering::SeqCst);
+                let source = if voice { shared.take_source.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or(Source::Speech) } else { Source::Typed };
                 if text.eq_ignore_ascii_case("/settings") {
                     open_settings(face, shared);
                 } else if text.eq_ignore_ascii_case("/new") && !shared.busy.load(Ordering::SeqCst) {
                     shared.memory.lock().unwrap_or_else(PoisonError::into_inner).turns.clear();
                     face.send(FaceCmd::Log(format!("· {}", t(Msg::NewConversation))));
-                } else if let Some(answer) = shared.question.lock().unwrap_or_else(PoisonError::into_inner).take() {
-                    face.send(FaceCmd::Log(format!("you: {text}")));
-                    let _ = answer.send(text);
                 } else if shared.running.load(Ordering::SeqCst) {
-                    interject(face, shared, takeover, &text);
+                    interject(face, shared, &text, source);
+                } else if interrupts::idle_words(face, shared, &text, source) {
+                    // "continue" after a stop, "yes" to the request lined up next: handled.
                 } else if shared.demo.load(Ordering::SeqCst) {
                     // The demo plays on its own; a real request waits until it is over.
                     face.send(FaceCmd::SetInput(text));
@@ -518,8 +542,35 @@ fn route_events(
                 }
             }
             FaceEvent::StopRequested => stop_task(face, shared, takeover),
+            FaceEvent::Queue(text) => {
+                let text = text.trim().to_string();
+                if text.is_empty() {
+                    continue;
+                }
+                if shared.running.load(Ordering::SeqCst) {
+                    face.send(FaceCmd::Log(format!("you: {text}")));
+                    let v = foxy_brain::interrupt::Verdict { intent: foxy_brain::interrupt::Intent::Queue, text, sure: true };
+                    let fx = shared.control.with(|s| s.heard(&v, Source::Typed, Instant::now()));
+                    apply(face, shared, fx);
+                } else {
+                    let _ = events_tx.send(FaceEvent::Submit(text));
+                }
+            }
+            FaceEvent::Resume => {
+                let fx = shared.control.with(|s| s.give_back());
+                takeover.give_back();
+                apply(face, shared, fx);
+            }
+            FaceEvent::Unqueue(i) => {
+                shared.control.with(|s| s.unqueue(i));
+                send_view(face, shared);
+            }
+            FaceEvent::DoNow(i) => {
+                let fx = shared.control.with(|s| s.do_now(i));
+                apply(face, shared, fx);
+            }
             FaceEvent::VoiceStart { hands_free } => {
-                foxy_voice::speak::stop();
+                interrupts::duck(shared);
                 if take.is_none() {
                     take = start_take(face, shared, events_tx, hands_free);
                 }
@@ -549,7 +600,10 @@ fn route_events(
                     shared.false_starts.fetch_add(1, Ordering::SeqCst);
                 }
                 end_take(shared);
-                resume(face, shared);
+                // Nothing was said: the task goes on (a spoken reply that was turned down comes back).
+                shared.control.with(|s| s.release(None));
+                interrupts::unduck(shared);
+                send_view(face, shared);
                 mic_idle(face, shared);
             }
             FaceEvent::HotkeyTap => {}
@@ -629,23 +683,12 @@ fn route_events(
 /// After this many takes started by plain speech hear nothing, speech stops pausing the task.
 const FALSE_STARTS: u8 = 2;
 
-/// Stop the running task (the Stop button, Esc, or "stop" said to it): cancel it and withdraw what it asked.
-fn stop_task(face: &Face, shared: &Shared, takeover: &Takeover) {
-    takeover.cancel();
-    for (id, tx) in shared.approvals.lock().unwrap_or_else(PoisonError::into_inner).drain() {
-        face.send(FaceCmd::CancelApproval(id));
-        let _ = tx.send(false);
-    }
-    shared.question.lock().unwrap_or_else(PoisonError::into_inner).take();
-    foxy_voice::speak::stop();
-    resume(face, shared); // so the task sees it was cancelled
-}
-
-/// The running task goes on (if it was paused).
-fn resume(face: &Face, shared: &Shared) {
-    if shared.paused.swap(false, Ordering::SeqCst) {
-        face.send(FaceCmd::Paused(false));
-    }
+/// Stop the running task (the Stop button, the tray): cancel it and withdraw what it asked. It stays resumable.
+fn stop_task(face: &Face, shared: &Arc<Shared>, takeover: &Takeover) {
+    let fx = shared.control.with(|s| s.stop_pressed());
+    apply(face, shared, fx);
+    // Also when the state says nothing runs (the very start or end of a task): Stop always stops.
+    interrupts::abort(face, shared, takeover);
 }
 
 /// A voice note that ends a take ("I didn't hear anything"): in the chat if it is open, else in Foxy's bubble
@@ -665,53 +708,6 @@ fn voice_status(face: &Face, status: &str) {
     } else {
         face.send(FaceCmd::Say(status.into()));
     }
-}
-
-/// What the user said or typed to the running task.
-#[derive(Debug, PartialEq, Eq)]
-enum Interjection {
-    /// "continue", "go on", "vas-y": just go on.
-    Resume,
-    /// "stop", "arrête": cancel the task.
-    Stop,
-    /// Anything else: the task takes it into account.
-    Say(String),
-}
-
-/// Pure: classify an interjection. Only a short command on its own counts as one ("stop" yes, "stop the music
-/// and open Spotify" no).
-fn interjection(text: &str) -> Interjection {
-    let lower = text.to_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let filler = ["foxy", "ok", "okay", "please", "yes", "oui", "now", "maintenant", "stp", "svp", "bitte", "ja", "jetzt", "por", "favor", "sí", "si"];
-    let start = words.iter().position(|w| !filler.contains(w)).unwrap_or(words.len());
-    let end = words.iter().rposition(|w| !filler.contains(w)).map_or(start, |i| i + 1);
-    let core = words[start..end.max(start)].join(" ");
-    const RESUME: &[&str] = &[
-        "continue", "go on", "vas y", "keep going", "carry on", "go ahead", "resume", "you can continue", "continuer",
-        "continuez", "continue vas y", "tu peux continuer", "reprends", "allez", "weiter", "mach weiter", "weitermachen",
-        "sigue", "continúa", "continua", "adelante",
-    ];
-    const STOP: &[&str] = &["stop", "stop it", "stop that", "stop stop", "cancel", "arrête", "arrete", "arrête toi", "annule", "abort", "stopp", "halt",
-        "anhalten", "abbrechen", "para", "detente", "alto", "cancela"];
-    if RESUME.contains(&core.as_str()) {
-        Interjection::Resume
-    } else if STOP.contains(&core.as_str()) {
-        Interjection::Stop
-    } else {
-        Interjection::Say(text.trim().to_string())
-    }
-}
-
-/// The user said or typed `text` while a task runs: resume it, stop it, or pass the words on; then it goes on.
-fn interject(face: &Face, shared: &Shared, takeover: &Takeover, text: &str) {
-    face.send(FaceCmd::Log(format!("you: {text}")));
-    match interjection(text) {
-        Interjection::Resume => face.send(FaceCmd::Log(format!("· {}", t(Msg::GoingOn)))),
-        Interjection::Stop => stop_task(face, shared, takeover),
-        Interjection::Say(t) => shared.interjections.lock().unwrap_or_else(PoisonError::into_inner).push_back(t),
-    }
-    resume(face, shared);
 }
 
 /// Turn the wake word listener on or off. Starting it may first download its small model (when the speech engine
@@ -759,19 +755,50 @@ fn wake_setting() -> (String, u8) {
     )
 }
 
-/// The listener heard "Foxy" (always a take), or someone starting to talk (a take only while a task runs, to
-/// pause it). Runs on the listener's thread.
+/// The listener heard "Foxy" (always a take), or someone starting to talk (only while a task runs: its next
+/// action holds at once, and a take starts if it goes on). Runs on the listener's thread, so it only flips state.
 fn on_heard(face: &Face, shared: &Shared, events: &Sender<FaceEvent>, heard: foxy_voice::wake::Heard) {
-    let (audio, by_speech) = match heard {
-        foxy_voice::wake::Heard::Wake(a) => (a, false),
-        foxy_voice::wake::Heard::Speech(a) => (a, true),
+    use foxy_voice::wake::Heard;
+    let now = Instant::now();
+    // Plain speech holds a task only when it may be the user: not while Foxy speaks (his own voice, without echo
+    // cancellation), not while other audio plays (a call, music, a video), not after two false starts.
+    let speech_holds = || {
+        shared.running.load(Ordering::SeqCst)
+            && shared.control.gate() != Gate::Pause
+            && shared.false_starts.load(Ordering::SeqCst) < FALSE_STARTS
+            && !foxy_voice::speak::speaking()
+            && !foxy_voice::audio::media_playing()
     };
-    let interrupts = shared.running.load(Ordering::SeqCst)
-        && !shared.paused.load(Ordering::SeqCst)
-        && shared.false_starts.load(Ordering::SeqCst) < FALSE_STARTS;
-    if by_speech && !interrupts {
-        return;
-    }
+    let (audio, by_speech) = match heard {
+        Heard::Wake(a) => {
+            // "Foxy" said by Foxy himself (a spoken reply naming him) is not the user.
+            if foxy_voice::speak::says_now(&wake_setting().0) {
+                return;
+            }
+            shared.control.with(|s| s.hold(HoldBy::Wake, now));
+            (a, false)
+        }
+        Heard::Onset => {
+            if speech_holds() {
+                shared.control.with(|s| s.hold(HoldBy::Speech, now));
+            }
+            return;
+        }
+        Heard::Quiet => {
+            // Only a cough, a click, a word: the hold goes (unless a take is listening by now).
+            if !shared.taking.load(Ordering::SeqCst) && !shared.transcribing.load(Ordering::SeqCst) {
+                shared.control.with(|s| s.release(Some(HoldBy::Speech)));
+            }
+            return;
+        }
+        Heard::Speech(a) => {
+            if !speech_holds() {
+                return;
+            }
+            shared.control.with(|s| s.hold(HoldBy::Speech, now));
+            (a, true)
+        }
+    };
     *shared.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some((audio, by_speech));
     face.send(FaceCmd::WakeUp);
     let _ = events.send(FaceEvent::VoiceStart { hands_free: true });
@@ -807,7 +834,9 @@ fn lead_of(by_speech: bool, pre_roll: &[i16]) -> Duration {
 /// Open the microphone for a new take (one at a time: none while the last one is still being transcribed). A
 /// take started by the listener begins with what it heard. A running task waits while the user talks.
 fn start_take(face: &Face, shared: &Arc<Shared>, events: &Sender<FaceEvent>, hands_free: bool) -> Option<Take> {
-    let (pre_roll, by_speech) = shared.heard.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default();
+    let heard = shared.heard.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let from_wake = heard.is_some();
+    let (pre_roll, by_speech) = heard.unwrap_or_default();
     if shared.transcribing.load(Ordering::SeqCst) {
         mic_idle(face, shared);
         return None;
@@ -830,12 +859,21 @@ fn start_take(face: &Face, shared: &Arc<Shared>, events: &Sender<FaceEvent>, han
     if !by_speech {
         sound::play(Cue::Listen);
     }
-    // A running task waits while the user talks to Foxy (the wake word, the mic button). Plain speech (music,
-    // a video, someone in the room) never pauses it: its words count only if they are meant for Foxy (see
-    // `for_foxy`, after transcription).
-    if shared.running.load(Ordering::SeqCst) && !by_speech && !shared.paused.swap(true, Ordering::SeqCst) {
-        face.send(FaceCmd::Paused(true));
+    // A running task holds its next action while the user talks to Foxy (the wake word already held it; the
+    // hotkey and the mic button hold it here). Plain speech (music, a video, someone in the room) only holds the
+    // next action until its words are in: they count only if they are meant for Foxy (`for_foxy`).
+    let now = Instant::now();
+    let source = match (by_speech, from_wake) {
+        (true, _) => Source::Speech,
+        (false, true) => Source::Wake { at: now },
+        (false, false) => Source::Hotkey { at: now },
+    };
+    if !by_speech {
+        shared.control.with(|s| s.hold(if from_wake { HoldBy::Wake } else { HoldBy::Hotkey }, now));
     }
+    *shared.take_source.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
+    *shared.early.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    send_view(face, shared);
     *shared.speech_end.lock().unwrap_or_else(PoisonError::into_inner) = None;
     // Load the offline model while the user talks, so the text is ready the moment they stop.
     foxy_voice::warm_up();
@@ -860,12 +898,39 @@ fn watch_take(meter: &foxy_voice::Meter, hands_free: &AtomicBool, lead: Duration
         end.update(at, 0.1);
         at += step;
     }
+    // Early end of turn: after a short silence the take so far is transcribed on the side; if no word came since
+    // and the words read as finished, the take ends then instead of after the full pause.
+    let (early_tx, early_rx) = mpsc::channel::<(Option<Duration>, String)>();
+    let mut early_for: Option<Option<Duration>> = None;
     while meter.recording() {
         let level = meter.level();
         foxy_face::set_mic_level(level);
         let at = lead + started.elapsed();
         let verdict = end.update(at, level);
-        let applies = verdict == Verdict::Full || hands_free.load(Ordering::SeqCst);
+        let hands_free_now = hands_free.load(Ordering::SeqCst);
+        if hands_free_now && end.spoke() && end.silence(at) >= foxy_voice::EARLY_AFTER && early_for != Some(end.last_voiced()) {
+            early_for = Some(end.last_voiced());
+            let (audio, tx, mark) = (meter.snapshot(), early_tx.clone(), end.last_voiced());
+            std::thread::spawn(move || {
+                if let Ok(raw) = foxy_voice::local::transcribe_samples(&audio, foxy_voice::SAMPLE_RATE) {
+                    let _ = tx.send((mark, raw));
+                }
+            });
+        }
+        if let Ok((mark, raw)) = early_rx.try_recv()
+            && hands_free_now
+            && mark == end.last_voiced()
+            && end.silence(at) >= foxy_voice::EARLY_AFTER
+        {
+            let (text, _) = heard_text(&raw);
+            if !text.is_empty() && foxy_voice::sounds_complete(&text) {
+                *shared.early.lock().unwrap_or_else(PoisonError::into_inner) = Some(raw);
+                *shared.speech_end.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now().checked_sub(end.silence(at));
+                let _ = events.send(FaceEvent::VoiceStop);
+                break;
+            }
+        }
+        let applies = verdict == Verdict::Full || hands_free_now;
         match verdict {
             Verdict::Done | Verdict::Full if applies => {
                 *shared.speech_end.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now().checked_sub(end.silence(at));
@@ -877,7 +942,7 @@ fn watch_take(meter: &foxy_voice::Meter, hands_free: &AtomicBool, lead: Duration
                 let _ = events.send(FaceEvent::VoiceCancel);
                 break;
             }
-            _ => std::thread::sleep(Duration::from_millis(50)),
+            _ => std::thread::sleep(Duration::from_millis(20)),
         }
     }
     foxy_face::set_mic_level(0.0);
@@ -888,13 +953,17 @@ fn watch_take(meter: &foxy_voice::Meter, hands_free: &AtomicBool, lead: Duration
 /// at once and Foxy's bubble shows what he heard. The mic is idle again afterwards, whatever happened.
 fn transcribe_and_send(rec: foxy_voice::Recorder, by_speech: bool, face: &Face, shared: &Arc<Shared>, events: &Sender<FaceEvent>) {
     let started = Instant::now();
-    let sent = match transcribe(rec, face) {
+    let early = shared.early.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let sent = match transcribe(rec, face, early) {
         // Speech that started by itself during a task: only words meant for Foxy reach the task.
         Ok((text, named)) if by_speech && !for_foxy(&text, named) => {
             face.send(FaceCmd::Log(format!("· {}: \u{201c}{}\u{201d}", t(Msg::HeardNothing), foxy_core::clip(&text, 60))));
+            shared.control.with(|s| s.release(Some(HoldBy::Speech)));
+            interrupts::unduck(shared);
             false
         }
-        Ok((text, _)) if foxy_face::chat_open() => {
+        // Words to a running task go at once (no moment to fix a word: the task holds meanwhile).
+        Ok((text, _)) if foxy_face::chat_open() && !shared.running.load(Ordering::SeqCst) => {
             shared.from_voice.store(true, Ordering::SeqCst);
             sound::play(Cue::Sent);
             face.send(FaceCmd::SetInput(text));
@@ -919,6 +988,12 @@ fn transcribe_and_send(rec: foxy_voice::Recorder, by_speech: bool, face: &Face, 
             false
         }
     };
+    if !sent {
+        // Nothing for the task: it goes on at once.
+        shared.control.with(|s| s.release(None));
+        interrupts::unduck(shared);
+        send_view(face, shared);
+    }
     if sent && std::env::var_os("FOXY_DEBUG").is_some() {
         let end = shared.speech_end.lock().unwrap_or_else(PoisonError::into_inner).take();
         let since = end.map_or(String::new(), |t| format!("{} ms from the last word to sent, ", t.elapsed().as_millis()));
@@ -926,20 +1001,14 @@ fn transcribe_and_send(rec: foxy_voice::Recorder, by_speech: bool, face: &Face, 
     }
     shared.transcribing.store(false, Ordering::SeqCst);
     face.send(FaceCmd::Mic(Mic::Off));
-    if sent {
-        // The words reach the router as a Submit, which resumes a paused task; never leave it waiting long.
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    if !shared.taking.load(Ordering::SeqCst) && !shared.transcribing.load(Ordering::SeqCst) {
-        resume(face, shared);
-    }
 }
 
 /// Words heard while a task runs, without the wake word, are for Foxy when they name him or read like a short
 /// command to the PC (the local decision model, sure of it); TV, music and chatter are not.
 fn for_foxy(text: &str, named: bool) -> bool {
     use foxy_brain::router::{Route, decide, words};
-    if named || matches!(interjection(text), Interjection::Stop | Interjection::Resume) {
+    use foxy_brain::interrupt::{Ctx, Intent, classify};
+    if named || matches!(classify(text, &Ctx::default()).intent, Intent::Stop | Intent::Pause | Intent::Resume) {
         return true;
     }
     let d = decide(text, false);
@@ -947,7 +1016,22 @@ fn for_foxy(text: &str, named: bool) -> bool {
 }
 
 /// The take's text (and whether it named Foxy), or a short note for the chat (details go to the log).
-fn transcribe(rec: foxy_voice::Recorder, face: &Face) -> Result<(String, bool), &'static str> {
+/// What the user said, the wake phrase cut ("Foxy, open Spotify." → "Open Spotify."), and whether they named Foxy.
+fn heard_text(raw: &str) -> (String, bool) {
+    let (phrase, _) = wake_setting();
+    let stripped = foxy_voice::wake::strip_wake_phrase(raw, &phrase);
+    let low = raw.to_lowercase();
+    let named = stripped.trim() != raw.trim() || low.contains("foxy") || low.contains(&phrase.to_lowercase());
+    (stripped.trim().to_string(), named)
+}
+
+fn transcribe(rec: foxy_voice::Recorder, face: &Face, early: Option<String>) -> Result<(String, bool), &'static str> {
+    // Transcribed during the pause that ended the take: nothing to wait for.
+    if let Some(raw) = early {
+        drop(rec);
+        let (text, named) = heard_text(&raw);
+        return if text.is_empty() { Err(t(Msg::DidntCatch)) } else { Ok((text, named)) };
+    }
     let wav = match rec.stop() {
         Ok(w) => w,
         Err(e) if e.downcast_ref::<foxy_voice::NoSpeech>().is_some() => {
@@ -962,14 +1046,7 @@ fn transcribe(rec: foxy_voice::Recorder, face: &Face) -> Result<(String, bool), 
     if foxy_voice::local::installed().is_none() && !download_voice(face) {
         return Err(t(Msg::VoiceNotReady));
     }
-    // "Foxy, open Spotify." → "Open Spotify."
-    let (phrase, _) = wake_setting();
-    match foxy_voice::transcribe(&wav).map(|t| {
-        let stripped = foxy_voice::wake::strip_wake_phrase(&t, &phrase);
-        let low = t.to_lowercase();
-        let named = stripped.trim() != t.trim() || low.contains("foxy") || low.contains(&phrase.to_lowercase());
-        (stripped, named)
-    }) {
+    match foxy_voice::transcribe(&wav).map(|t| heard_text(&t)) {
         Ok((text, named)) if !text.trim().is_empty() => Ok((text.trim().to_string(), named)),
         Ok(_) => {
             face.send(FaceCmd::Log(format!("· {}", t(Msg::DidntCatch))));
@@ -1059,9 +1136,11 @@ fn agent_worker(host: AppHost, tasks: Receiver<(String, bool)>) {
         };
         let client = Client::new(cfg);
         host.shared.busy.store(true, Ordering::SeqCst);
-        host.shared.interjections.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        host.shared.control.with(|s| s.start(&goal));
+        *host.shared.progress.lock().unwrap_or_else(PoisonError::into_inner) = interrupts::Progress::default();
         host.shared.false_starts.store(0, Ordering::SeqCst);
         host.shared.running.store(true, Ordering::SeqCst);
+        send_view(&host.face, &host.shared);
         face.send(FaceCmd::Busy(true));
         face.send(FaceCmd::Enter { target: foxy_eyes::target_window().map(|w| w.rect) });
         // The take-over watch (Esc, Stop) runs from the first moment of the task, also during the first model
@@ -1072,8 +1151,10 @@ fn agent_worker(host: AppHost, tasks: Receiver<(String, bool)>) {
         let asked = if config::mode() == Mode::Guide { format!("{goal}\n\n({})", GUIDE_NOTE) } else { goal.clone() };
         let mut out = foxy_brain::run_task(&asked, &client, &mut eyes, &host, &host.takeover);
         host.shared.running.store(false, Ordering::SeqCst);
-        resume(face, &host.shared);
-        host.shared.interjections.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        // What comes next: a request lined up behind this one, a replacement, or (after a stop) the offer to
+        // start the next one; a stopped task stays resumable for a while.
+        let stopped = !out.success && (host.takeover.taken_over() || host.shared.control.view().phase == foxy_core::ControlPhase::Stopping);
+        let next = host.shared.control.with(|s| s.finish(stopped, Instant::now()));
         host.takeover.arm(false);
         if host.takeover.taken_over() && !out.success {
             out.summary = format!("{} {}", out.summary.trim_end(), t(Msg::SayContinue));
@@ -1099,6 +1180,7 @@ fn agent_worker(host: AppHost, tasks: Receiver<(String, bool)>) {
         face.send(FaceCmd::Log(format!("· {steps}")));
         face.send(FaceCmd::Busy(false));
         host.shared.busy.store(false, Ordering::SeqCst);
+        apply(face, &host.shared, next);
         // A failed or long task gets a short reflection once Foxy is idle (skipped if a new task starts).
         foxy_brain::learn::reflect_when_idle(std::sync::Arc::new(client));
         // Foxy answers in his own bubble (the chat stays closed unless the user opened it) and leaves once it
@@ -1332,42 +1414,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn approvals_can_be_answered_in_words() {
-        for t in ["yes", "Oui", "ok foxy", "ja", "sí", "allow"] {
-            assert_eq!(yes_or_no(t), Some(true), "{t}");
-        }
-        for t in ["no", "Non!", "nein", "don't", "stop"] {
-            assert_eq!(yes_or_no(t), Some(false), "{t}");
-        }
-        for t in ["open notepad", "yes and then close the window please", "hmm"] {
-            assert_eq!(yes_or_no(t), None, "{t}");
-        }
-    }
-
-    #[test]
     fn only_words_meant_for_foxy_reach_a_running_task() {
         // Heard without the wake word (music, a video, someone in the room).
         for t in ["and that's why the economy grew last year", "I can't believe you did that", "thanks for watching"] {
             assert!(!for_foxy(t, false), "{t}");
         }
         assert!(for_foxy("stop", false));
+        assert!(for_foxy("wait", false), "a hold-on from someone who didn't say Foxy still counts");
         assert!(for_foxy("close this tab", false));
         assert!(for_foxy("anything at all", true), "named");
-    }
-
-    #[test]
-    fn interjections_resume_stop_or_speak() {
-        use Interjection::*;
-        for t in ["continue", "Continue.", "Go on!", "Vas-y", "vas y", "OK, keep going please", "Foxy, continue", "Tu peux continuer", "Weiter, bitte", "Sigue"] {
-            assert_eq!(interjection(t), Resume, "{t}");
-        }
-        for t in ["stop", "Stop!", "Arrête.", "arrete", "Foxy stop", "Cancel", "stop stop", "Stopp!", "Para, por favor"] {
-            assert_eq!(interjection(t), Stop, "{t}");
-        }
-        for t in ["Stop the music and open Spotify", "Use the other window", "continue with the second file", "no, the blue one"] {
-            assert_eq!(interjection(t), Say(t.to_string()), "{t}");
-        }
-        assert_eq!(interjection("  also mute it  "), Say("also mute it".into()));
     }
 
     #[test]

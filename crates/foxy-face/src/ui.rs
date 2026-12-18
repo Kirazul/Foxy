@@ -187,6 +187,7 @@ fn handle(cmd: FaceCmd) {
         }
         FaceCmd::Paused(on) => popup::set_paused(on),
         FaceCmd::TaskStatus(st) => popup::set_task_status(st),
+        FaceCmd::Control(view) => popup::set_control(view),
         FaceCmd::Mode(m) => popup::set_mode(m),
         FaceCmd::VoiceModels(list) => settings::voice_models(list),
         FaceCmd::Ollama(info) => settings::ollama(info),

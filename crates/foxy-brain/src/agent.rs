@@ -68,8 +68,11 @@ const BUDGET: &str = "Note: only a few steps are left. Finish the essential part
 /// Sent once when a reply has no tool call and reads like an announcement ("I'll open Notepad") rather than an answer.
 const CHECK_INTENT: &str = "You described what you will do but called no tool. Do it now with the tools, or, if the task \
 is already finished, call done with the summary.";
-/// The longest a task waits for the user to finish talking.
-const PAUSE_MAX: Duration = Duration::from_secs(60);
+/// Told to the model when the screen changed while the task was paused (the user may have done something).
+const CHANGED_WHILE_PAUSED: &str = "Note: you were paused, and the screen changed meanwhile (the user may have done something). \
+Look at this screen before you go on; do not redo what is already done.";
+/// The rest of a batch after a pause during which the screen changed.
+const STALE_AFTER_PAUSE: &str = "skipped: the task was paused and the screen changed meanwhile; check the new screen first";
 /// How long launch_app waits for the launched window to come to the front.
 const LAUNCH_WAIT: Duration = Duration::from_millis(3000);
 const NO_VISION: &str = "(screenshot removed: this model can't read images)";
@@ -107,8 +110,18 @@ pub trait Host: Send + Sync {
     fn earlier(&self) -> Vec<(String, String)> {
         Vec::new()
     }
-    /// The user is talking to Foxy (the task should wait, not act) until this turns false. Optional.
+    /// The task must not act now (the user is talking to Foxy, said "wait", or took over) until this turns false.
+    /// It may stay true for as long as the user wants; the host ends it. Optional.
     fn paused(&self) -> bool {
+        false
+    }
+    /// Why the task waits while [`Host::paused`] (for the status line). Optional.
+    fn pause_why(&self) -> UserWait {
+        UserWait::Talking
+    }
+    /// Something the user said waits in [`Host::interjection`]: a model call in flight is dropped and asked again
+    /// with it, and an approval isn't asked before the task has read it. Optional.
+    fn steer_pending(&self) -> bool {
         false
     }
     /// Something the user said or typed while the task runs, oldest first, to take into account now. Optional.
@@ -157,8 +170,6 @@ struct Run<'a> {
     fresh: bool,
     /// When the last action finished, so settling doesn't wait twice for an app to react.
     acted_at: Option<Instant>,
-    /// The user's pause lasted too long once: later pauses in this task don't hold it up again.
-    pause_given_up: std::cell::Cell<bool>,
     /// Foxy's own browser, for web pages (see [`web`]).
     web: web::Web,
     /// Screenshots attached so far.
@@ -296,7 +307,6 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         looked: false,
         fresh: false,
         acted_at: None,
-        pause_given_up: std::cell::Cell::new(false),
         web: web::Web::for_task(goal),
         shots: 0,
     };
@@ -464,8 +474,18 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     let mut rounds: Vec<String> = Vec::new();
     let mut warned_budget = false;
     for step in 1..=MAX_STEPS {
-        if run.cancelled() || run.wait_while_paused().is_err() {
-            return end(false, t(Msg::StoppedTakeover).into(), step - 1, tokens);
+        let waited = match run.wait_while_paused() {
+            _ if run.cancelled() => return end(false, t(Msg::StoppedTakeover).into(), step - 1, tokens),
+            Err(_) => return end(false, t(Msg::StoppedTakeover).into(), step - 1, tokens),
+            Ok(w) => w,
+        };
+        // Back from a pause: the screen is read again, and the model hears if it changed.
+        if waited && run.looked {
+            let before = plain.unwrap_or_else(|| run.scene.fingerprint());
+            if run.look().is_ok() && run.scene.fingerprint() != before {
+                plain = Some(run.scene.fingerprint());
+                messages.push(screens.message(&run.scene, Some(CHANGED_WHILE_PAUSED)));
+            }
         }
         while let Some(said) = host.interjection() {
             crate::learn::said(&said);
@@ -498,8 +518,10 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         let mut action_ms = 0u128;
 
         // The model's answer streams in on a helper thread; each tool call runs here the moment it is complete,
-        // while the model is still writing the next one.
+        // while the model is still writing the next one. What the user says meanwhile stops it at once (`steered`):
+        // it is asked again with their words.
         let stop = AtomicBool::new(false);
+        let mut steered = false;
         let flow = std::thread::scope(|s| {
             let (tx, rx) = std::sync::mpsc::channel::<Piece>();
             let model = {
@@ -529,18 +551,17 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                 Flow::End(o)
             };
             loop {
-                let call = match rx.recv_timeout(Duration::from_millis(50)) {
+                if !stop.load(Ordering::SeqCst) && (run.cancelled() || host.steer_pending()) {
+                    steered = !run.cancelled();
+                    stop.store(true, Ordering::SeqCst);
+                }
+                let call = match rx.recv_timeout(Duration::from_millis(10)) {
                     Ok(Piece::Text(t)) => {
                         text.push_str(&t);
                         continue;
                     }
                     Ok(Piece::Tool(c)) => c,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        if run.cancelled() {
-                            stop.store(true, Ordering::SeqCst);
-                        }
-                        continue;
-                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 };
                 let i = calls.len();
@@ -557,8 +578,16 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     narrated = true;
                     host.say(&clip(text.trim(), 140));
                 }
-                if run.wait_while_paused().is_err() {
-                    return finish(end(false, t(Msg::StoppedTakeover).into(), step, tokens));
+                match run.wait_while_paused() {
+                    Err(_) => return finish(end(false, t(Msg::StoppedTakeover).into(), step, tokens)),
+                    // Planned on the screen before the pause: the rest of the batch waits for a fresh look.
+                    Ok(true) if run.looked => {
+                        let before = run.scene.fingerprint();
+                        if run.look().is_ok() && run.scene.fingerprint() != before {
+                            stale = Some(STALE_AFTER_PAUSE);
+                        }
+                    }
+                    Ok(_) => {}
                 }
                 said.extend(host.interjection());
                 if !said.is_empty() {
@@ -691,6 +720,15 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         let reply = match reply {
             Ok(r) => r,
             Err(_) if run.cancelled() => return end(false, t(Msg::Stopped).into(), step - 1, tokens),
+            // Stopped for what the user just said, before anything ran: ask again with it (the prompt's prefix is
+            // cached, so this costs little).
+            Err(_) if steered && calls.is_empty() => {
+                said.extend(std::iter::from_fn(|| host.interjection()));
+                said.iter().for_each(|t| crate::learn::said(t));
+                messages.extend(said.iter().map(|t| interjection_message(t)));
+                host.debug(&format!("asked again with what the user said: {said:?}"));
+                continue;
+            }
             // Not every model reads images: drop them and carry on without screenshots.
             Err(e) if calls.is_empty() && run.vision && messages.iter().any(is_shot) && may_refuse_images(&format!("{e:#}")) => {
                 run.vision = false;
@@ -1294,32 +1332,31 @@ impl Run<'_> {
         self.takeover.arm(true);
     }
 
-    /// Waits while the user has paused Foxy (cancellable; checks every 100 ms). A pause that never ends (a
-    /// recording that was never sent, noise taken for speech) holds the task up for [`PAUSE_MAX`] at most.
-    fn wait_while_paused(&self) -> Result<()> {
-        let mut told = false;
-        let since = Instant::now();
-        while self.host.paused() && !self.pause_given_up.get() {
+    /// Waits while the user holds or pauses Foxy (cancellable; checks every 10 ms). No time limit: the host ends a
+    /// soft hold by itself, a pause only when the user says so. True when it waited.
+    pub(super) fn wait_while_paused(&self) -> Result<bool> {
+        let mut told: Option<UserWait> = None;
+        while self.host.paused() {
             if self.cancelled() {
                 return Err(Cancelled.into());
             }
-            if !told {
+            let why = self.host.pause_why();
+            if told != Some(why) {
                 self.host.pose(Pose::Shh);
-                self.host.say(t(Msg::WaitWhileTalking));
-                self.pulse.set(TaskStatus::WaitingForYou { why: UserWait::Talking });
-                told = true;
+                let status = TaskStatus::WaitingForYou { why };
+                if told.is_none() || why != UserWait::Talking {
+                    self.host.say(&status.line());
+                }
+                self.pulse.set(status);
+                told = Some(why);
             }
-            if since.elapsed() > PAUSE_MAX {
-                self.pause_given_up.set(true);
-                self.host.say(t(Msg::ResumedAfterPause));
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(10));
         }
-        if told {
+        if told.is_some() {
             self.host.pose(Pose::Think);
+            self.pulse.set(TaskStatus::Looking);
         }
-        Ok(())
+        Ok(told.is_some())
     }
 
     /// Reads the window Foxy works in (with the shared cursor), else the window in front.
@@ -1560,6 +1597,11 @@ impl Run<'_> {
                 Ok(())
             }
             Risk::Approve => {
+                // The user may have just said something that changes this step: the model reads it first.
+                if self.host.steer_pending() {
+                    bail!("skipped: the user just said something (below); read it before asking for this step");
+                }
+                self.wait_while_paused()?;
                 self.host.driving(false);
                 self.host.pose(Pose::Ask);
                 self.pulse.set(TaskStatus::WaitingForYou { why: UserWait::Approval });

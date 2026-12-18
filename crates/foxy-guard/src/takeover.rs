@@ -16,6 +16,10 @@
 //!   and is held back so it can't land in Foxy's window (see [`swallow_during_borrow`]).
 //!
 //! The Stop button, the tray and saying "stop" cancel in both modes (through [`Takeover::cancel`]).
+//!
+//! With [`Takeover::yield_clicks`] on (the app, `foxy do`), a real click in shared mode does not cancel: Foxy
+//! pauses and hands the PC back ([`Takeover::yielded`]) until the user gives it back ([`Takeover::give_back`],
+//! "continue"). Esc still stops.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -54,6 +58,10 @@ struct Shared {
     last_esc: AtomicU64,
     /// Mouse buttons whose press was held back during a borrow (bit per button): their release is held back too.
     swallowed: AtomicU32,
+    /// Shared mode: a click pauses (hands the PC back) instead of cancelling.
+    yield_clicks: AtomicBool,
+    /// The user clicked while Foxy worked next to them; he waits until [`Takeover::give_back`].
+    yielded: AtomicBool,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -89,6 +97,8 @@ impl Takeover {
                 target_pid: AtomicU32::new(0),
                 last_esc: AtomicU64::new(0),
                 swallowed: AtomicU32::new(0),
+                yield_clicks: AtomicBool::new(false),
+                yielded: AtomicBool::new(false),
             }
         });
         Takeover { shared }
@@ -131,7 +141,25 @@ impl Takeover {
     /// Clear a previous takeover before starting a new task.
     pub fn reset(&self) {
         self.shared.cancel.store(false, Ordering::SeqCst);
+        self.shared.yielded.store(false, Ordering::SeqCst);
         self.shared.reason_kind.store(0, Ordering::SeqCst);
+    }
+
+    /// Shared mode: a real click pauses the task and hands the PC back (true), or stops it (false, the default).
+    pub fn yield_clicks(&self, on: bool) {
+        self.shared.yield_clicks.store(on, Ordering::SeqCst);
+    }
+
+    /// The user took the PC over with a click (shared mode, [`Takeover::yield_clicks`]): the task must wait.
+    pub fn yielded(&self) -> bool {
+        self.shared.yielded.load(Ordering::SeqCst)
+    }
+
+    /// The user gives the PC back: the task may go on, and the watch starts again (with its grace period).
+    pub fn give_back(&self) {
+        if self.shared.yielded.swap(false, Ordering::SeqCst) {
+            self.arm(true);
+        }
     }
 
     /// Ask everything to stop (the Stop button, the tray, Esc). A borrow of the real input stops too.
@@ -295,6 +323,17 @@ fn trip(kind: u32, detail: i32) {
     }
 }
 
+/// A click while Foxy works next to the user: he pauses and hands the PC back (the borrow in progress stops; the
+/// watch stops until the PC is given back, so the user can click freely meanwhile).
+fn hand_back() {
+    if let Some(s) = SHARED.get() {
+        s.reason_kind.store(2, Ordering::SeqCst);
+        s.yielded.store(true, Ordering::SeqCst);
+        s.armed.store(false, Ordering::SeqCst);
+        presence::interrupt();
+    }
+}
+
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         // SAFETY: for WH_MOUSE_LL with code >= 0, lparam points to a valid MSLLHOOKSTRUCT.
@@ -317,7 +356,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             if s.shared.load(Ordering::Relaxed) {
                 // Only presses are looked at: moves and wheel turns are the user's own business.
                 if is_down && shared_stops(input, on_foxy_window(m.pt.x, m.pt.y)) {
-                    trip(2, 0);
+                    if s.yield_clicks.load(Ordering::Relaxed) { hand_back() } else { trip(2, 0) }
                 }
             } else if msg == WM_MOUSEMOVE {
                 if !s.have_origin.swap(true, Ordering::Relaxed) {

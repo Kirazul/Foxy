@@ -114,27 +114,7 @@ pub enum Note {
     YesIgnored,
 }
 
-/// The phase as the face shows it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Phase {
-    #[default]
-    Idle,
-    Running,
-    Holding,
-    Paused,
-    TookOver,
-    Awaiting,
-    Stopping,
-}
-
-/// What the face shows of the state: the phase, the queue, and whether a stopped task can be resumed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct View {
-    pub phase: Phase,
-    pub queue: Vec<String>,
-    /// A stopped task can be resumed ("continue", the Resume chip).
-    pub resumable: Option<String>,
-}
+pub use foxy_core::{ControlPhase as Phase, ControlView as View};
 
 /// The pure state. Every method takes `now`.
 #[derive(Debug, Default)]

@@ -17,8 +17,12 @@ pub enum UserWait {
     Approval,
     /// Foxy asked a question (ask_user).
     Question,
-    /// The user is talking or typing to Foxy; the task is paused.
+    /// The user is talking to Foxy; the task holds its next action until the words are in.
     Talking,
+    /// The user said "wait": nothing happens until they say "continue".
+    Paused,
+    /// The user clicked while Foxy worked next to them: the PC is theirs until they give it back.
+    TookOver,
 }
 
 /// One phase of a running task. Sent on every change; the newest one is what Foxy is doing now.
@@ -80,6 +84,8 @@ impl TaskStatus {
             TaskStatus::WaitingForYou { why: UserWait::Approval } => t(Msg::StatusYourOk).into(),
             TaskStatus::WaitingForYou { why: UserWait::Question } => t(Msg::StatusYourAnswer).into(),
             TaskStatus::WaitingForYou { why: UserWait::Talking } => t(Msg::WaitWhileTalking).into(),
+            TaskStatus::WaitingForYou { why: UserWait::Paused } => t(Msg::StatusPaused).into(),
+            TaskStatus::WaitingForYou { why: UserWait::TookOver } => t(Msg::StatusTookOver).into(),
             TaskStatus::Retrying { seconds } => tf(Msg::StatusRetrying, &[("s", seconds)]),
             TaskStatus::Stalled { seconds, during } => tf(Msg::StatusStalled, &[("s", seconds), ("what", during)]),
             TaskStatus::Finished { .. } => String::new(),
@@ -90,6 +96,34 @@ impl TaskStatus {
     pub fn users_turn(&self) -> bool {
         matches!(self, TaskStatus::WaitingForYou { .. })
     }
+}
+
+/// Where an interruptible task stands, for the face (see `foxy_brain::interrupt::control`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ControlPhase {
+    #[default]
+    Idle,
+    /// Working.
+    Running,
+    /// The user is talking: the next action waits for their words.
+    Holding,
+    /// "Wait": nothing until "continue" (the face offers Resume).
+    Paused,
+    /// The user clicked while Foxy worked: "You took over · Give back".
+    TookOver,
+    /// An approval card or a question is up.
+    Awaiting,
+    /// Being stopped.
+    Stopping,
+}
+
+/// What the face shows of the interruption state: the phase, the requests lined up (oldest first; each gets ✕
+/// and "Do now"), and the request a Resume chip would pick up again after a stop.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlView {
+    pub phase: ControlPhase,
+    pub queue: Vec<String>,
+    pub resumable: Option<String>,
 }
 
 #[cfg(test)]
@@ -109,6 +143,8 @@ mod tests {
             TaskStatus::WaitingForYou { why: UserWait::Approval },
             TaskStatus::WaitingForYou { why: UserWait::Question },
             TaskStatus::WaitingForYou { why: UserWait::Talking },
+            TaskStatus::WaitingForYou { why: UserWait::Paused },
+            TaskStatus::WaitingForYou { why: UserWait::TookOver },
             TaskStatus::Retrying { seconds: 3 },
             TaskStatus::Stalled { seconds: 20, during: "Clicking \"OK\"".into() },
         ];

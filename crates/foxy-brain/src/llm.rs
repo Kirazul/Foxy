@@ -121,6 +121,9 @@ impl ApiStyle {
     }
 }
 
+/// How often a waiting model call checks for a stop.
+const POLL: Duration = Duration::from_millis(10);
+
 /// Hard limits of one model call: nothing about a model call may wait longer than these.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -316,7 +319,7 @@ impl Client {
                 if cancel.load(Ordering::SeqCst) {
                     bail!("cancelled");
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(POLL);
             }
             waited += pause;
             wait *= 2;
@@ -346,14 +349,23 @@ impl Client {
         let mut handed = 0usize;
         let ms = |t: Instant| t.duration_since(started).as_millis() as u64;
         loop {
-            let msg = match rx.recv_timeout(Duration::from_millis(50)) {
+            // A stop or a steer ends the call at once, also while the answer streams in: what already ran is kept
+            // (its calls are in the conversation), the rest is dropped. The helper thread closes the connection
+            // when it next hears from the server.
+            if cancel.load(Ordering::SeqCst) {
+                if handed > 0 {
+                    return self.cut_short(style, &claude, &chat, timing).map(Ok);
+                }
+                bail!("cancelled");
+            }
+            let msg = match rx.recv_timeout(POLL) {
                 Ok(m) => {
                     last = Instant::now();
                     m
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if cancel.load(Ordering::SeqCst) {
-                        bail!("cancelled");
+                        continue;
                     }
                     let stalled = last.elapsed() > self.limits.idle;
                     let too_long = sent.elapsed() > self.limits.attempt;
@@ -769,6 +781,68 @@ mod tests {
         assert!(err.unwrap_err().to_string().contains("sent nothing"));
         assert_eq!(retries, 1, "the user hears about the retry");
         assert!(t.elapsed() < Duration::from_secs(3), "took {:?}", t.elapsed());
+    }
+
+    /// A Claude stream that keeps reasoning: a thinking delta every 5 ms for 3 s (no quiet moment to notice a stop).
+    fn busy_thinking(tool_first: bool) -> Vec<(u64, String)> {
+        let mut out = vec![(0, SSE_HEAD.to_string())];
+        let mut ev = vec![r#"{"type":"message_start","message":{"content":[],"usage":{"input_tokens":5}}}"#.to_string()];
+        if tool_first {
+            ev.push(r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"click","input":{}}}"#.into());
+            ev.push(r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"id\":4}"}}"#.into());
+            ev.push(r#"{"type":"content_block_stop","index":0}"#.into());
+        }
+        let i = usize::from(tool_first);
+        ev.push(format!(r#"{{"type":"content_block_start","index":{i},"content_block":{{"type":"thinking","thinking":"","signature":""}}}}"#));
+        out.push((0, sse(&ev.iter().map(String::as_str).collect::<Vec<_>>())));
+        for _ in 0..600 {
+            out.push((5, sse(&[&format!(r#"{{"type":"content_block_delta","index":{i},"delta":{{"type":"thinking_delta","thinking":"hmm "}}}}"#)])));
+        }
+        out
+    }
+
+    #[test]
+    fn a_stop_ends_a_streaming_answer_within_100_ms() {
+        let base = mock_raw(vec![busy_thinking(false)]);
+        let c = Client::with_limits(config(&base, "anthropic"), fast_limits());
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let stopped = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let at = stopped.clone();
+        let mut thoughts = 0;
+        let err = c.stream(&[json!({ "role": "user", "content": "hi" })], &json!([]), Opts::default(), &cancel, &mut |e| {
+            if let Event::Thought(_) = e {
+                thoughts += 1;
+                if thoughts == 40 {
+                    flag.store(true, Ordering::SeqCst);
+                    *at.lock().unwrap() = Some(Instant::now());
+                }
+            }
+        });
+        let took = stopped.lock().unwrap().expect("stopped mid-stream").elapsed();
+        assert_eq!(err.unwrap_err().to_string(), "cancelled");
+        println!("stop → model call ended: {took:?}");
+        assert!(took < Duration::from_millis(100), "took {took:?}");
+    }
+
+    #[test]
+    fn a_stop_after_a_tool_call_keeps_what_ran() {
+        let base = mock_raw(vec![busy_thinking(true)]);
+        let c = Client::with_limits(config(&base, "anthropic"), fast_limits());
+        let cancel = AtomicBool::new(false);
+        let mut tools = 0;
+        let r = c
+            .stream(&[json!({ "role": "user", "content": "hi" })], &json!([]), Opts::default(), &cancel, &mut |e| {
+                if let Event::Tool(_) = e {
+                    tools += 1;
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            })
+            .unwrap();
+        assert_eq!(tools, 1);
+        assert!(r.cut_short);
+        assert_eq!(r.tool_calls.len(), 1, "the call that ran stays in the conversation");
+        assert_eq!(r.tool_calls[0].arguments["id"], 4);
     }
 
     #[test]

@@ -64,6 +64,8 @@ const HANG_MS: usize = 1500;
 const PRE_ROLL_MS: usize = 1500;
 /// Speech this long (within one open stretch) counts as the user talking.
 const SPEECH_MS: usize = 500;
+/// Quiet this long after a sound that never became speech: it was a cough, a click, a word to someone else.
+const QUIET_MS: usize = 300;
 /// The quietest level that can open the gate, whatever the room.
 const MIN_OPEN: f32 = 0.006;
 
@@ -108,6 +110,11 @@ pub enum Heard {
     Wake(Vec<i16>),
     /// Someone started talking. Carries the audio since just before they did.
     Speech(Vec<i16>),
+    /// A sound above the room just began (the first buffer of it): a running task holds its next action at once,
+    /// in case it is the user starting to talk.
+    Onset,
+    /// The sound stopped before it became speech ([`QUIET_MS`] of quiet): the hold can go.
+    Quiet,
 }
 
 /// Decides when the model needs to run: open while the input is louder than the room (and [`HANG_MS`] after).
@@ -118,6 +125,8 @@ struct Gate {
     quiet: usize,
     voiced: usize,
     spoke: bool,
+    /// Quiet came after the opening sound, before it became speech (a [`Step::Hushed`] was reported).
+    hushed: bool,
 }
 
 /// What one buffer did to the gate.
@@ -128,12 +137,16 @@ enum Step {
     Open,
     /// Open, and the voiced time just reached [`SPEECH_MS`].
     Speaking,
+    /// Open, and quiet for [`QUIET_MS`] before any speech.
+    Hushed,
+    /// Open and hushed, and loud again.
+    Again,
     Shut,
 }
 
 impl Gate {
     fn new() -> Gate {
-        Gate { floor: f32::MAX, open: false, quiet: 0, voiced: 0, spoke: false }
+        Gate { floor: f32::MAX, open: false, quiet: 0, voiced: 0, spoke: false, hushed: false }
     }
 
     /// One buffer of `n` samples at `level` (RMS, 0..1).
@@ -152,6 +165,7 @@ impl Gate {
             (false, true) => {
                 self.open = true;
                 self.spoke = false;
+                self.hushed = false;
                 self.voiced = n;
                 Step::Opened
             }
@@ -162,6 +176,14 @@ impl Gate {
             (true, _) if !self.spoke && self.voiced >= samples(SPEECH_MS) => {
                 self.spoke = true;
                 Step::Speaking
+            }
+            (true, false) if !self.spoke && !self.hushed && self.quiet >= samples(QUIET_MS) => {
+                self.hushed = true;
+                Step::Hushed
+            }
+            (true, true) if self.hushed && !self.spoke => {
+                self.hushed = false;
+                Step::Again
             }
             (true, _) => Step::Open,
         }
@@ -271,6 +293,8 @@ impl Detector {
         match (wake, step) {
             (Some(_), _) => Some(Heard::Wake(self.ring.last(PRE_ROLL_MS))),
             (None, Step::Speaking) => Some(Heard::Speech(self.ring.last(SPEECH_MS + LEAD_MS + 200))),
+            (None, Step::Opened | Step::Again) => Some(Heard::Onset),
+            (None, Step::Hushed) => Some(Heard::Quiet),
             _ => None,
         }
     }
@@ -440,6 +464,29 @@ mod tests {
         }
         assert_eq!(g.step(0.002, buf), Step::Shut, "{HANG_MS} ms of quiet puts it back to sleep");
         assert_eq!(g.step(0.002, buf), Step::Closed);
+    }
+
+    #[test]
+    fn a_cough_holds_for_a_moment_and_lets_go() {
+        let mut g = Gate::new();
+        let buf = samples(50);
+        for _ in 0..10 {
+            g.step(0.002, buf);
+        }
+        assert_eq!(g.step(0.1, buf), Step::Opened, "the first loud 50 ms is the onset");
+        for _ in 0..5 {
+            assert_eq!(g.step(0.002, buf), Step::Open);
+        }
+        assert_eq!(g.step(0.002, buf), Step::Hushed, "{QUIET_MS} ms of quiet: it was not speech");
+        assert_eq!(g.step(0.002, buf), Step::Open, "reported once");
+        assert_eq!(g.step(0.1, buf), Step::Again, "a new sound is a new onset");
+        for _ in 0..7 {
+            g.step(0.1, buf);
+        }
+        assert_eq!(g.step(0.1, buf), Step::Speaking, "half a second of voice in all");
+        for _ in 0..10 {
+            assert_ne!(g.step(0.002, buf), Step::Hushed, "after speech, quiet is the end of a turn, not a cough");
+        }
     }
 
     #[test]

@@ -129,6 +129,10 @@ pub enum FaceCmd {
     Paused(bool),
     /// The running task's phase (Thinking, Looking, Acting, waiting for you, …): the chat's state fox shows it.
     TaskStatus(foxy_core::TaskStatus),
+    /// Where an interruptible task stands: held, paused ("▶ Resume"), taken over ("You took over · ▶ Give back"),
+    /// the requests lined up ("Queued: … (1)" with ✕ and "Do now"), and a stopped task that can be resumed.
+    /// Answered with [`FaceEvent::Resume`], [`FaceEvent::Unqueue`], [`FaceEvent::DoNow`].
+    Control(foxy_core::ControlView),
     /// How Foxy works (the chat header's switch shows it).
     Mode(Mode),
     /// Offline speech models for Settings › Voice: the catalog, what is on this PC, and any download.
@@ -214,6 +218,14 @@ pub enum FaceEvent {
     Submit(String),
     /// The user answered an approval card.
     Approval { id: u64, allow: bool },
+    /// Tab in the input while a task runs: line this request up for when the task is over (Enter steers it).
+    Queue(String),
+    /// "▶ Resume" / "Give back": a paused or taken-over task goes on, or a stopped one starts again.
+    Resume,
+    /// ✕ on queued request `i` (oldest first).
+    Unqueue(usize),
+    /// "Do now" on queued request `i`: it replaces the running task (which can be resumed later).
+    DoNow(usize),
     /// Stop button (popup or tray).
     StopRequested,
     /// The hotkey was tapped (the popup was toggled).
