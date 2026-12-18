@@ -1932,6 +1932,11 @@ fn client_cursor(hwnd: HWND) -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// The client point a mouse message carries (signed: with the capture it can lie left of or above the window).
+fn lparam_point(lp: LPARAM) -> (i32, i32) {
+    ((lp.0 & 0xFFFF) as u16 as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32)
+}
+
 fn key_down(vk: u16) -> bool {
     // SAFETY: plain key-state query.
     unsafe { GetKeyState(vk as i32) < 0 }
@@ -2228,7 +2233,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = client_cursor(hwnd);
+            let (x, y) = lparam_point(lp);
             with(|p| {
                 if !p.tracking_leave {
                     let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -2264,7 +2269,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, y) = client_cursor(hwnd);
+            let (x, y) = lparam_point(lp);
             let shift = key_down(VK_SHIFT.0);
             with(|p| {
                 p.pressed = p.hit(x, y);
@@ -2278,7 +2283,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let (x, y) = client_cursor(hwnd);
+            let (x, y) = lparam_point(lp);
             let (clicked, link) = with(|p| {
                 let mut link = None;
                 if p.drag.is_some() {
@@ -2341,7 +2346,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            let (x, y) = client_cursor(hwnd);
+            let (x, y) = lparam_point(lp);
             let in_log = with(|p| p.card && p.to_content(x, y).is_some() && !p.log.entries.is_empty()).unwrap_or(false);
             if in_log {
                 context_menu(x, y);
@@ -2425,10 +2430,15 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     p.apply_dpi(dpi);
                     let (w, h) = p.size();
                     p.layout_for(w, h);
-                    p.mon = Some(Monitor::of_point(suggested.left + w / 2, suggested.top + h / 2));
-                    // SAFETY: our own window, at the top-left Windows suggests, at our own size for that DPI.
+                    let mon = Monitor::of_point(suggested.left + w / 2, suggested.top + h / 2);
+                    p.mon = Some(mon);
+                    // Where Windows suggests, at our own size for that DPI, kept inside the monitor's work area.
+                    let wa = mon.work;
+                    let x = suggested.left.clamp(wa.x, (wa.x + wa.w - w).max(wa.x));
+                    let y = suggested.top.clamp(wa.y, (wa.y + wa.h - h).max(wa.y));
+                    // SAFETY: our own window.
                     unsafe {
-                        let _ = SetWindowPos(p.hwnd, None, suggested.left, suggested.top, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+                        let _ = SetWindowPos(p.hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
                     }
                     p.invalidate();
                 }

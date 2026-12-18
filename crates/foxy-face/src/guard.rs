@@ -19,6 +19,7 @@
 //! logged (`foxy-face: guard: …`).
 
 use std::cell::RefCell;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,26 @@ thread_local! {
 pub static SKIPPED: AtomicU32 = AtomicU32::new(0);
 pub static REPAIRS: AtomicU32 = AtomicU32::new(0);
 
+/// What the watchdog saw on its last round, readable from any thread (the stress test checks it).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub hwnd: isize,
+    pub name: &'static str,
+    pub layered: bool,
+    pub on_screen: bool,
+    pub open: Option<bool>,
+    pub painted: bool,
+}
+
+static LAST: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
+
+/// The watchdog's last round (see [`Seen`]).
+#[doc(hidden)]
+pub fn last_round() -> Vec<Seen> {
+    LAST.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
 /// Watch `hwnd` (`name` for logs).
 pub fn register(hwnd: HWND, name: &'static str, kind: Kind, open: fn() -> Option<bool>, close: fn()) {
     ENTRIES.with(|e| {
@@ -101,9 +122,15 @@ pub fn report_paint(hwnd: HWND, drew: bool) {
     if drew { painted(hwnd) } else { skipped(hwnd) }
 }
 
-/// A layered window's present succeeded (`ok`) or failed.
+/// A layered window's present succeeded (`ok`) or failed. A present at (almost) zero opacity, the first frame
+/// of a fade-in, counts as not painted yet: if the fade then stalls, the window is invisible but on screen.
 pub fn presented(hwnd: HWND, ok: bool) {
     update(hwnd, |e| e.painted = ok);
+}
+
+/// [`presented`] at overall opacity `alpha`.
+pub fn presented_at(hwnd: HWND, ok: bool, alpha: u8) {
+    presented(hwnd, ok && alpha >= 8);
 }
 
 /// A `WM_PAINT` could not draw (`BeginPaint`/`EndPaint` already validated the window): paint it again on the
@@ -173,6 +200,7 @@ pub fn tick() {
     let now = Instant::now();
     // Decide with the list borrowed, act after (acting re-enters window procedures).
     let mut acts: Vec<Act> = Vec::new();
+    let mut seen = Vec::new();
     ENTRIES.with(|e| {
         let Ok(mut e) = e.try_borrow_mut() else { return };
         // SAFETY: plain queries; dead handles are dropped.
@@ -180,7 +208,9 @@ pub fn tick() {
         for en in e.iter_mut() {
             // SAFETY: plain query on our own window.
             let on_screen = unsafe { IsWindowVisible(HWND(en.hwnd as *mut _)) }.as_bool();
-            let Some(open) = (en.open)() else { continue };
+            let open = (en.open)();
+            seen.push(Seen { hwnd: en.hwnd, name: en.name, layered: en.kind == Kind::Layered, on_screen, open, painted: en.painted });
+            let Some(open) = open else { continue };
             if on_screen && en.shown_at.is_none() {
                 en.shown_at = Some(now);
             }
@@ -193,9 +223,15 @@ pub fn tick() {
             }
         }
     });
+    if let Ok(mut l) = LAST.lock() {
+        *l = seen;
+    }
     for (h, name, kind, close, v) in acts {
         let hwnd = HWND(h as *mut _);
-        REPAIRS.fetch_add(1, Ordering::Relaxed);
+        // A layered window mid-fade is not a repair yet; everything else is.
+        if !(v == Verdict::Paint && kind == Kind::Layered) {
+            REPAIRS.fetch_add(1, Ordering::Relaxed);
+        }
         match v {
             Verdict::Fine => {}
             Verdict::HideStray => {
@@ -216,8 +252,9 @@ pub fn tick() {
                     let _ = UpdateWindow(hwnd);
                 }
             }
-            // A layered window has nothing to repaint from here: give it until the deadline, then close it.
-            Verdict::Paint => {}
+            // A layered window presents from its own frames (a fade-in, typing): make sure they run, and close
+            // it at the deadline if they still do not land.
+            Verdict::Paint => crate::ui::wake(),
             Verdict::Close => {
                 eprintln!("foxy-face: guard: the {name} stayed empty on screen; closed");
                 close();

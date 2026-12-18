@@ -377,7 +377,7 @@ impl Bubble {
             }
         }
         let ok = dib.present(self.hwnd, l.win.x, l.win.y, opacity);
-        crate::guard::presented(self.hwnd, ok);
+        crate::guard::presented_at(self.hwnd, ok, opacity);
         l.shown = Some((chars, opacity, frame));
         crate::perf::frame("bubble", started);
     }
