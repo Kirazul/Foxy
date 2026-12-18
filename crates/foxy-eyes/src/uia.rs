@@ -421,9 +421,17 @@ impl Eyes {
             let caret = if focused { selection_in(&el, &old) } else { None };
             let new = splice(&old, caret, text);
             field.SetValue(&BSTR::from(new.as_str())).map_err(|err| anyhow!("the field refused the text: {}", err.message()))?;
-            std::thread::sleep(Duration::from_millis(30));
-            let now = field.CurrentValue().map(|b| String::from_utf16_lossy(&b)).unwrap_or_default();
-            Ok(judge(&old, &new, &now))
+            // Browsers and WinUI update the value they report a little later: wait for a change (at most 500 ms)
+            // before calling it unchanged, or a fallback would type the text a second time.
+            let started = std::time::Instant::now();
+            loop {
+                std::thread::sleep(Duration::from_millis(25));
+                let now = field.CurrentValue().map(|b| String::from_utf16_lossy(&b)).unwrap_or_default();
+                let verdict = judge(&old, &new, &now);
+                if verdict != Inserted::Unchanged || started.elapsed() >= Duration::from_millis(500) {
+                    return Ok(verdict);
+                }
+            }
         }
     }
 
@@ -656,6 +664,55 @@ impl Eyes {
             return Ok((how, check));
         }
         Ok((how, value_check(value, self.current_value(e).ok().flatten().as_deref())))
+    }
+
+    /// Where the element is on screen now (read live), None when it is off screen or has no area. Use it right
+    /// before acting on a point planned from an older snapshot: if it moved, the point is stale.
+    pub fn live_rect(&self, e: &Element) -> Result<Option<foxy_core::Rect>> {
+        let el = self.live(e)?;
+        // SAFETY: reading current properties of a live element.
+        unsafe {
+            if el.CurrentIsOffscreen().is_ok_and(|o| o.as_bool()) {
+                return Ok(None);
+            }
+            let r = crate::win::to_rect(&el.CurrentBoundingRectangle()?);
+            Ok((!r.is_empty()).then_some(r))
+        }
+    }
+
+    /// Scrolls the element into view through UI Automation (web pages, lists); false when it can't.
+    pub fn scroll_into_view(&self, e: &Element) -> Result<bool> {
+        let el = self.live(e)?;
+        // SAFETY: plain COM calls on a live element; the pattern is only used when provided.
+        unsafe {
+            let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId) else { return Ok(false) };
+            Ok(p.ScrollIntoView().is_ok())
+        }
+    }
+
+    /// The point UI Automation says clicks the element (its visible, unobstructed part), if it knows one.
+    pub fn clickable_point(&self, e: &Element) -> Result<Option<(i32, i32)>> {
+        let el = self.live(e)?;
+        let mut pt = POINT::default();
+        // SAFETY: pt is a valid out pointer; a live element.
+        let ok = unsafe { el.GetClickablePoint(&mut pt) }.is_ok_and(|b| b.as_bool());
+        Ok(ok.then_some((pt.x, pt.y)))
+    }
+
+    /// Whether the element has the keyboard focus now (read live).
+    pub fn has_focus(&self, e: &Element) -> Result<bool> {
+        let el = self.live(e)?;
+        // SAFETY: reading a current property of a live element.
+        Ok(unsafe { el.CurrentHasKeyboardFocus() }.is_ok_and(|f| f.as_bool()))
+    }
+
+    /// The text a field holds now: its Value, else its text pattern (rich editors, contenteditable areas), at most
+    /// 20 000 characters. None when it exposes neither.
+    pub fn field_text(&self, e: &Element) -> Result<Option<String>> {
+        if let Some(v) = self.current_value(e)? {
+            return Ok(Some(v));
+        }
+        self.text(e, 20_000)
     }
 
     /// The current text of a field (Value pattern), read live; None when it has none.

@@ -23,7 +23,7 @@
 //! and goes straight to what works next time.
 
 use std::collections::HashSet;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
@@ -31,10 +31,13 @@ use foxy_core::{Element, Rect, clip, presence};
 use foxy_eyes::Inserted;
 use foxy_hands::{Borrowed, Button, Interrupted, KeyKind, Modifier, post};
 
+use super::act::{Gesture, shows_pointer};
 use super::{LAUNCH_WAIT, Run, label, window_key};
 
 /// Tries of a borrow the user keeps interrupting.
 const BORROW_TRIES: usize = 3;
+/// How long Foxy waits for the user to let go of a held modifier or button before giving up.
+const HELD_WAIT: Duration = Duration::from_secs(60);
 /// How long Foxy watches the screen after a click or key press to say what changed.
 const EFFECT_WAIT: Duration = Duration::from_millis(300);
 /// Roles a click places the caret in: that needs a real click.
@@ -102,14 +105,125 @@ pub(super) fn keys_route(kind: &KeyKind, control_class: Option<&str>, memory: &M
     }
 }
 
-/// Text for a UI Automation value: the text without a final "\n" (which presses Enter), or None when it holds other
-/// line breaks (a value can't press Enter in the middle).
-pub(super) fn value_text(text: &str) -> Option<(&str, bool)> {
-    let (body, enter) = match text.strip_suffix('\n') {
-        Some(head) => (head.strip_suffix('\r').unwrap_or(head), true),
-        None => (text, false),
-    };
-    (!body.contains(['\n', '\r'])).then_some((body, enter))
+/// How a click clicks.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ClickHow<'a> {
+    pub(super) button: Button,
+    /// 1, 2 (double) or 3 (triple).
+    pub(super) count: u8,
+    pub(super) mods: &'a [Modifier],
+    /// A long press: the button is held this long (0: a click).
+    pub(super) hold_ms: u64,
+}
+
+/// How type_text types.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TypeHow {
+    /// Paste through the clipboard (restored after).
+    pub(super) paste: bool,
+    /// Press Enter once the text has landed (and was not typed twice).
+    pub(super) submit: bool,
+    pub(super) method: Method,
+}
+
+/// Which way the text goes in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Method {
+    /// The cheapest that works: EM_REPLACESEL, UI Automation, then the real keyboard.
+    #[default]
+    Auto,
+    /// The real keyboard only (web editors that ignore values, autocomplete that needs key events).
+    Keys,
+    /// Hardware scan codes (games, canvases reading the raw keyboard).
+    Scancodes,
+}
+
+/// Characters typed per borrow of the real keyboard: a moment the user's hand on the mouse can't spoil.
+const TYPE_PIECE: usize = 40;
+
+/// The text and whether Enter follows: a final line break means "press Enter after typing" (also written as a
+/// literal backslash-n by models that escape twice, when the text has no real line break), and `submit` says so
+/// explicitly. Line breaks inside the text stay: they are new lines.
+pub(super) fn split_submit(text: &str, submit: bool) -> (String, bool, bool) {
+    if let Some(body) = text.strip_suffix('\n') {
+        return (body.strip_suffix('\r').unwrap_or(body).to_string(), true, false);
+    }
+    if !text.contains('\n') && text.ends_with("\\n") && !text.ends_with("\\\\n") {
+        return (text[..text.len() - 2].to_string(), true, true);
+    }
+    (text.to_string(), submit, false)
+}
+
+/// How many characters of `text` reached a field that held `before` and now holds `now`, when it holds exactly
+/// `before` plus the start of `text` (line endings aside); None when it holds anything else.
+pub(super) fn landed(before: &str, now: &str, text: &[char]) -> Option<usize> {
+    let norm = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+    let (before, now) = (norm(before), norm(now));
+    let added: Vec<char> = now.strip_prefix(&before)?.chars().collect();
+    let text: Vec<char> = norm(&text.iter().collect::<String>()).chars().collect();
+    (added.len() <= text.len() && text[..added.len()] == added[..]).then_some(added.len())
+}
+
+/// Apps where Enter sends the message (chat apps, web pages): a new line inside the text is Shift+Enter there.
+pub(super) fn enter_sends(process: &str) -> bool {
+    const APPS: &[&str] = &[
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen", "discord", "slack", "teams", "whatsapp",
+        "telegram", "signal", "messenger", "element", "skype", "ms-teams",
+    ];
+    let p = process.trim().to_lowercase();
+    let stem = p.strip_suffix(".exe").unwrap_or(&p);
+    APPS.iter().any(|a| stem == *a || stem.starts_with(&format!("{a}.")))
+}
+
+/// What a field shows after typing, compared with before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Typed {
+    /// The text is there once more than before.
+    Exact,
+    /// The app reformatted it (input masks, phone numbers): the same letters and digits are there.
+    Reformatted,
+    /// The text is there twice more than before.
+    Doubled,
+    /// Nothing changed.
+    Unchanged,
+    /// The field holds something else.
+    Different(String),
+    /// The field can't be read.
+    Unknown,
+}
+
+/// Compares a field before and after typing `text` (line endings normalised).
+pub(super) fn judge_typed(before: Option<&str>, after: Option<&str>, text: &str) -> Typed {
+    let norm = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+    let Some(after) = after.map(norm) else { return Typed::Unknown };
+    let text = norm(text);
+    let before = before.map(norm).unwrap_or_default();
+    if text.is_empty() {
+        return if after == before { Typed::Exact } else { Typed::Different(after) };
+    }
+    let (was, now) = (before.matches(&text).count(), after.matches(&text).count());
+    if now >= was + 2 && text.chars().count() >= 2 {
+        return Typed::Doubled;
+    }
+    if now == was + 1 {
+        return Typed::Exact;
+    }
+    // Rich editors read back their paragraphs with their own breaks ("a\n\nb" for "a\nb"): the same words with the
+    // same spacing is the same text.
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (t, b, a) = (squash(&text), squash(&before), squash(&after));
+    if !t.is_empty() && text.contains(char::is_whitespace) && a.matches(&t).count() == b.matches(&t).count() + 1 {
+        return Typed::Exact;
+    }
+    if after == before {
+        return Typed::Unchanged;
+    }
+    let core = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (t, b, a) = (core(&text), core(&before), core(&after));
+    if !t.is_empty() && a.matches(&t).count() > b.matches(&t).count() {
+        return Typed::Reformatted;
+    }
+    Typed::Different(after)
 }
 
 /// The window Foxy works in, and what he remembers about the task's routes.
@@ -268,15 +382,13 @@ impl Run<'_> {
         self.desk.get_or_insert_with(Desk::new)
     }
 
-    /// Foxy's own pointer glides to `p` (150-350 ms); the user's pointer stays where it is.
-    fn glide(&self, p: (i32, i32)) -> Result<()> {
+    /// Foxy's own pointer glides to `p` (150-350 ms) when `g` through `route` really uses the mouse (see
+    /// [`shows_pointer`]); the user's pointer stays where it is. Every pointer appearance goes through here.
+    pub(super) fn glide(&self, g: Gesture, route: Route, p: (i32, i32)) -> Result<()> {
+        if !shows_pointer(g, route) {
+            return Ok(());
+        }
         foxy_hands::ghost::glide(p.0, p.1, &self.cancel)
-    }
-
-    /// The glide starts, but the action doesn't wait for it: for actions that don't use the real pointer (UI
-    /// Automation, window messages), where it is only there to show where Foxy works.
-    fn glide_along(&self, p: (i32, i32)) {
-        let _ = foxy_core::ghost::glide_to(p);
     }
 
     pub(super) fn marks(&self) -> Marks {
@@ -305,11 +417,26 @@ impl Run<'_> {
 
     /// Runs `act` with the real mouse and keyboard (see `foxy_hands::borrow`), with Foxy's window in front when
     /// `front`. An interrupted borrow is retried once the user is still (`retry`), up to three times.
-    fn borrowed<T>(&mut self, front: bool, what: &str, retry: bool, mut act: impl FnMut(&mut Run, &AtomicBool) -> Result<T>) -> Result<(T, Borrowed)> {
+    pub(super) fn borrowed<T>(&mut self, front: bool, what: &str, retry: bool, mut act: impl FnMut(&mut Run, &AtomicBool) -> Result<T>) -> Result<(T, Borrowed)> {
         let cancel = self.cancel.clone();
-        for attempt in 1..=BORROW_TRIES {
+        let mut held_since: Option<Instant> = None;
+        let mut attempt = 0;
+        while attempt < BORROW_TRIES {
+            attempt += 1;
             let work = if front { self.work() } else { None };
             match foxy_hands::borrow(work, &cancel, |flag| act(self, flag)) {
+                // The user holds Ctrl, Shift, Alt, Win or a button: borrowing now would turn Foxy's keys into their
+                // shortcut. Ask them to let go and keep waiting (up to a minute), without using up a try.
+                Err(e) if e.downcast_ref::<foxy_hands::HeldDown>().is_some() => {
+                    let key = e.downcast_ref::<foxy_hands::HeldDown>().map_or("a key", |h| h.key);
+                    let since = *held_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() > HELD_WAIT {
+                        bail!("you kept holding {key}, so I couldn't {what}; let go of it and ask me again");
+                    }
+                    self.host.debug(&format!("borrow {what}: the user holds {key}; waiting"));
+                    self.host.say(&foxy_core::i18n::tf(foxy_core::i18n::Msg::ReleaseKey, &[("key", &key)]));
+                    attempt -= 1;
+                }
                 Ok((v, info)) => {
                     self.host.debug(&format!(
                         "borrow {what}: waited {} ms for still hands, held the real input {} ms",
@@ -334,16 +461,10 @@ impl Run<'_> {
         bail!("you kept using the mouse and keyboard, so I couldn't {what}; try again in a moment")
     }
 
-    pub(super) fn shared_click(&mut self, el: Option<Element>, at: (i32, i32), what: &str, button: Button, count: u8, mods: &[Modifier]) -> Result<String> {
+    pub(super) fn shared_click(&mut self, el: Option<Element>, at: (i32, i32), what: &str, how: ClickHow) -> Result<String> {
+        let ClickHow { button, count, mods, hold_ms } = how;
         let app = self.app();
-        let route = click_route(el.as_ref(), button, count, !mods.is_empty(), &self.desk().memory, &app);
-        if el.as_ref().is_some_and(|e| !e.hidden) {
-            if matches!(route, Route::Uia | Route::Message) {
-                self.glide_along(at);
-            } else {
-                self.glide(at)?;
-            }
-        }
+        let route = if hold_ms > 0 { Route::Borrow } else { click_route(el.as_ref(), button, count, !mods.is_empty(), &self.desk().memory, &app) };
         let before = self.marks();
         if route == Route::Uia
             && let Some(e) = &el
@@ -351,7 +472,6 @@ impl Run<'_> {
             let t = Instant::now();
             match self.eyes.invoke(e) {
                 Ok(how) => {
-                    foxy_hands::ghost::tap();
                     self.host.debug(&format!("click {what}: UI Automation {how} in {} ms", t.elapsed().as_millis()));
                     self.desk().round_uia.push(e.runtime_id.clone());
                     let seen = self.observe(&before, Path::Direct);
@@ -364,15 +484,61 @@ impl Run<'_> {
                 }
             }
         }
+        // The real mouse: the point must still be right (the element may have moved, or scrolled away on a web
+        // page), then Foxy's pointer glides there and clicks.
+        let at = match el.as_ref().filter(|e| !e.hidden) {
+            Some(e) => self.live_point(e, at)?,
+            None => at,
+        };
+        let t = Instant::now();
+        self.glide(Gesture::Click, Route::Borrow, at)?;
         foxy_hands::ghost::tap();
         let mods = mods.to_vec();
-        let ((), info) = self.borrowed(true, &format!("click {what}"), true, |_, flag| foxy_hands::click_now(at.0, at.1, button, count, &mods, flag))?;
+        let clicked = self.borrowed(true, &format!("click {what}"), true, |_, flag| {
+            if hold_ms > 0 {
+                foxy_hands::stroke::long_press(at.0, at.1, button, &mods, hold_ms, flag)
+            } else {
+                foxy_hands::click_now(at.0, at.1, button, count, &mods, flag)
+            }
+        });
+        foxy_hands::ghost::release();
+        let ((), info) = clicked?;
+        self.host.debug(&format!("click {what}: real mouse at {},{} in {} ms", at.0, at.1, t.elapsed().as_millis()));
         if let Some(e) = el.as_ref().filter(|e| FIELD_ROLES.contains(&e.role.as_str())) {
             self.desk().last_field = Some(e.runtime_id.clone());
         }
         self.note_focus();
         let seen = self.observe(&before, Path::Input);
         Ok(format!("clicked {what} with the real mouse for {} ms (your pointer put back); {seen}", info.held.as_millis()))
+    }
+
+    /// Where to click an element with the real mouse now: it is re-read live (refusing when it moved or vanished
+    /// since the screen was read), scrolled into view first when it is off screen (web pages), and clicked at the
+    /// point UI Automation says is clickable when that lies inside it, else at its centre.
+    fn live_point(&mut self, e: &Element, planned: (i32, i32)) -> Result<(i32, i32)> {
+        if e.runtime_id.is_empty() {
+            return Ok(planned);
+        }
+        let mut rect = match self.eyes.live_rect(e) {
+            Ok(r) => r,
+            Err(_) => bail!("skipped: {} is gone from the screen; look again and replan", label(e)),
+        };
+        if rect.is_none() && self.eyes.scroll_into_view(e).unwrap_or(false) {
+            std::thread::sleep(Duration::from_millis(250));
+            rect = self.eyes.live_rect(e).ok().flatten();
+            if let Some(r) = rect {
+                self.host.debug(&format!("click: scrolled {} into view, now at {},{}", label(e), r.x, r.y));
+                return Ok(self.eyes.clickable_point(e).ok().flatten().filter(|&(x, y)| r.contains(x, y)).unwrap_or(r.center()));
+            }
+        }
+        let Some(now) = rect else {
+            bail!("skipped: {} is off screen and couldn't be scrolled into view; scroll to it and look again", label(e))
+        };
+        if super::iou(now, e.rect) < 0.5 {
+            bail!("skipped: {} moved since the screen was read (target changed); look again and replan", label(e));
+        }
+        let inside = |p: (i32, i32)| now.contains(p.0, p.1);
+        Ok(if inside(planned) { planned } else { self.eyes.clickable_point(e).ok().flatten().filter(|&p| inside(p)).unwrap_or(now.center()) })
     }
 
     /// The field type_text goes to: the element given, else the field Foxy used last (if still on screen), else the
@@ -385,14 +551,18 @@ impl Run<'_> {
         .or_else(|| self.scene.elements.iter().find(|e| e.focused).cloned())
     }
 
-    pub(super) fn shared_type(&mut self, text: &str, el: Option<Element>, paste: bool) -> Result<String> {
+    pub(super) fn shared_type(&mut self, text: &str, el: Option<Element>, how: TypeHow) -> Result<String> {
         let given = el.is_some();
         let target = self.typing_target(el);
-        if let Some(t) = target.as_ref().filter(|t| !t.hidden && !t.rect.is_empty()) {
-            self.glide_along(t.rect.center());
-        }
         let password = target.as_ref().is_some_and(|t| t.password);
         let count = text.chars().count();
+        let started = Instant::now();
+        // What the field holds before: every later step compares with it, so nothing is ever typed twice.
+        let readable = target.clone().filter(|t| !password && !t.runtime_id.is_empty());
+        let before = readable.as_ref().and_then(|t| self.eyes.field_text(t).ok().flatten());
+        if how.method != Method::Auto {
+            return self.type_with_keyboard(text, target, given, how, before, started);
+        }
         // 1. A classic edit box: EM_REPLACESEL, at its caret (or after its text when Foxy picks it by id).
         if !password && let Some(control) = self.text_control(target.as_ref(), given) {
             // A field Foxy hasn't touched yet gets the text after what it holds; one he clicked or pressed keys in
@@ -400,64 +570,226 @@ impl Run<'_> {
             let touched = self.desk.as_ref().is_some_and(|d| d.last_control == Some(control));
             let at_end = given && !touched && !target.as_ref().is_some_and(|t| t.focused);
             let t = Instant::now();
-            match post::insert_text(control, text, at_end) {
+            let sent = if how.submit { format!("{text}\n") } else { text.to_string() };
+            match post::insert_text(control, &sent, at_end) {
                 Ok(()) => {
                     self.host.debug(&format!("type: EM_REPLACESEL in {} ms", t.elapsed().as_millis()));
                     let desk = self.desk();
                     desk.last_control = Some(control);
                     desk.last_field = target.as_ref().map(|t| t.runtime_id.clone());
-                    let checked = self.verify_typed(text, target.as_ref());
-                    return Ok(format!("{checked} (straight into the field: your keyboard and mouse untouched)"));
+                    let checked = self.check_typed(text, readable.as_ref(), before.as_deref());
+                    let enter = if how.submit { ", then Enter" } else { "" };
+                    return Ok(format!("{checked} (straight into the field{enter}: your keyboard and mouse untouched)"));
                 }
                 Err(e) => self.host.debug(&format!("type: EM_REPLACESEL failed ({e:#})")),
             }
         }
-        // 2. A UI Automation value, inserted at the caret.
+        // 2. A UI Automation value, inserted at the caret (one line only: a value can't hold Enter's meaning).
         if let Some(t) = target.as_ref().filter(|t| !password && !t.hidden && !t.runtime_id.is_empty())
-            && let Some((body, enter)) = value_text(text)
+            && !text.contains(['\n', '\r'])
         {
-            let started = Instant::now();
-            match self.eyes.insert_text(t, body) {
-                Ok(Inserted::Done) => {
-                    self.host.debug(&format!("type: UI Automation value in {} ms", started.elapsed().as_millis()));
-                    self.desk().last_field = Some(t.runtime_id.clone());
-                    if enter {
-                        let field = t.clone();
-                        self.borrowed(true, "press Enter", true, |run, flag| {
-                            let _ = run.eyes.focus(&field);
-                            foxy_hands::press_keys("enter", flag)
-                        })?;
-                    }
-                    let checked = self.verify_typed(body, Some(t));
-                    let enter = if enter { ", then pressed Enter with the real keyboard" } else { "" };
-                    return Ok(format!("{checked} (through UI Automation{enter})"));
-                }
+            let t0 = Instant::now();
+            let landed = match self.eyes.insert_text(t, text) {
+                Ok(Inserted::Done) => true,
                 Ok(Inserted::Other(now)) => {
-                    return Ok(format!(
-                        "typed {count} characters, but the field shows \"{}\": check it and fix it if it is wrong (unverified)",
-                        clip(&now, 160)
-                    ));
+                    // Reformatted (input masks) is fine; anything else is reported, never typed again.
+                    match judge_typed(before.as_deref(), Some(&now), text) {
+                        Typed::Exact | Typed::Reformatted => true,
+                        _ => {
+                            return Ok(format!(
+                                "typed {count} characters, but the field shows \"{}\": check it and fix it if it is wrong (unverified)",
+                                clip(&now, 160)
+                            ));
+                        }
+                    }
                 }
-                Ok(Inserted::Unchanged) => self.host.debug("type: the field ignored its UI Automation value"),
-                Err(e) => self.host.debug(&format!("type: UI Automation value failed ({e:#})")),
+                Ok(Inserted::Unchanged) => {
+                    self.host.debug("type: the field ignored its UI Automation value");
+                    false
+                }
+                Err(e) => {
+                    self.host.debug(&format!("type: UI Automation value failed ({e:#})"));
+                    false
+                }
+            };
+            if landed {
+                self.host.debug(&format!("type: UI Automation value in {} ms", t0.elapsed().as_millis()));
+                self.desk().last_field = Some(t.runtime_id.clone());
+                let checked = self.check_typed(text, Some(t), before.as_deref());
+                if how.submit {
+                    self.enter_into(t)?;
+                }
+                let enter = if how.submit { ", then pressed Enter with the real keyboard" } else { "" };
+                return Ok(format!("{checked} (through UI Automation{enter})"));
             }
         }
-        // 3. The real keyboard, with Foxy's window in front for the moment it takes.
-        let click_at = target.as_ref().filter(|t| given && !t.hidden && !t.rect.is_empty()).map(|t| t.rect.center());
-        let typed = |_: &mut Run, flag: &AtomicBool| -> Result<bool> {
-            if let Some((x, y)) = click_at {
-                foxy_hands::click_now(x, y, Button::Left, 1, &[], flag)?;
-                std::thread::sleep(Duration::from_millis(60));
+        self.type_with_keyboard(text, target, given, how, before, started)
+    }
+
+    /// Step 3, the real keyboard, with Foxy's window in front for the moments it takes: in short pieces, each borrow
+    /// resuming where the last stopped, so the user's hand on the mouse never leaves the text half typed or typed
+    /// twice. Before typing, the field is read again: text that landed late from an earlier route is not retyped.
+    fn type_with_keyboard(
+        &mut self,
+        text: &str,
+        target: Option<Element>,
+        given: bool,
+        how: TypeHow,
+        before: Option<String>,
+        started: Instant,
+    ) -> Result<String> {
+        let count = text.chars().count();
+        let readable = target.clone().filter(|t| !t.password && !t.runtime_id.is_empty());
+        if let Some(t) = &readable {
+            let now = self.eyes.field_text(t).ok().flatten();
+            match judge_typed(before.as_deref(), now.as_deref(), text) {
+                Typed::Exact | Typed::Reformatted => {
+                    self.host.debug("type: the text had landed late; not typing it again");
+                    let checked = self.check_typed(text, Some(t), before.as_deref());
+                    if how.submit {
+                        self.enter_into(t)?;
+                    }
+                    return Ok(format!("{checked} (it arrived late through UI Automation; not typed again)"));
+                }
+                Typed::Doubled | Typed::Different(_) => {
+                    let shows = now.as_deref().unwrap_or("");
+                    return Ok(format!(
+                        "the field changed to \"{}\" while typing; check it and fix it if it is wrong (unverified, not retyped)",
+                        clip(shows, 160)
+                    ));
+                }
+                Typed::Unchanged | Typed::Unknown => {}
             }
-            foxy_hands::type_text_into_with(foxy_hands::foreground_top(), text, paste, flag)
+        }
+        // Click into the field first only when Foxy picked it by id and it doesn't have the focus yet.
+        let focused = target.as_ref().is_some_and(|t| t.focused || self.eyes.has_focus(t).unwrap_or(false));
+        let click_at = match target.as_ref().filter(|t| given && !focused && !t.hidden && !t.rect.is_empty()) {
+            Some(t) => Some(self.live_point(t, t.rect.center())?),
+            None => None,
         };
-        let (pasted, info) = self.borrowed(true, "type", false, typed)?;
+        let lines = text.trim_end_matches(['\n', '\r']).contains(['\n', '\r']);
+        let web = enter_sends(&self.app());
+        let shift_enter = lines && web;
+        // In web pages the Tab key moves the focus out of the field: text with tabs is pasted there (or, typed with
+        // keys only, its tabs go in as characters).
+        let tabs = web && text.contains('\t');
+        let keys_only = how.method == Method::Keys;
+        let whole = how.paste || lines || tabs || how.method == Method::Scancodes;
+        let total = count;
+        let done = AtomicUsize::new(0);
+        let mut clicked = false;
+        let mut pasted = false;
+        let mut held = Duration::ZERO;
+        if let Some(p) = click_at {
+            self.glide(Gesture::TypeClickingField, Route::Borrow, p)?;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        while done.load(Ordering::SeqCst) < total {
+            let r = self.borrowed(true, "type", true, |run, flag| {
+                let from = done.load(Ordering::SeqCst);
+                if let Some((x, y)) = click_at.filter(|_| !clicked) {
+                    foxy_hands::ghost::tap();
+                    foxy_hands::click_now(x, y, Button::Left, 1, &[], flag)?;
+                    clicked = true;
+                    std::thread::sleep(Duration::from_millis(80));
+                } else if let Some(t) = target.as_ref().filter(|_| from > 0) {
+                    // Resuming after the user's window had the front: some windows don't give the focus back to
+                    // the field they had, and the keys would go nowhere. Focusing (not clicking) keeps the caret
+                    // where the text stopped.
+                    if !run.eyes.has_focus(t).unwrap_or(true) {
+                        let _ = run.eyes.focus(t);
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                    // Keys sent while the field had lost the focus went nowhere: when the field holds exactly the
+                    // start of the text, go on from there (never from further back, so nothing is typed twice).
+                    if let (Some(r), Some(b)) = (readable.as_ref(), before.as_deref())
+                        && !chars.contains(&'\r')
+                        && let Some(k) = run.eyes.field_text(r).ok().flatten().and_then(|now| landed(b, &now, &chars))
+                        && k < from
+                    {
+                        run.host.debug(&format!("type: only {k} of {from} characters reached the field; going on from {k}"));
+                        done.store(k, Ordering::SeqCst);
+                    }
+                }
+                let from = done.load(Ordering::SeqCst);
+                let to = if whole { total } else { (from + TYPE_PIECE).min(total) };
+                let piece: String = chars[from..to].iter().collect();
+                let front = foxy_hands::foreground_top();
+                if how.method == Method::Scancodes {
+                    foxy_hands::type_scancodes(Some(front), &piece, flag)?;
+                    done.fetch_add(to - from, Ordering::SeqCst);
+                    return Ok(());
+                }
+                let local = AtomicUsize::new(0);
+                let typing = foxy_hands::Typing {
+                    paste: !keys_only && (how.paste || lines || tabs),
+                    no_paste: keys_only,
+                    shift_enter,
+                    tab_char: tabs,
+                    done: Some(&local),
+                };
+                let r = foxy_hands::type_resumable(front, &piece, typing, flag);
+                done.fetch_add(local.load(Ordering::SeqCst), Ordering::SeqCst);
+                pasted |= *r.as_ref().unwrap_or(&false);
+                r.map(|_| ())
+            });
+            if click_at.is_some() {
+                foxy_hands::ghost::release();
+            }
+            held += r?.1.held;
+        }
         if let Some(t) = &target {
             self.desk().last_field = Some(t.runtime_id.clone());
         }
-        let checked = self.verify_typed(text, target.as_ref());
-        let how = if pasted { "pasted" } else { "typed" };
-        Ok(format!("{checked} ({how} with the real keyboard in {} ms; your window came back after)", info.held.as_millis()))
+        self.host.debug(&format!(
+            "type: real keyboard, {total} chars{} in {} ms (held {} ms)",
+            if pasted { " pasted" } else { "" },
+            started.elapsed().as_millis(),
+            held.as_millis()
+        ));
+        let checked = self.check_typed(text, readable.as_ref(), before.as_deref());
+        if how.submit {
+            match &readable {
+                Some(t) if checked.contains("twice") => return Ok(format!("{checked}; Enter NOT pressed: fix the field first ({})", label(t))),
+                _ => {
+                    self.borrowed(true, "press Enter", true, |_, flag| foxy_hands::press_keys_into(foxy_hands::foreground_top(), "enter", flag))?;
+                }
+            }
+        }
+        let how_typed = if pasted { "pasted" } else { "typed" };
+        let enter = if how.submit { ", then Enter" } else { "" };
+        Ok(format!("{checked} ({how_typed} with the real keyboard in {} ms{enter}; your window came back after)", held.as_millis()))
+    }
+
+    /// Presses Enter in a field after its text has landed (real keyboard, the field focused through UIA first).
+    fn enter_into(&mut self, field: &Element) -> Result<()> {
+        let field = field.clone();
+        self.borrowed(true, "press Enter", true, |run, flag| {
+            let _ = run.eyes.focus(&field);
+            foxy_hands::press_keys_into(foxy_hands::foreground_top(), "enter", flag)
+        })
+        .map(|_| ())
+    }
+
+    /// Reads the field back live (any length, also multi-line) and says how sure the typing is.
+    pub(super) fn check_typed(&mut self, text: &str, field: Option<&Element>, before: Option<&str>) -> String {
+        let typed = format!("typed {} characters", text.chars().count());
+        let Some(f) = field else {
+            return self.verify_typed(text, None);
+        };
+        if f.password {
+            return format!("{typed} (unverified: a password field can't be read back)");
+        }
+        std::thread::sleep(Duration::from_millis(40));
+        let now = self.eyes.field_text(f).ok().flatten();
+        match judge_typed(before, now.as_deref(), text) {
+            Typed::Exact => format!("{typed}; verified: the field now holds it exactly"),
+            Typed::Reformatted => format!("{typed}; verified: the field holds it (reformatted by the app: \"{}\")", clip(now.as_deref().unwrap_or(""), 120)),
+            Typed::Doubled => format!("{typed}, but the field now holds it twice: fix it (select it and type again) before going on"),
+            Typed::Unchanged => format!("{typed}, but the field didn't change: check where the text went (unverified)"),
+            Typed::Different(v) => format!("{typed}, but the field shows \"{}\": check it and fix it if it is wrong (unverified)", clip(&v, 160)),
+            Typed::Unknown => self.verify_typed(text, Some(f)),
+        }
     }
 
     /// The classic edit control to type into, if any: the element's own window, else (no id given) the control
@@ -526,7 +858,6 @@ impl Run<'_> {
 
     pub(super) fn shared_scroll(&mut self, el: Option<Element>, rect: Rect, amount: i32) -> Result<String> {
         let (x, y) = rect.center();
-        self.glide_along((x, y));
         match self.eyes.scroll(el.as_ref(), amount) {
             Ok((before, after)) if (after - before).abs() > 0.001 => {
                 return Ok(format!("scrolled {amount} through UI Automation (verified: the view moved from {before:.0}% to {after:.0}%)"));
@@ -546,7 +877,11 @@ impl Run<'_> {
                 return Ok(format!("scrolled {amount} with wheel messages (your mouse untouched); {seen}"));
             }
         }
-        let ((), info) = self.borrowed(true, "scroll", true, |_, flag| foxy_hands::scroll_now(x, y, amount, flag))?;
+        // The real wheel turns where the pointer is: only now does Foxy's pointer show.
+        self.glide(Gesture::Scroll, Route::Borrow, (x, y))?;
+        let r = self.borrowed(true, "scroll", true, |_, flag| foxy_hands::scroll_now(x, y, amount, flag));
+        foxy_hands::ghost::release();
+        let ((), info) = r?;
         let seen = self.observe(&before, Path::Input);
         Ok(format!("scrolled {amount} with the real wheel for {} ms; {seen}", info.held.as_millis()))
     }
@@ -661,10 +996,56 @@ mod tests {
     }
 
     #[test]
-    fn values_take_text_with_at_most_a_final_enter() {
-        assert_eq!(value_text("lofi"), Some(("lofi", false)));
-        assert_eq!(value_text("lofi\n"), Some(("lofi", true)));
-        assert_eq!(value_text("a\nb"), None);
+    fn a_final_line_break_or_submit_presses_enter_after_the_text() {
+        assert_eq!(split_submit("lofi", false), ("lofi".into(), false, false));
+        assert_eq!(split_submit("lofi\n", false), ("lofi".into(), true, false));
+        assert_eq!(split_submit("lofi\r\n", false), ("lofi".into(), true, false));
+        assert_eq!(split_submit("lofi", true), ("lofi".into(), true, false));
+        assert_eq!(split_submit("a\nb", false), ("a\nb".into(), false, false), "a line break inside is a new line");
+        assert_eq!(split_submit("a\nb\n", false), ("a\nb".into(), true, false));
+        // A model that escaped twice sends a literal backslash-n at the end: that is Enter, said so in the result.
+        assert_eq!(split_submit("hello\\n", false), ("hello".into(), true, true));
+        // Literal backslash-n inside text (code, paths) is typed as is.
+        assert_eq!(split_submit("printf(\"a\\nb\")", false), ("printf(\"a\\nb\")".into(), false, false));
+        assert_eq!(split_submit("C:\\\\n", false), ("C:\\\\n".into(), false, false), "an escaped backslash before n");
+    }
+
+    #[test]
+    fn typing_is_judged_by_what_the_field_holds() {
+        assert_eq!(judge_typed(Some(""), Some("hello"), "hello"), Typed::Exact);
+        assert_eq!(judge_typed(Some("a "), Some("a hello"), "hello"), Typed::Exact);
+        assert_eq!(judge_typed(Some(""), Some("hellohello"), "hello"), Typed::Doubled, "typed twice");
+        assert_eq!(judge_typed(Some("x"), Some("x"), "hello"), Typed::Unchanged);
+        assert_eq!(judge_typed(Some(""), Some("hel"), "hello"), Typed::Different("hel".into()));
+        assert_eq!(judge_typed(Some(""), Some("06 12 34 56 78"), "0612345678"), Typed::Reformatted, "an input mask");
+        assert_eq!(judge_typed(Some(""), Some("line1\r\nline2"), "line1\nline2"), Typed::Exact, "line endings");
+        assert_eq!(judge_typed(None, Some("hello"), "hello"), Typed::Exact, "unknown before: once is right");
+        assert_eq!(judge_typed(Some(""), None, "hello"), Typed::Unknown);
+        assert_eq!(judge_typed(Some("hello"), Some("hello hello"), "hello"), Typed::Exact, "the same word was there before");
+        assert_eq!(judge_typed(Some(""), Some("hello world"), "hello"), Typed::Exact, "autocomplete added a suggestion");
+        assert_eq!(judge_typed(Some(""), Some("line one\n\nline two"), "line one\nline two"), Typed::Exact, "a rich editor's paragraph breaks");
+        assert_eq!(judge_typed(Some(""), Some("line oneline two"), "line one\nline two"), Typed::Reformatted, "a lost line break is not exact");
+    }
+
+    #[test]
+    fn typing_resumes_only_from_exactly_what_landed() {
+        let text: Vec<char> = "hello world".chars().collect();
+        assert_eq!(landed("", "hello", &text), Some(5), "the rest went nowhere");
+        assert_eq!(landed("x ", "x hello wor", &text), Some(9));
+        assert_eq!(landed("", "", &text), Some(0));
+        assert_eq!(landed("", "helo", &text), None, "a dropped letter is not a clean start");
+        assert_eq!(landed("x", "hello", &text), None, "the old text changed");
+        assert_eq!(landed("", "hello world!", &text), None, "more than the text");
+    }
+
+    #[test]
+    fn new_lines_are_shift_enter_where_enter_sends() {
+        for app in ["msedge.exe", "chrome.exe", "Discord.exe", "slack.exe", "ms-teams.exe", "WhatsApp.exe"] {
+            assert!(enter_sends(app), "{app}");
+        }
+        for app in ["notepad.exe", "WINWORD.EXE", "EXCEL.EXE", "mspaint.exe", ""] {
+            assert!(!enter_sends(app), "{app}");
+        }
     }
 
     #[test]

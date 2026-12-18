@@ -11,26 +11,33 @@
 //! Coordinates are physical pixels on the virtual desktop (the app is per-monitor DPI aware v2).
 
 pub mod borrow;
+pub mod clipboard;
 mod focus;
 pub mod ghost;
+pub mod ink;
 mod input;
 mod keys;
 mod launch;
 mod mouse;
+pub mod picture;
 pub mod post;
+pub mod stroke;
 mod typing;
+mod window;
 
 use std::fmt;
 
-pub use borrow::{Borrowed, Interrupted, borrow};
+pub use borrow::{Borrowed, HeldDown, Interrupted, borrow, held_key};
 pub use focus::{
     find_window, focus_by_title, focus_window, foreground_top, foreground_window, is_window, modal_dialog, owner_window,
     show_in_background, top_windows, window_process_id,
 };
-pub use keys::{KeyKind, key_kind, press_keys, press_keys_into};
+pub use keys::{KeyKind, hold_keys, key_kind, press_keys, press_keys_into};
+pub use input::FocusLost;
 pub use launch::launch;
 pub use mouse::{Modifier, click, click_now, click_with, drag, move_to, scroll, scroll_now};
-pub use typing::{type_text, type_text_into, type_text_into_with};
+pub use typing::{Typing, type_resumable, type_scancodes, type_text, type_text_into, type_text_into_with};
+pub use window::{Placement, Snap, place_window, window_rect};
 
 /// A mouse button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

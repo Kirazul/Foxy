@@ -64,6 +64,43 @@ pub(crate) fn press_keys_guarded(combo: &str, cancel: &AtomicBool, expected: Opt
     Ok(())
 }
 
+/// Holds one combo ("shift", "w", "ctrl+right", "space") down for `ms` milliseconds, then releases it: for games
+/// (walk forward for a second) and apps that react to a held key. With `hwnd`, only while that window is in
+/// front. Held keys are released even when cancelled.
+pub fn hold_keys(hwnd: Option<isize>, combo: &str, ms: u64, cancel: &AtomicBool) -> Result<()> {
+    let sequence = parse_sequence(combo)?;
+    if sequence.len() != 1 {
+        bail!("hold one combo at a time (e.g. \"shift\" or \"ctrl+right\"), not a sequence");
+    }
+    let presses = resolve(&sequence[0])?;
+    let expected = hwnd.map(|h| HWND(h as *mut c_void));
+    let mut down: Vec<(u16, bool)> = Vec::with_capacity(presses.len());
+    let mut outcome = Ok(());
+    for &(code, extended) in &presses {
+        let step = check(cancel).and_then(|_| ensure_foreground(expected)).and_then(|_| send(&[vk_event(code, extended, false)]));
+        if let Err(e) = step {
+            outcome = Err(e);
+            break;
+        }
+        down.push((code, extended));
+        std::thread::sleep(std::time::Duration::from_millis(KEY_GAP_MS));
+    }
+    if outcome.is_ok() {
+        outcome = pause(ms.clamp(1, 30_000), cancel);
+    }
+    release_all(&down);
+    outcome
+}
+
+/// Releases every key in `down`, last first. A key-up that fails is skipped, never the ones after it: one lost
+/// release must not leave Ctrl or Shift held for the user.
+fn release_all(down: &[(u16, bool)]) {
+    for &(code, extended) in down.iter().rev() {
+        let _ = send(&[vk_event(code, extended, true)]);
+        std::thread::sleep(std::time::Duration::from_millis(KEY_GAP_MS));
+    }
+}
+
 /// Down in order, up in reverse. Keys already down are released even when cancelled midway.
 fn press_combo(presses: &[(u16, bool)], cancel: &AtomicBool, expected: Option<HWND>) -> Result<()> {
     let mut down: Vec<(u16, bool)> = Vec::with_capacity(presses.len());
@@ -79,10 +116,7 @@ fn press_combo(presses: &[(u16, bool)], cancel: &AtomicBool, expected: Option<HW
         down.push((code, extended));
         std::thread::sleep(std::time::Duration::from_millis(KEY_GAP_MS));
     }
-    for &(code, extended) in down.iter().rev() {
-        send(&[vk_event(code, extended, true)])?;
-        std::thread::sleep(std::time::Duration::from_millis(KEY_GAP_MS));
-    }
+    release_all(&down);
     outcome
 }
 

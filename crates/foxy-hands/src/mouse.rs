@@ -123,7 +123,7 @@ pub enum Modifier {
 }
 
 impl Modifier {
-    fn vk(self) -> u16 {
+    pub(crate) fn vk(self) -> u16 {
         match self {
             Modifier::Shift => 0x10,
             Modifier::Ctrl => 0x11,
@@ -149,15 +149,11 @@ impl Modifier {
     }
 }
 
-/// Presses the left button at `from`, moves to `to` and releases.
+/// Glides to `from`, presses the left button, drags to `to` (eased, every move a real WM_MOUSEMOVE, a moment of
+/// hovering on the target) and releases. Cancelled midway, the item is carried back to `from` before the release.
 pub fn drag(from: (i32, i32), to: (i32, i32), cancel: &AtomicBool) -> Result<()> {
     move_to(from.0, from.1, cancel)?;
-    check(cancel)?;
-    send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)])?;
-    // From here the button is held: always release it, then report what happened.
-    let moved = pause(90, cancel).and_then(|_| move_to(to.0, to.1, cancel)).and_then(|_| pause(90, cancel));
-    send(&[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)])?;
-    moved
+    crate::stroke::drag_path(&[from, to], Button::Left, &[], crate::stroke::DragStyle::named("normal", 60), cancel, &mut |_, _| {})
 }
 
 /// Moves to (x, y) and turns the wheel `notches` times (positive scrolls down), 40 ms apart.
@@ -183,7 +179,7 @@ pub(crate) fn move_abs(x: i32, y: i32, vs: foxy_core::Rect) -> Result<()> {
     send(&[mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, nx, ny, 0)])
 }
 
-fn button_flags(b: Button) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
+pub(crate) fn button_flags(b: Button) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
     match b {
         Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
         Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),

@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 foxy-core.workspace = true
 anyhow = "1.0.105"
+# SVG pictures pasted as images (pure Rust; no text shaping, no system fonts): about +1.0 MB on the release exe.
+resvg = { version = "0.51.0", default-features = false }
 windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

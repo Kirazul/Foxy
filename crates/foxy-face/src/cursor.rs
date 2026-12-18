@@ -8,8 +8,8 @@
 //! - without it Foxy moves the real pointer, and the overlay only adds the name tag next to it.
 //!
 //! The overlay is excluded from screen capture (unless `FOXY_SHOW_IN_CAPTURE=1`) so Foxy's own screenshots stay
-//! clean. Older versions swapped the system pointer shapes; [`restore_system_cursors`] still reloads the user's
-//! scheme at start and exit in case such a version was killed mid-task.
+//! clean. Older versions swapped the system pointer shapes; the user's scheme is reloaded once per install in case
+//! such a version was killed mid-task (see [`reload_legacy_cursor_scheme_once`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -217,17 +217,29 @@ pub fn on_log(line: &str) {
 
 /// Foxy's cursor overlay on its own thread, for hosts without Foxy's UI (the command line). Hidden and gone on drop.
 pub fn standalone() -> Option<Standalone> {
+    crate::ink::start();
     overlay::Standalone::start()
 }
 
-/// Hide Foxy's overlay and reload the user's cursor scheme (harmless: Foxy no longer changes it, but an older
-/// version killed mid-task may have). Safe to call from any thread and at any time (Foxy calls it at start, on
-/// exit and from the panic hook).
+/// Hide Foxy's overlay. Safe to call from any thread and at any time (Foxy calls it on exit and from the panic
+/// hook). Foxy never changes the user's pointer shapes, so nothing else needs undoing.
 pub fn restore_system_cursors() {
     SKIN_ON.store(false, Ordering::SeqCst);
     overlay::hide_from_any_thread();
+}
+
+/// Older versions swapped the system pointer shapes and could die with Foxy's cursor applied. Reloading the user's
+/// scheme (SPI_SETCURSORS) repaints every pointer, so it is done once per install, the first time this version
+/// starts, and never again: a marker file in Foxy's data folder remembers it.
+pub(crate) fn reload_legacy_cursor_scheme_once() {
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Foxy")) else { return };
+    let marker = dir.join("cursor-scheme-restored");
+    if marker.exists() {
+        return;
+    }
     // SAFETY: SPI_SETCURSORS with no data reloads the system cursors from the user's scheme.
     let _ = unsafe { SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&marker, b"1"));
 }
 
 /// The overlay window that draws Foxy's cursor over the real one.
@@ -237,7 +249,6 @@ mod overlay {
     use std::time::Instant;
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows::Win32::UI::HiDpi::GetDpiForSystem;
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::{
         DefWindowProcW, DispatchMessageW, GetMessageW, HWND_TOPMOST, KillTimer, MSG, PostThreadMessageW, SW_HIDE,
@@ -273,9 +284,17 @@ mod overlay {
         ripple: Option<Instant>,
         presses: u32,
         frames: u32,
+        /// Opacity of the whole overlay: Foxy's pointer fades in and out (`foxy_core::ghost`).
+        alpha: u8,
         /// The name tag: "Foxy" or "Foxy · <current step>".
         label: String,
         font: Option<win::Font>,
+        /// Where the pointer's hotspot is in the window's bitmap (it moves when the tag flips side).
+        anchor: (i32, i32),
+        /// The tag is left of (x) / above (y) the pointer, near a monitor's right / bottom edge.
+        flip: (bool, bool),
+        /// The tag's width as last drawn.
+        tag_w: i32,
     }
 
     thread_local! {
@@ -307,17 +326,21 @@ mod overlay {
             ripple: None,
             presses: 0,
             frames: 0,
+            alpha: 255,
             label: String::new(),
             font: None,
+            anchor: (0, 0),
+            flip: (false, false),
+            tag_w: 0,
         };
-        o.fit_dpi();
+        o.fit_dpi(win::cursor_pos());
         Some(o)
     }
 
     impl Overlay {
-        fn fit_dpi(&mut self) {
-            // SAFETY: plain query.
-            let dpi = unsafe { GetDpiForSystem() }.max(96);
+        /// Sizes the arrow and the tag for the monitor under `at` (each monitor may have its own scale).
+        fn fit_dpi(&mut self, at: (i32, i32)) {
+            let dpi = win::Monitor::of_point(at.0, at.1).dpi;
             if dpi == self.dpi {
                 return;
             }
@@ -331,12 +354,28 @@ mod overlay {
             self.size = self.hot + arrow + win::scale(6.0, dpi);
         }
 
-        fn draw(&self) {
-            // Room on the right and below for the name tag.
+        /// Whether the name tag goes left of / above the pointer at `at`, so it stays on its monitor near the
+        /// right and bottom edges.
+        fn flips_at(&self, at: (i32, i32)) -> (bool, bool) {
             let p = |d: f64| win::scale(d, self.dpi);
-            let Some(mut dib) = win::Dib::new(self.size + p(280.0), self.size + p(12.0)) else { return };
+            let work = win::Monitor::of_point(at.0, at.1).work;
+            super::tag_flip(at, (p(13.0) + self.tag_w.max(p(60.0)), p(19.0) + p(22.0)), (work.x + work.w, work.y + work.h))
+        }
+
+        fn draw(&mut self) {
+            self.fit_dpi(self.last);
+            self.flip = self.flips_at(self.last);
+            let (flip_x, flip_y) = self.flip;
+            // Room for the name tag on the side it goes.
+            let p = |d: f64| win::scale(d, self.dpi);
+            let Some(mut dib) = win::Dib::new(self.size + p(280.0), self.size + p(40.0)) else { return };
             let (w, h) = (dib.w, dib.h);
-            let (cx, cy) = (self.hot as f32, self.hot as f32);
+            // Where the pointer's hotspot sits in the bitmap.
+            let tail = self.size - self.hot;
+            let hx = if flip_x { w - tail } else { self.hot };
+            let hy = if flip_y { h - tail } else { self.hot };
+            self.anchor = (hx, hy);
+            let (cx, cy) = (hx as f32, hy as f32);
             {
                 let px = dib.px();
                 gfx::clear_transparent(px);
@@ -347,10 +386,11 @@ mod overlay {
                 }
                 if self.ghost {
                     // Foxy's own arrow, its tip on his position (the user's pointer is drawn by Windows as usual).
-                    gfx::blit(px, w, h, &self.arrow, self.hot - self.tip, self.hot - self.tip, 255);
+                    gfx::blit(px, w, h, &self.arrow, hx - self.tip, hy - self.tip, 255);
                 }
             }
-            // The name tag, just below-right of the arrow (an opaque orange pill with white text).
+            // The name tag, below-right of the arrow (left / above near the monitor's edges): an opaque orange
+            // pill with white text.
             if let Some(font) = self.font.as_ref() {
                 let label = if self.label.is_empty() {
                     "Foxy".to_string()
@@ -361,8 +401,12 @@ mod overlay {
                     let _sel = text::Select::font(dib.dc, font.0);
                     text::width(dib.dc, &label)
                 };
-                let (x, y) = (self.hot + p(13.0), self.hot + p(19.0));
-                let (pw, ph) = ((tw + 2 * p(9.0)).min(w - x - 1), p(22.0));
+                let ph = p(22.0);
+                let room = if flip_x { hx - p(6.0) - 1 } else { w - (hx + p(13.0)) - 1 };
+                let pw = (tw + 2 * p(9.0)).min(room).max(1);
+                self.tag_w = pw;
+                let x = if flip_x { hx - p(6.0) - pw } else { hx + p(13.0) };
+                let y = if flip_y { hy - p(8.0) - ph } else { hy + p(19.0) };
                 {
                     let px = dib.px();
                     let r = RectF::new(x as f32, y as f32, pw as f32, ph as f32);
@@ -376,7 +420,7 @@ mod overlay {
                 gfx::restore_alpha(dib.px(), &saved);
             }
             let (x, y) = self.last;
-            dib.present(self.hwnd, x - self.hot, y - self.hot, 255);
+            dib.present(self.hwnd, x - hx, y - hy, self.alpha);
         }
 
         /// Show or hide the window (it hides while Foxy's own pointer has no position).
@@ -392,23 +436,29 @@ mod overlay {
             }
         }
 
-        /// Where to draw and whether a click just happened: Foxy's own pointer, or the real one.
-        fn position(&mut self) -> Option<((i32, i32), bool)> {
+        /// Where to draw, whether a click just happened, and the opacity: Foxy's own pointer, or the real one.
+        fn position(&mut self) -> Option<((i32, i32), bool, u8)> {
             if self.ghost {
                 let f = foxy_core::ghost::frame()?;
                 let pressed = f.presses != self.presses;
                 self.presses = f.presses;
-                return Some(((f.x, f.y), pressed));
+                return Some(((f.x, f.y), pressed, f.alpha));
             }
             // The real pointer: no ring, since a click there may be the user's own.
-            Some((win::cursor_pos(), false))
+            Some((win::cursor_pos(), false, 255))
         }
 
         fn tick(&mut self) {
-            let Some(((x, y), pressed)) = self.position() else {
+            let Some(((x, y), pressed, alpha)) = self.position() else {
                 self.set_visible(false);
                 return;
             };
+            if alpha != self.alpha {
+                // Fading in or out: redraw at the new opacity.
+                self.alpha = alpha;
+                self.last = (x, y);
+                self.draw();
+            }
             if pressed {
                 self.ripple = Some(Instant::now());
             }
@@ -427,11 +477,16 @@ mod overlay {
             if rippling {
                 self.last = (x, y);
                 self.draw();
+            } else if (x, y) != self.last && (self.flips_at((x, y)) != self.flip || win::Monitor::of_point(x, y).dpi != self.dpi) {
+                // Near a monitor's edge the tag changes side; on another monitor the scale changes: redraw.
+                self.last = (x, y);
+                self.draw();
             } else if (x, y) != self.last {
                 self.last = (x, y);
+                let (hx, hy) = self.anchor;
                 // SAFETY: moving our own window; stay above other topmost windows now and then.
                 unsafe {
-                    let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x - self.hot, y - self.hot, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                    let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x - hx, y - hy, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
                 }
             }
             self.frames = self.frames.wrapping_add(1);
@@ -466,7 +521,7 @@ mod overlay {
                 *s = create();
             }
             let Some(o) = s.as_mut() else { return false };
-            o.fit_dpi();
+            o.fit_dpi(foxy_core::ghost::frame().map_or_else(win::cursor_pos, |f| (f.x, f.y)));
             o.ghost = foxy_core::ghost::enabled();
             o.presses = foxy_core::ghost::frame().map_or(0, |f| f.presses);
             o.ripple = None;
@@ -566,9 +621,24 @@ pub fn skin_on() -> bool {
     SKIN_ON.load(Ordering::SeqCst)
 }
 
+/// Whether the name tag (reaching `reach` = (right, down) past the pointer at `at`) must go left / above to stay
+/// inside the monitor's work area that ends at `end` = (right, bottom).
+fn tag_flip(at: (i32, i32), reach: (i32, i32), end: (i32, i32)) -> (bool, bool) {
+    (at.0 + reach.0 > end.0, at.1 + reach.1 > end.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_tag_flips_near_the_right_and_bottom_edges() {
+        let end = (1920, 1040);
+        assert_eq!(tag_flip((500, 500), (200, 40), end), (false, false));
+        assert_eq!(tag_flip((1800, 500), (200, 40), end), (true, false), "near the right edge it goes left");
+        assert_eq!(tag_flip((500, 1020), (200, 40), end), (false, true), "near the taskbar it goes above");
+        assert_eq!(tag_flip((1900, 1030), (200, 40), end), (true, true));
+    }
 
     #[test]
     fn cursor_has_orange_body_white_rim_and_clear_corner() {

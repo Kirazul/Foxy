@@ -10,6 +10,6 @@ pub mod router;
 pub mod skills;
 mod tools;
 
-pub use agent::{Host, Outcome, run_task};
+pub use agent::{Host, Outcome, run_task, run_tool};
 pub use clocks::path as clocks_path;
 pub use llm::{Client, Event, Opts, Reply, ToolCall};
