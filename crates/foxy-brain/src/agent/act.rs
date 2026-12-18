@@ -805,6 +805,38 @@ fn clip_rect(r: Rect, to: Rect) -> Rect {
     if x1 > x0 && y1 > y0 { Rect::new(x0, y0, x1 - x0, y1 - y0) } else { r }
 }
 
+/// Runs one tool call outside a task, exactly as the agent would inside one with the shared cursor and `window`
+/// as Foxy's window: for live tests and benchmarks of the hands (typing torture tests, drawing runs). The guard
+/// still checks the call; anything needing approval is refused by `host`'s answer.
+pub fn run_tool(eyes: &mut foxy_eyes::Eyes, host: &dyn super::Host, takeover: &foxy_guard::Takeover, window: isize, name: &str, args: Value) -> Result<String> {
+    takeover.share(true);
+    let mut desk = super::Desk::new();
+    desk.set(window);
+    let mut run = Run {
+        eyes,
+        host,
+        takeover,
+        cancel: takeover.token(),
+        desk: Some(desk),
+        scene: foxy_core::Scene::default(),
+        last_calls: Vec::new(),
+        read_only: false,
+        want_shot: false,
+        want_zoom: None,
+        shot: None,
+        vision: true,
+        looked: false,
+        fresh: false,
+        acted_at: None,
+    };
+    run.look()?;
+    run.hands_out();
+    let call = crate::llm::ToolCall { id: "test".into(), name: name.into(), arguments: args };
+    let out = run.execute(&call);
+    foxy_core::ghost::hide();
+    out
+}
+
 /// The bounding box of points.
 fn bounds(points: &[(i32, i32)]) -> Rect {
     let (x0, y0) = points.iter().fold((i32::MAX, i32::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));

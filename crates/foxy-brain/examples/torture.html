@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Foxy typing torture</title>
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 16px; background: #fafafa; }
+  label { display: block; margin: 10px 0 2px; font-weight: 600; }
+  input, textarea, [contenteditable] { width: 560px; font: inherit; padding: 4px; border: 1px solid #999; background: #fff; }
+  textarea, [contenteditable] { height: 60px; overflow: auto; white-space: pre-wrap; }
+  #suggest { width: 560px; border: 1px solid #ccc; background: #fff; display: none; }
+  iframe { width: 600px; height: 50px; border: 0; }
+</style>
+</head>
+<body>
+<button id="clear" aria-label="Clear all">Clear all</button>
+
+<label for="plain">Plain input</label>
+<input id="plain" aria-label="Plain input">
+
+<label for="area">Text area</label>
+<textarea id="area" aria-label="Text area"></textarea>
+
+<label>Rich editor</label>
+<div id="rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Rich editor"></div>
+
+<label>Chat box (Enter sends, Shift+Enter new line)</label>
+<div id="chat" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Chat box"></div>
+
+<label for="search">Search box</label>
+<input id="search" type="search" aria-label="Search box" autocomplete="off">
+<div id="suggest" role="listbox" aria-label="Suggestions"></div>
+
+<label for="phone">Phone</label>
+<input id="phone" aria-label="Phone" inputmode="tel">
+
+<label for="ctrl">Controlled</label>
+<input id="ctrl" aria-label="Controlled">
+
+<label>Frame input</label>
+<iframe id="frame" title="Frame" srcdoc="<input aria-label='Frame input' style='width:560px;font:15px system-ui;padding:4px'>"></iframe>
+
+<script>
+  // Submits (Enter without Shift) per field, shown in the window title for the test harness.
+  const submits = { search: 0, chat: 0, plain: 0 };
+  const title = () => { document.title = 'Foxy typing torture | search ' + submits.search + ' | chat ' + submits.chat + ' | plain ' + submits.plain; };
+  for (const id of ['search', 'plain']) {
+    document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') { submits[id]++; title(); } });
+  }
+  // Chat: Enter sends (counted, no new line), Shift+Enter is a new line, like chat apps.
+  document.getElementById('chat').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submits.chat++; title(); }
+  });
+  // Search: a suggestion list while typing (not changing the value), like autocomplete boxes.
+  const search = document.getElementById('search'), suggest = document.getElementById('suggest');
+  search.addEventListener('input', () => {
+    const v = search.value;
+    const hits = ['foxy draws a house', 'foxy draws a sun', 'search me'].filter(s => v && s.startsWith(v));
+    suggest.style.display = hits.length ? 'block' : 'none';
+    suggest.innerHTML = hits.map(h => '<div role="option">' + h + '</div>').join('');
+  });
+  // Phone: an input mask, digits grouped by two.
+  const phone = document.getElementById('phone');
+  phone.addEventListener('input', () => {
+    const d = phone.value.replace(/\D/g, '').slice(0, 10);
+    const f = d.replace(/(\d{2})(?=\d)/g, '$1 ');
+    if (f !== phone.value) phone.value = f;
+  });
+  // Controlled: like a React input, its value comes from state, updated only by input events, and re-rendered.
+  const ctrl = document.getElementById('ctrl');
+  let state = '';
+  ctrl.addEventListener('input', () => { state = ctrl.value; });
+  setInterval(() => { if (ctrl.value !== state) ctrl.value = state; }, 200);
+  document.getElementById('clear').addEventListener('click', () => {
+    for (const id of ['plain', 'area', 'search', 'phone', 'ctrl']) document.getElementById(id).value = '';
+    for (const id of ['rich', 'chat']) document.getElementById(id).textContent = '';
+    state = '';
+    const f = document.getElementById('frame').contentDocument;
+    if (f) f.querySelector('input').value = '';
+    submits.search = 0; submits.chat = 0; submits.plain = 0;
+    suggest.style.display = 'none';
+    title();
+  });
+  title();
+</script>
+</body>
+</html>

@@ -142,6 +142,24 @@ struct SubPath {
     closed: bool,
 }
 
+impl SubPath {
+    /// Where the pen is at the end of this run.
+    fn end(&self) -> Pt {
+        if self.closed {
+            return self.start;
+        }
+        match self.segs.last() {
+            None => self.start,
+            Some(Seg::Line(p) | Seg::Quad(_, p) | Seg::Cubic(_, _, p)) => *p,
+            Some(&Seg::Arc { c, rx, ry, phi, t0, dt }) => {
+                let t = t0 + dt;
+                let (x, y) = (rx * t.cos(), ry * t.sin());
+                (c.0 + x * phi.cos() - y * phi.sin(), c.1 + x * phi.sin() + y * phi.cos())
+            }
+        }
+    }
+}
+
 /// What a drawing does, in order.
 #[derive(Clone, Debug, PartialEq)]
 enum Item {
@@ -298,7 +316,16 @@ impl Drawing {
     }
 
     fn push_path(&mut self, data: &str) -> Result<()> {
-        let subs = parse_path(data)?;
+        // A path line without its own M continues where the previous path line ended (models often split one
+        // path over several lines).
+        let data = match (data.trim_start().chars().next(), self.items.last()) {
+            (Some(c), Some(Item::Shape(prev))) if !matches!(c, 'M' | 'm') => {
+                let (x, y) = prev.end();
+                format!("M {x} {y} {data}")
+            }
+            _ => data.to_string(),
+        };
+        let subs = parse_path(&data)?;
         if subs.is_empty() {
             bail!("empty path");
         }
@@ -1129,6 +1156,17 @@ pub fn drag_timeline(points: &[Pt], min_ms: f64, max_ms: f64, ms_per_px: f64, st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_line_without_m_continues_the_previous_one() {
+        let d = Drawing::parse("M 0 0 L 100 0\nL 100 100\nA 50 50 0 0 1 0 100").unwrap();
+        let ops = d.plan(Fit::new(DEFAULT_VIEW, (0.0, 0.0, 1000.0, 1000.0), 0.0), 0.5, 1e9, (0.0, 0.0)).unwrap();
+        let strokes: Vec<&Vec<Pt>> = ops.iter().filter_map(|o| if let Op::Stroke(s) = o { Some(s) } else { None }).collect();
+        assert_eq!(strokes.len(), 3);
+        assert!(strokes.iter().any(|s| close(s[0], (100.0, 0.0)) && close(*s.last().unwrap(), (100.0, 100.0))), "{strokes:?}");
+        assert!(strokes.iter().any(|s| close(s[0], (100.0, 100.0)) && close(*s.last().unwrap(), (0.0, 100.0))));
+        assert!(Drawing::parse("L 10 10").is_err(), "the first path still needs its M");
+    }
 
     #[test]
     fn the_plain_canvas_is_found_among_toolbars() {

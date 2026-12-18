@@ -6,6 +6,8 @@
 mod act;
 mod shared;
 
+pub use act::run_tool;
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

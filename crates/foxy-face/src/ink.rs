@@ -65,10 +65,12 @@ fn run() {
                 let Ok(h) = ui::create(&class, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, WS_POPUP) else {
                     continue;
                 };
+                // Shown first: display affinity and DWM attributes are only ever set on a visible window.
+                render(h, &marks);
                 win::exclude_from_capture(h);
                 win::dwm_plain(h);
                 window = Some(h);
-                h
+                continue;
             }
         };
         render(h, &marks);

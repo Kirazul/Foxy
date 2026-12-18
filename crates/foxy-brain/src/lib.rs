@@ -7,5 +7,5 @@ mod prompt;
 pub mod skills;
 mod tools;
 
-pub use agent::{Host, Outcome, run_task};
+pub use agent::{Host, Outcome, run_task, run_tool};
 pub use llm::{Client, Reply, ToolCall};
