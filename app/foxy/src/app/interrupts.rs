@@ -62,7 +62,7 @@ impl Progress {
 }
 
 /// Tell the face where the task stands (and the old Paused flag for the state fox).
-pub fn send_view(face: &Face, shared: &Shared) {
+pub(super) fn send_view(face: &Face, shared: &Shared) {
     let view = shared.control.view();
     face.send(FaceCmd::Paused(matches!(view.phase, ControlPhase::Holding | ControlPhase::Paused | ControlPhase::TookOver)));
     face.send(FaceCmd::Control(view));
@@ -70,7 +70,7 @@ pub fn send_view(face: &Face, shared: &Shared) {
 
 /// Cancel the running task now: the model call and any borrow of the real input stop, cards and questions are
 /// withdrawn, a spoken reply stops.
-pub fn abort(face: &Face, shared: &Shared, takeover: &Takeover) {
+pub(super) fn abort(face: &Face, shared: &Shared, takeover: &Takeover) {
     takeover.cancel();
     for (id, tx) in shared.approvals.lock().unwrap_or_else(PoisonError::into_inner).drain() {
         face.send(FaceCmd::CancelApproval(id));
@@ -81,7 +81,7 @@ pub fn abort(face: &Face, shared: &Shared, takeover: &Takeover) {
 }
 
 /// Do what a transition asks for.
-pub fn apply(face: &Face, shared: &Arc<Shared>, effects: Vec<Effect>) {
+pub(super) fn apply(face: &Face, shared: &Arc<Shared>, effects: Vec<Effect>) {
     for e in effects {
         match e {
             Effect::Abort => {
@@ -160,7 +160,7 @@ fn note(face: &Face, n: &Note) {
 /// What the user said or typed while a task runs: classified (instantly, on this PC), then applied. When the
 /// rules can only guess between changing the task and lining a request up, the model decides with one small
 /// call while the task holds (at most [`ASK_MODEL_MAX`]).
-pub fn interject(face: &Face, shared: &Arc<Shared>, text: &str, source: Source) {
+pub(super) fn interject(face: &Face, shared: &Arc<Shared>, text: &str, source: Source) {
     face.send(FaceCmd::Log(format!("you: {text}")));
     let (goal, awaiting) = shared.control.with(|s| (s.goal().to_string(), s.awaiting()));
     let v = interrupt::classify(text, &Ctx { goal: &goal, awaiting });
@@ -199,7 +199,7 @@ fn heard(face: &Face, shared: &Arc<Shared>, v: &Verdict, source: Source) {
 
 /// Words while no task runs: "continue" picks a stopped task up again, "yes" starts the request lined up next.
 /// False when they are a plain new request.
-pub fn idle_words(face: &Face, shared: &Arc<Shared>, text: &str, source: Source) -> bool {
+pub(super) fn idle_words(face: &Face, shared: &Arc<Shared>, text: &str, source: Source) -> bool {
     let v = interrupt::classify(text, &Ctx::default());
     if !matches!(v.intent, Intent::Resume | Intent::Yes | Intent::Noise) {
         shared.control.with(|s| s.heard(&v, source, Instant::now()));
@@ -266,7 +266,7 @@ fn side_answer(face: &Face, shared: &Arc<Shared>, side: Side, question: String) 
 }
 
 /// The user starts talking while Foxy reads a reply aloud: turn it down (it comes back if no words follow).
-pub fn duck(shared: &Shared) {
+pub(super) fn duck(shared: &Shared) {
     if foxy_voice::speak::speaking() {
         foxy_voice::speak::duck(true);
         *shared.ducked.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
@@ -274,7 +274,7 @@ pub fn duck(shared: &Shared) {
 }
 
 /// No words came: the reply that was turned down comes back to its volume.
-pub fn unduck(shared: &Shared) {
+pub(super) fn unduck(shared: &Shared) {
     if shared.ducked.lock().unwrap_or_else(PoisonError::into_inner).take().is_some() {
         foxy_voice::speak::duck(false);
     }
@@ -282,7 +282,7 @@ pub fn unduck(shared: &Shared) {
 
 /// The ticker: holds lapse, a long pause reminds once, a takeover click pauses the task, a turned-down reply
 /// comes back, and the face hears every change of state (also those made on the voice threads).
-pub fn start_ticker(face: &Face, shared: &Arc<Shared>) {
+pub(super) fn start_ticker(face: &Face, shared: &Arc<Shared>) {
     let (face, shared) = (face.clone(), shared.clone());
     let _ = std::thread::Builder::new().name("foxy-control".into()).spawn(move || {
         let mut shown = View::default();
