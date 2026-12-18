@@ -13,6 +13,8 @@ use super::ToolCall;
 pub enum Piece {
     /// More of the visible answer text.
     Text(String),
+    /// More of the model's summarized reasoning (Claude's thinking, display "summarized").
+    Thought(String),
     /// A complete tool call.
     Tool(ToolCall),
     /// The provider reported an error inside the stream (e.g. "overloaded").
@@ -70,8 +72,12 @@ impl Claude {
                         return vec![Piece::Text(t.to_string())];
                     }
                     "thinking_delta" => {
-                        let joined = format!("{}{}", block["thinking"].as_str().unwrap_or_default(), d["thinking"].as_str().unwrap_or_default());
+                        let t = d["thinking"].as_str().unwrap_or_default();
+                        let joined = format!("{}{t}", block["thinking"].as_str().unwrap_or_default());
                         block["thinking"] = json!(joined);
+                        if !t.is_empty() {
+                            return vec![Piece::Thought(t.to_string())];
+                        }
                     }
                     "signature_delta" => block["signature"] = d["signature"].clone(),
                     "input_json_delta" => self.partial[index].push_str(d["partial_json"].as_str().unwrap_or_default()),

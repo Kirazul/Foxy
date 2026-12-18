@@ -297,10 +297,12 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         tokens,
         seconds: started.elapsed().as_secs_f32(),
     };
-    let on_retry = |e: Event| {
-        if let Event::Retry { seconds, .. } = e {
-            pulse.set(TaskStatus::Retrying { seconds });
-        }
+    // Retries and the model's progress (started, reasoning, writing) as the task's status.
+    let on_retry = |e: Event| match e {
+        Event::Retry { seconds, .. } => pulse.set(TaskStatus::Retrying { seconds }),
+        Event::Started => pulse.model(pulse::ModelProgress::Started),
+        Event::Thought(t) => pulse.model(pulse::ModelProgress::Thought(t)),
+        Event::Text(_) | Event::Tool(_) => pulse.model(pulse::ModelProgress::Writing),
     };
 
     host.pose(Pose::Think);
@@ -471,6 +473,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                 s.spawn(move || {
                     client.stream(messages, tool_schema, opts, stop, &mut |e| match e {
                         Event::Text(t) => {
+                            on_retry(Event::Text(t));
                             let _ = tx.send(Piece::Text(t.to_string()));
                         }
                         Event::Tool(c) => {

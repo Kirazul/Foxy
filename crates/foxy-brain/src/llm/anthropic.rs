@@ -86,7 +86,9 @@ pub fn request_with(model: &str, messages: &[Value], tools: &Value, own_effort: 
         "messages": out,
         "tools": tools,
         "tool_choice": { "type": "auto" },
-        "thinking": { "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
+        // "summarized": short readable notes of the model's reasoning stream in while it thinks, so the user sees
+        // what it is working on instead of a silent wait (billing is the same as the default "omitted").
+        "thinking": { "type": "adaptive", "display": "summarized", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
         "output_config": { "effort": effort(own_effort) },
         // Caches the stable prefix (system prompt, tools, the task) between steps.
         "cache_control": { "type": "ephemeral" },

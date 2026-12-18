@@ -41,7 +41,8 @@ piece from its square to the target square, using coords grid or image points), 
 window, reordering, selections, window edges.
 - Websites: go straight to the page that does the job by its address instead of clicking through menus, e.g. \
 launch_app \"https://www.youtube.com/results?search_query=lofi+music\", or in the browser in front ctrl+l then \
-type_text the address with submit true. Site tips with more such addresses come when a site is in front. To read a page or \
+type_text the address with submit true. Web searches go to Google by address (https://www.google.com/search?q=…), \
+never the address bar's own engine (it may be Bing or another), unless the user names another search engine. Site tips with more such addresses come when a site is in front. To read a page or \
 an article use read_text: it returns the whole text, also what is scrolled away.
 - Open apps, files, folders, settings pages and websites with launch_app (e.g. \"notepad\", \"calc\", \
 \"ms-settings:display\", \"https://...\", \"%USERPROFILE%\\\\Downloads\"). Switch windows with focus_window, not alt+tab. \

@@ -21,7 +21,7 @@ pub(crate) fn default_limits(s: &TaskStatus) -> Option<(Duration, Duration)> {
     let secs = |w, h| Some((Duration::from_secs(w), Duration::from_secs(h)));
     match s {
         // A model call gives up by itself after 150 s (retries included).
-        TaskStatus::Thinking { .. } => secs(20, 180),
+        TaskStatus::Thinking { .. } | TaskStatus::Reasoning { .. } | TaskStatus::Writing { .. } => secs(20, 180),
         // UI Automation transactions time out after 2 s; a full read is well under 10 s.
         TaskStatus::Looking => secs(8, 40),
         TaskStatus::Acting { .. } => secs(12, 60),
@@ -44,6 +44,56 @@ pub(crate) struct Pulse<'a> {
     limits: Limits,
     stalled: Mutex<Option<String>>,
     over: AtomicBool,
+    /// The model's summarized reasoning so far in this call, and when its shown line last changed.
+    thought: Mutex<(String, Option<Instant>)>,
+}
+
+/// How far a model call has come, as its answer streams in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ModelProgress<'s> {
+    /// The service started answering.
+    Started,
+    /// More of its summarized reasoning.
+    Thought(&'s str),
+    /// It writes its answer or its actions.
+    Writing,
+}
+
+/// The shown line changes at most this often, so it can be read.
+const THOUGHT_EVERY: Duration = Duration::from_millis(400);
+
+/// The line of `buf` (the model's reasoning so far) worth showing: its latest complete sentence, else what it is
+/// writing now once it says enough, at most ~90 characters, cut at a word.
+pub(crate) fn thought_line(buf: &str) -> String {
+    let text = buf.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Byte offsets just past each sentence end ("." "!" "?" followed by a space or the end).
+    let ends: Vec<usize> = text
+        .char_indices()
+        .filter(|&(i, c)| matches!(c, '.' | '!' | '?') && text[i + 1..].chars().next().is_none_or(char::is_whitespace))
+        .map(|(i, _)| i + 1)
+        .collect();
+    let pick = match ends.len() {
+        0 if text.chars().count() >= 30 => text.as_str(),
+        0 => "",
+        n => {
+            let end = ends[n - 1];
+            // The last whole sentence; a very short one ("Next.") takes the sentence before it along.
+            let mut start = if n >= 2 { ends[n - 2] } else { 0 };
+            if end - start < 12 && n >= 3 {
+                start = ends[n - 3];
+            }
+            &text[start..end]
+        }
+    };
+    let partial = ends.is_empty();
+    let pick = pick.trim().trim_end_matches(['.', '!', '?']).trim();
+    if pick.chars().count() <= 90 {
+        // A sentence still being written ends with "…", so it doesn't read as finished.
+        return if partial && !pick.is_empty() { format!("{pick}…") } else { pick.to_string() };
+    }
+    let cut: String = pick.chars().take(88).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a);
+    format!("{cut}…")
 }
 
 impl<'a> Pulse<'a> {
@@ -53,7 +103,14 @@ impl<'a> Pulse<'a> {
 
     pub fn with_limits(host: &'a dyn Host, limits: Limits) -> Pulse<'a> {
         let beat = Beat { status: TaskStatus::Thinking { step: 0 }, since: Instant::now(), warned: false };
-        Pulse { host, beat: Mutex::new(beat), limits, stalled: Mutex::new(None), over: AtomicBool::new(false) }
+        Pulse {
+            host,
+            beat: Mutex::new(beat),
+            limits,
+            stalled: Mutex::new(None),
+            over: AtomicBool::new(false),
+            thought: Mutex::new((String::new(), None)),
+        }
     }
 
     /// Foxy is now doing `status`. The same status again keeps its clock running.
@@ -65,6 +122,41 @@ impl<'a> Pulse<'a> {
         *b = Beat { status: status.clone(), since: Instant::now(), warned: false };
         drop(b);
         self.host.status(&status);
+    }
+
+    /// A model call made progress: shows "Thinking: <its latest line of reasoning>" while it reasons and "Deciding
+    /// what to do" while it writes, so a long call never looks stuck. Only for the call in flight (Thinking,
+    /// Reasoning or Writing); anything else (an action already running) is left alone.
+    pub fn model(&self, p: ModelProgress) {
+        let step = match &self.beat.lock().unwrap_or_else(|e| e.into_inner()).status {
+            TaskStatus::Thinking { step } | TaskStatus::Reasoning { step, .. } | TaskStatus::Writing { step } => *step,
+            _ => return,
+        };
+        let mut th = self.thought.lock().unwrap_or_else(|e| e.into_inner());
+        match p {
+            ModelProgress::Started => {
+                *th = (String::new(), None);
+                drop(th);
+                self.set(TaskStatus::Reasoning { step, thought: String::new() });
+            }
+            ModelProgress::Thought(t) => {
+                th.0.push_str(t);
+                if th.1.is_some_and(|at| at.elapsed() < THOUGHT_EVERY) {
+                    return;
+                }
+                let line = thought_line(&th.0);
+                if line.is_empty() {
+                    return;
+                }
+                th.1 = Some(Instant::now());
+                drop(th);
+                self.set(TaskStatus::Reasoning { step, thought: line });
+            }
+            ModelProgress::Writing => {
+                drop(th);
+                self.set(TaskStatus::Writing { step });
+            }
+        }
     }
 
     /// The phase the watchdog stopped the task in, if it did.
@@ -106,6 +198,8 @@ impl<'a> Pulse<'a> {
 fn describe(s: &TaskStatus) -> String {
     match s {
         TaskStatus::Thinking { .. } | TaskStatus::Retrying { .. } => "waiting for the model".into(),
+        TaskStatus::Reasoning { .. } => "the model thinking".into(),
+        TaskStatus::Writing { .. } => "the model writing its answer".into(),
         TaskStatus::Looking => "reading the screen".into(),
         TaskStatus::Acting { what } | TaskStatus::WaitingForApp { what } if !what.is_empty() => what.clone(),
         TaskStatus::Acting { .. } => "acting".into(),
@@ -114,6 +208,25 @@ fn describe(s: &TaskStatus) -> String {
         TaskStatus::WaitingForYou { .. } => "waiting for you".into(),
         TaskStatus::Stalled { during, .. } => during.clone(),
         TaskStatus::Finished { .. } => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod thought_tests {
+    use super::thought_line;
+
+    #[test]
+    fn the_shown_thought_is_a_short_whole_sentence() {
+        assert_eq!(thought_line("I'm look"), "");
+        assert_eq!(thought_line("I'm looking for the Save button in Paint's File menu"), "I'm looking for the Save button in Paint's File menu…");
+        assert_eq!(thought_line("I'm looking for the Save button. "), "I'm looking for the Save button");
+        assert_eq!(
+            thought_line("The user wants a circle. I'll pick the ellipse tool first, then drag on the canvas. Next"),
+            "I'll pick the ellipse tool first, then drag on the canvas"
+        );
+        let long = "word ".repeat(40);
+        let line = thought_line(&long);
+        assert!(line.chars().count() <= 90 && line.ends_with('…'), "{line}");
     }
 }
 

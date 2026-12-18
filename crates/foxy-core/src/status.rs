@@ -24,8 +24,13 @@ pub enum UserWait {
 /// One phase of a running task. Sent on every change; the newest one is what Foxy is doing now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskStatus {
-    /// A model call is in flight. `step` counts the model calls of this task (1 = the first).
+    /// A model call was sent and the model service hasn't started answering yet (network, queue). `step` counts
+    /// the model calls of this task (1 = the first).
     Thinking { step: u32 },
+    /// The model is reasoning; `thought` is the latest line of its summarized reasoning (may be empty at first).
+    Reasoning { step: u32, thought: String },
+    /// The model has finished reasoning and is writing its answer or its next actions.
+    Writing { step: u32 },
     /// Reading the screen: the UI Automation table, a screenshot or OCR.
     Looking,
     /// Acting on the PC; `what` is short and already in the user's words ("Clicking \"Save\"").
@@ -49,6 +54,8 @@ impl TaskStatus {
     pub fn kind(&self) -> &'static str {
         match self {
             TaskStatus::Thinking { .. } => "thinking",
+            TaskStatus::Reasoning { .. } => "reasoning",
+            TaskStatus::Writing { .. } => "writing",
             TaskStatus::Looking => "looking",
             TaskStatus::Acting { .. } => "acting",
             TaskStatus::WaitingForApp { .. } => "waiting_app",
@@ -62,7 +69,10 @@ impl TaskStatus {
     /// One short line in the interface language, e.g. "Thinking…", "Clicking \"Save\"", "Waiting for your OK…".
     pub fn line(&self) -> String {
         match self {
-            TaskStatus::Thinking { .. } => t(Msg::StatusThinking).into(),
+            TaskStatus::Thinking { .. } => t(Msg::StatusAsking).into(),
+            TaskStatus::Reasoning { thought, .. } if thought.is_empty() => t(Msg::StatusThinking).into(),
+            TaskStatus::Reasoning { thought, .. } => tf(Msg::StatusReasoning, &[("what", thought)]),
+            TaskStatus::Writing { .. } => t(Msg::StatusWriting).into(),
             TaskStatus::Looking => t(Msg::StatusLooking).into(),
             TaskStatus::Acting { what } => what.clone(),
             TaskStatus::WaitingForApp { what } if what.is_empty() => t(Msg::Waiting).into(),
@@ -90,6 +100,9 @@ mod tests {
     fn every_status_has_a_kind_and_a_line() {
         let all = [
             TaskStatus::Thinking { step: 1 },
+            TaskStatus::Reasoning { step: 1, thought: String::new() },
+            TaskStatus::Reasoning { step: 1, thought: "Finding the Save button".into() },
+            TaskStatus::Writing { step: 1 },
             TaskStatus::Looking,
             TaskStatus::Acting { what: "Clicking \"OK\"".into() },
             TaskStatus::WaitingForApp { what: String::new() },
@@ -106,5 +119,6 @@ mod tests {
         assert!(TaskStatus::Stalled { seconds: 20, during: "x".into() }.line().contains("20"));
         assert!(TaskStatus::WaitingForYou { why: UserWait::Talking }.users_turn());
         assert!(!TaskStatus::Looking.users_turn());
+        assert!(TaskStatus::Reasoning { step: 1, thought: "Finding the Save button".into() }.line().contains("Save button"));
     }
 }

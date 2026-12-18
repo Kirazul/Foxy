@@ -280,6 +280,9 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (ErrCall, "The model call failed: {error}"),
     // What Foxy is doing now (the status line) and the watchdog.
     (StatusThinking, "Thinking…"),
+    (StatusAsking, "Asking the AI…"),
+    (StatusReasoning, "Thinking: {what}"),
+    (StatusWriting, "Deciding what to do…"),
     (StatusLooking, "Looking at the screen…"),
     (StatusYourOk, "Waiting for your OK…"),
     (StatusYourAnswer, "Waiting for your answer…"),

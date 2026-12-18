@@ -221,7 +221,8 @@ fn header_status(a: Activity, until: &str, steps: u32, step: &str, live: Option<
 fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<String>)> {
     use foxy_core::{TaskStatus as S, UserWait};
     Some(match status? {
-        S::Thinking { .. } => (true, false, None),
+        // The model's own phase is shown as it is: asking, its latest line of reasoning, or writing.
+        S::Thinking { .. } | S::Reasoning { .. } | S::Writing { .. } => (true, false, Some(status?.line())),
         S::Looking | S::Retrying { .. } | S::Stalled { .. } => (true, false, Some(status?.line())),
         S::Acting { .. } | S::WaitingForApp { .. } => (false, false, Some(status?.line())),
         S::WaitingForYou { why: UserWait::Talking } => (false, false, None),
@@ -3446,7 +3447,9 @@ mod tests {
     fn the_task_phase_drives_the_state_fox() {
         use foxy_core::{TaskStatus as S, UserWait};
         assert_eq!(phase(None), None);
-        assert_eq!(phase(Some(&S::Thinking { step: 2 })), Some((true, false, None)));
+        assert_eq!(phase(Some(&S::Thinking { step: 2 })), Some((true, false, Some(S::Thinking { step: 2 }.line()))));
+        let r = S::Reasoning { step: 2, thought: "Finding the Save button".into() };
+        assert_eq!(phase(Some(&r)), Some((true, false, Some(r.line()))));
         let looking = phase(Some(&S::Looking)).unwrap();
         assert!(looking.0 && looking.2.is_some_and(|l| !l.is_empty()), "looking reads as thinking, with its line");
         assert_eq!(phase(Some(&S::Acting { what: "Clicking \"OK\"".into() })), Some((false, false, Some("Clicking \"OK\"".into()))));

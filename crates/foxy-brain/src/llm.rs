@@ -62,6 +62,10 @@ pub struct Reply {
 
 /// Something the model said or did while its answer is still arriving.
 pub enum Event<'a> {
+    /// The model service answered and the reply is starting (the request is no longer queued or in transit).
+    Started,
+    /// More of its summarized reasoning, while it thinks.
+    Thought(&'a str),
     /// More of its visible text.
     Text(&'a str),
     /// A complete tool call, handed out once, in order, before the call returns.
@@ -365,6 +369,9 @@ impl Client {
                     timing.first_byte_ms = ms(Instant::now());
                     timing.streamed = sse;
                     head = Some((status, retry_after, sse));
+                    if status == 200 {
+                        on(Event::Started);
+                    }
                 }
                 Wire::Body(text) => {
                     let (status, retry_after, _) = head.unwrap_or((0, None, false));
@@ -391,6 +398,7 @@ impl Client {
                     for p in pieces {
                         match p {
                             stream::Piece::Text(t) => on(Event::Text(&t)),
+                            stream::Piece::Thought(t) => on(Event::Thought(&t)),
                             stream::Piece::Tool(c) => {
                                 if timing.first_tool_ms == 0 {
                                     timing.first_tool_ms = ms(Instant::now());
