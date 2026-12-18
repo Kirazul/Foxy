@@ -61,6 +61,8 @@ pub struct Entry {
     pub spans: Vec<crate::md::Span>,
     /// When it arrived (seconds since 1970).
     pub at: u64,
+    /// It continues the message before it (a paragraph after a code block): no avatar of its own.
+    pub cont: bool,
 }
 
 /// A caret position: character `ch` (0..=len) of message `id`.
@@ -140,7 +142,7 @@ impl Log {
                 crate::md::Block::Code { text } => (Kind::Code, text, Vec::new()),
             };
             let chars = text.chars().collect();
-            self.entries.push_back(Entry { id: self.next, kind: k, text, chars, spans, at });
+            self.entries.push_back(Entry { id: self.next, kind: k, text, chars, spans, at, cont: i > 0 });
             self.next += 1;
         }
         while self.entries.len() > max {

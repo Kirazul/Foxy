@@ -135,6 +135,15 @@ fn inline(s: &str, out: &mut Vec<char>, spans: &mut Vec<Span>) {
             i = end + 2;
             continue;
         }
+        // *emphasis*: shown plain (the marks go; there is no italic face in the chat).
+        if c[i] == '*'
+            && c.get(i + 1).is_some_and(|n| !n.is_whitespace() && *n != '*')
+            && let Some(end) = (i + 2..c.len()).find(|&j| c[j] == '*' && !c[j - 1].is_whitespace() && c.get(j + 1) != Some(&'*'))
+        {
+            inline(&c[i + 1..end].iter().collect::<String>(), out, spans);
+            i = end + 1;
+            continue;
+        }
         if c[i] == '['
             && let Some(close) = find(i + 1, &[']', '('])
             && let Some(paren) = find(close + 2, &[')'])
@@ -162,6 +171,16 @@ mod tests {
             Block::Text { text, spans } => (text, spans),
             Block::Code { .. } => panic!("not prose"),
         }
+    }
+
+    #[test]
+    fn emphasis_marks_go_and_lone_stars_stay() {
+        let b = parse("they become *name (1)*, *name (2)*…");
+        assert_eq!(text(&b[0]).0, "they become name (1), name (2)…");
+        let b = parse("2 * 3 = 6 and 4 * 5");
+        assert_eq!(text(&b[0]).0, "2 * 3 = 6 and 4 * 5");
+        let b = parse("**bold** and *soft*");
+        assert_eq!(text(&b[0]).0, "bold and soft");
     }
 
     #[test]

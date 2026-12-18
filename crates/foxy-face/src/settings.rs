@@ -1473,8 +1473,14 @@ pub fn cancel_page() {
 }
 
 /// The offline speech models changed (catalog, download progress).
-pub fn voice_models(list: Vec<crate::VoiceModelInfo>) {
+pub fn voice_models(mut list: Vec<crate::VoiceModelInfo>) {
     with(|w| {
+        // While the page is open, the model picked there (not saved yet) stays the one marked.
+        if w.visible && !w.s.voice_model.is_empty() {
+            for m in &mut list {
+                m.chosen = m.id == w.s.voice_model;
+            }
+        }
         w.models = list;
         if w.visible && w.tab == Tab::Voice {
             w.relayout();
@@ -1816,7 +1822,7 @@ impl Window {
             Tab::Voice => self.layout_voice(&mut items, y0),
             Tab::General => self.layout_general(&mut items, y0),
         };
-        let content = end + self.scroll - y0 + p(16.0);
+        let content = end - y0 + p(16.0);
         let view = fy - top;
         let max = (content - view).max(0);
         if self.scroll > max || self.content_h != content {
@@ -2427,7 +2433,10 @@ unsafe extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_NCHITTEST => {
             // The title (where nothing is clickable) and the edges belong to the chat window: it moves and resizes.
             let through = with(|w| {
-                let (x, y) = client_cursor(hwnd);
+                let mut pt = POINT { x: (lp.0 & 0xFFFF) as u16 as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32 };
+                // SAFETY: valid in/out pointer, our own window.
+                let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+                let (x, y) = (pt.x, pt.y);
                 let (cw, ch) = w.c.client();
                 let b = w.c.px(6.0);
                 let edge = x < b || y < b || x >= cw - b || y >= ch - b;

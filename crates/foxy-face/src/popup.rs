@@ -71,7 +71,6 @@ const CARD_MIN: (f64, f64) = (360.0, 420.0);
 /// The full chat's edges that resize it, inside its frame.
 const RESIZE_BORDER: f64 = 6.0;
 /// After Foxy's pointer stops over the chat, it stays out of the way this long (his click lands underneath).
-const MOTION_GRACE: Duration = Duration::from_millis(600);
 /// How long the header's fox shows "done" or "stopped" after a task.
 const OUTCOME_FOR: Duration = Duration::from_secs(6);
 /// Messages kept across restarts.
@@ -214,10 +213,10 @@ fn header_status(a: Activity, until: &str, steps: u32, step: &str) -> Option<Str
     }
 }
 
-/// Pure: should the chat step aside for Foxy's pointer? Only while he works, his pointer is over it, and it moved
-/// (or clicked) a moment ago: a pointer parked over the chat never hides it for the whole task.
-fn steps_aside(busy: bool, visible: bool, over: bool, since_motion: Option<Duration>) -> bool {
-    busy && visible && over && since_motion.is_some_and(|d| d < MOTION_GRACE)
+/// Pure: should the chat step aside for Foxy's pointer? Only while he works and his pointer is actually over it
+/// (where it is drawn now, never where it is headed: the destination alone is no reason to hide).
+fn steps_aside(busy: bool, visible: bool, over: bool) -> bool {
+    busy && visible && over
 }
 
 /// Pure: the full chat's size in pixels for a saved size in DIP (or the default), at `dpi`, never smaller than
@@ -377,9 +376,6 @@ struct Popup {
     step_text: String,
     /// The activity shown and since when (its animations start there).
     shown: (Activity, Instant),
-    /// Foxy's pointer as last seen (position, presses) and when it last moved or clicked.
-    pointer: Option<((i32, i32), u32)>,
-    moved_at: Option<Instant>,
     mode: crate::Mode,
     /// The mouse is over the header's fox (its tooltip shows).
     hover_icon: bool,
@@ -511,8 +507,6 @@ pub fn init() -> anyhow::Result<()> {
             steps: 0,
             step_text: String::new(),
             shown: (Activity::Idle, Instant::now()),
-            pointer: None,
-            moved_at: None,
             mode: crate::Mode::default(),
             hover_icon: false,
             heads: Vec::new(),
@@ -1473,7 +1467,7 @@ impl Popup {
             r.settings = Some(gear);
             r.new_chat = Some(newc);
             let label = t(mode_msg(self.mode));
-            let mw = self.text_width(|f| &f.label, label) + p(32.0);
+            let mw = self.text_width(|f| &f.label, label) + p(40.0);
             let mode = RECT { left: newc.left - p(6.0) - mw, top: hy - p(13.0), right: newc.left - p(6.0), bottom: hy + p(13.0) };
             r.mode = Some(mode);
             r.icon = (p(16.0) + p(14.0), hy, p(14.0));
@@ -1525,8 +1519,8 @@ impl Popup {
         self.sync_timers();
     }
 
-    /// Foxy's own pointer is over the chat, or about to be (the end of its glide): his next click is meant for
-    /// what is underneath.
+    /// Foxy's own pointer is over the chat (where it is drawn now; its destination alone never counts): his next
+    /// click is meant for what is underneath.
     fn ghost_over(&self) -> bool {
         let mut rc = RECT::default();
         // SAFETY: valid out-pointer, our own window.
@@ -1538,19 +1532,8 @@ impl Popup {
         foxy_core::ghost::frame().is_some_and(|f| inside((f.x, f.y)))
     }
 
-    /// Track Foxy's pointer: when it last moved or clicked (a resting pointer is no reason to step aside).
-    fn track_pointer(&mut self) -> Option<Duration> {
-        let f = foxy_core::ghost::frame()?;
-        let now = ((f.x, f.y), f.presses);
-        if f.moving || self.pointer != Some(now) {
-            self.moved_at = Some(Instant::now());
-        }
-        self.pointer = Some(now);
-        self.moved_at.map(|t| t.elapsed())
-    }
-
-    /// While Foxy works, the chat steps aside when his pointer is over it (or about to be: the end of its
-    /// glide), so his click lands on what is underneath; it comes back as soon as the pointer leaves. With the
+    /// While Foxy works, the chat steps aside when his pointer is over it, so his click lands on what is
+    /// underneath; it comes back as soon as the pointer leaves. With the
     /// legacy cursor (he drives the user's own pointer), the full chat steps aside for the whole task. The quick
     /// bar loses the keyboard when it steps aside, so it closes as it always does on losing focus (the draft is
     /// kept); the full chat comes back without taking the focus from the app Foxy works in.
@@ -1561,8 +1544,7 @@ impl Popup {
     /// never changes the kind of window, so there is nothing to lose.
     fn update_click_through(&mut self) {
         let want = if foxy_core::ghost::enabled() {
-            let since = self.track_pointer();
-            steps_aside(self.busy, self.visible, self.ghost_over(), since)
+            steps_aside(self.busy, self.visible, self.ghost_over())
         } else {
             // With the legacy cursor he drives the user's own pointer: any touch of the mouse takes over anyway.
             self.busy && self.visible && self.card
@@ -2141,10 +2123,10 @@ impl Popup {
                 text::draw_line(dcm, fonts.label.0, &status, st, color, DT_LEFT | DT_END_ELLIPSIS);
             }
             if let Some(m) = r.mode {
-                let label = RECT { left: m.left + p(12.0) as i32, top: m.top, right: m.right - p(20.0) as i32, bottom: m.bottom };
+                let label = RECT { left: m.left + p(12.0) as i32, top: m.top, right: m.right - p(26.0) as i32, bottom: m.bottom };
                 let c = if self.hover == Some(Hot::Mode) { t.text } else { t.secondary };
                 text::draw_line(dcm, fonts.label.0, i18n::t(mode_msg(self.mode)), label, c, DT_LEFT | DT_END_ELLIPSIS);
-                let chev = RECT { left: m.right - p(22.0) as i32, top: m.top, right: m.right - p(6.0) as i32, bottom: m.bottom };
+                let chev = RECT { left: m.right - p(24.0) as i32, top: m.top + 1, right: m.right - p(8.0) as i32, bottom: m.bottom + 1 };
                 text::draw_line(dcm, fonts.icons.0, "\u{E70D}", chev, c, DT_CENTER);
             }
             // New chat (+), Settings (gear) and close (×) glyphs from the system icon font.
@@ -2298,11 +2280,12 @@ impl Popup {
                         gfx::fill_round_rect(px, bw, bh, r, p(10.0) as f32, theme::mix(t.surface, t.border, if t.dark { 0.45 } else { 0.3 }), 1.0);
                         gfx::stroke_round_rect(px, bw, bh, r, p(10.0) as f32, 1.0, t.border, 1.0);
                     }
-                    Kind::Foxy => {
+                    Kind::Foxy if !self.log.get(it.id).is_some_and(|e| e.cont) => {
                         if let Some(img) = self.chat_avatar.as_ref() {
                             gfx::blit(px, bw, bh, img, 0, top as i32, 256);
                         }
                     }
+                    Kind::Foxy => {}
                     Kind::Step => {
                         // Join consecutive steps with a hairline so they read as one run of work.
                         if let Some(next) = layout.items.get(i + 1).filter(|n| n.kind == Kind::Step) {
@@ -3248,7 +3231,14 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if def.0 as u32 != HTCLIENT {
                 return def;
             }
-            let (x, y) = client_cursor(hwnd);
+            // Where the hit test asks about (not where the mouse happens to be).
+            let (x, y) = {
+                let (sx, sy) = lparam_point(lp);
+                let mut pt = POINT { x: sx, y: sy };
+                // SAFETY: valid in/out pointer, our own window.
+                let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
+                (pt.x, pt.y)
+            };
             let edge = with(|p| {
                 if !p.card {
                     return None;
@@ -3438,13 +3428,10 @@ mod tests {
     }
 
     #[test]
-    fn the_chat_steps_aside_only_while_the_pointer_moves_over_it() {
-        let moving = Some(Duration::from_millis(100));
-        assert!(steps_aside(true, true, true, moving));
-        assert!(!steps_aside(true, true, true, Some(MOTION_GRACE)), "a pointer at rest is no reason");
-        assert!(!steps_aside(true, true, true, None));
-        assert!(!steps_aside(true, true, false, moving), "only when it is over the chat");
-        assert!(!steps_aside(false, true, true, moving), "only while Foxy works");
-        assert!(!steps_aside(true, false, true, moving));
+    fn the_chat_steps_aside_only_while_the_pointer_is_over_it() {
+        assert!(steps_aside(true, true, true));
+        assert!(!steps_aside(true, true, false), "only when it is over the chat");
+        assert!(!steps_aside(false, true, true), "only while Foxy works");
+        assert!(!steps_aside(true, false, true));
     }
 }

@@ -630,6 +630,56 @@ fn settings() -> foxy_face::Settings {
     foxy_face::Settings { theme: "dark".into(), hotkey: "Win+Shift+F".into(), voice_hotkey: "Ctrl+Alt+Space".into(), ..Default::default() }
 }
 
+/// The Settings page inside the chat, if it is on screen.
+fn settings_page() -> Option<HWND> {
+    let chat = find("FoxyFacePopup")?;
+    // SAFETY: plain lookup of a child of our own window.
+    let page = unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowExW(Some(chat), None, w!("FoxyFaceSettings"), PCWSTR::null()) }.ok()?;
+    // SAFETY: plain query.
+    unsafe { IsWindowVisible(page) }.as_bool().then_some(page)
+}
+
+/// Back from Settings to the conversation, as Esc on the page does.
+fn settings_back() {
+    if let Some(page) = settings_page() {
+        key(page, 0x1B);
+    }
+}
+
+/// Resize the chat to `w`×`h` pixels (what dragging an edge ends with).
+fn resize(h: HWND, w: i32, hh: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos};
+    // SAFETY: a window of this process.
+    unsafe {
+        let _ = SetWindowPos(h, None, 0, 0, w, hh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
+/// The resize border answers with the right edge codes; the middle of the conversation does not.
+fn hit_edges(run: &mut Run, tag: &str, h: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{HTBOTTOM, HTBOTTOMRIGHT, HTLEFT, HTTOPLEFT, WM_NCHITTEST};
+    let mut r = RECT::default();
+    // SAFETY: valid out-pointer.
+    let _ = unsafe { GetWindowRect(h, &mut r) };
+    let at = |x: i32, y: i32| send_msg(h, WM_NCHITTEST, 0, ((y as u16 as isize) << 16) | x as u16 as isize) as u32;
+    let mid = (r.left + r.right) / 2;
+    for (x, y, want, what) in [
+        (r.left + 1, r.top + 1, HTTOPLEFT, "top-left corner"),
+        (r.right - 2, r.bottom - 2, HTBOTTOMRIGHT, "bottom-right corner"),
+        (r.left + 1, (r.top + r.bottom) / 2, HTLEFT, "left edge"),
+        (mid, r.bottom - 2, HTBOTTOM, "bottom edge"),
+    ] {
+        let got = at(x, y);
+        if got != want {
+            run.failures.push(format!("{tag}: the {what} answers {got}, not {want} (no resize cursor there)"));
+        }
+    }
+    let inside = at(mid, (r.top + r.bottom) / 2);
+    if [HTLEFT, HTBOTTOM, HTBOTTOMRIGHT, HTTOPLEFT].contains(&inside) {
+        run.failures.push(format!("{tag}: the middle of the chat resizes ({inside})"));
+    }
+}
+
 fn close(class: &str) {
     if let Some(h) = find(class) {
         // SAFETY: a window of this process.
@@ -648,6 +698,9 @@ fn main() -> anyhow::Result<()> {
     foxy_face::no_input_injection();
     let out = std::env::args().nth(1).unwrap_or_else(|| ".".into());
     let _ = std::fs::create_dir_all(&out);
+    // The chat keeps its history in a file: never the user's own.
+    // SAFETY: before any other thread exists.
+    unsafe { std::env::set_var("FOXY_CHAT_HISTORY", format!("{out}/chat-history.txt")) };
     let mut run = Run { out, failures: Vec::new(), shots: 0 };
     let (tx, rx) = std::sync::mpsc::channel();
     let face = Face::start(tx)?;
@@ -775,19 +828,66 @@ fn main() -> anyhow::Result<()> {
     settle();
     run.check("04-card-gone");
 
-    // 5. Settings and the welcome window: open, close and reopen fast in the shield storm.
+    // 5. Settings (a page inside the chat) and the welcome window: open, close and reopen fast in the shield storm,
+    //    then the page and the conversation swapped fast, and the chat resized with either on.
     with_shield_storm(|| {
         for i in 0..10 {
             send(FaceCmd::ShowSettings(settings()));
             pause(i * 15);
-            close("FoxyFaceSettings");
+            send(FaceCmd::HidePopup);
             pause(20);
         }
         send(FaceCmd::ShowSettings(settings()));
     });
     settle();
     run.check("05-settings");
-    close("FoxyFaceSettings");
+    if settings_page().is_none() {
+        run.failures.push("05: Settings did not open as a page of the chat".into());
+    }
+    with_shield_storm(|| {
+        for i in 0..12u64 {
+            settings_back();
+            pause(i % 4 * 15);
+            send(FaceCmd::ShowSettings(settings()));
+            pause(i % 3 * 20);
+        }
+    });
+    settle();
+    run.check("05-settings-toggled");
+    settings_back();
+    settle();
+    run.check("05-settings-back");
+    if settings_page().is_some() || find("FoxyFacePopup").is_none() {
+        run.failures.push("05: Esc on Settings did not go back to the conversation".into());
+    }
+    if let Some(chat) = find("FoxyFacePopup") {
+        hit_edges(&mut run, "05-resize", chat);
+        let mut r = RECT::default();
+        // SAFETY: valid out-pointer.
+        let _ = unsafe { GetWindowRect(chat, &mut r) };
+        let (w0, h0) = (r.right - r.left, r.bottom - r.top);
+        for (page, sizes) in [(false, [(w0 + 220, h0 + 140), (w0 - 40, h0 - 120), (w0, h0)]), (true, [(w0 + 160, h0 - 80), (w0 - 30, h0 + 60), (w0, h0)])] {
+            if page {
+                send(FaceCmd::ShowSettings(settings()));
+                pause(600);
+            }
+            with_shield_storm(|| {
+                for k in 0..20 {
+                    resize(chat, w0 + (k % 5) * 37 - 60, h0 + (k % 4) * 29 - 40);
+                    pause(15);
+                }
+            });
+            for (i, (w, h)) in sizes.into_iter().enumerate() {
+                resize(chat, w, h);
+                settle();
+                run.check(&format!("05-resize-{}-{i}", if page { "settings" } else { "chat" }));
+            }
+            if page {
+                settings_back();
+            }
+        }
+    }
+    send(FaceCmd::HidePopup);
     with_shield_storm(|| {
         for i in 0..6 {
             send(FaceCmd::ShowWelcome(settings()));
@@ -865,11 +965,11 @@ fn main() -> anyhow::Result<()> {
     send(FaceCmd::ShowSettings(settings()));
     pause(500);
     for dpi in [144, 96] {
-        fake_dpi("FoxyFaceSettings", dpi);
+        fake_dpi("FoxyFacePopup", dpi);
         settle();
         run.check(&format!("07-settings-dpi{dpi}"));
     }
-    close("FoxyFaceSettings");
+    send(FaceCmd::HidePopup);
 
     // 9. Using the chat: select, copy, type, send, recall, Esc (messages to its own windows only, no real input).
     let saved_clip = clip_get();
@@ -932,7 +1032,7 @@ fn main() -> anyhow::Result<()> {
 /// screen (the user's "empty frame in the middle of the screen" was the size and place of the closed Settings).
 fn closed_windows_stay_gone(run: &mut Run, face: &Face) {
     for (open, class, tag) in [
-        (FaceCmd::ShowSettings(settings()), "FoxyFaceSettings", "01b-settings"),
+        (FaceCmd::ShowSettings(settings()), "FoxyFacePopup", "01b-settings"),
         (FaceCmd::ShowWelcome(settings()), "FoxyFaceWelcome", "01b-welcome"),
     ] {
         face.send(open);
@@ -944,7 +1044,11 @@ fn closed_windows_stay_gone(run: &mut Run, face: &Face) {
         let mut r = RECT::default();
         // SAFETY: valid out-pointer.
         let _ = unsafe { GetWindowRect(h, &mut r) };
-        close(class);
+        if class == "FoxyFacePopup" {
+            face.send(FaceCmd::HidePopup);
+        } else {
+            close(class);
+        }
         pause(800);
         let (_, _, before) = grab(r);
         for round in 0..3 {
