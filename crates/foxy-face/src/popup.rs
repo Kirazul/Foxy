@@ -25,30 +25,29 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DeleteObject, EndPaint, GetDC,
-    HBRUSH, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SetBkColor, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    BeginPaint, BitBlt, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DeleteObject, EndPaint,
+    GetDC, HBRUSH, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SetBkColor, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_GETSEL, EM_LIMITTEXT, EM_LINEFROMCHAR, EM_LINESCROLL, EM_REPLACESEL,
     EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
+    GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOVSCROLL, ES_MULTILINE, GWLP_WNDPROC, GetClientRect, GetCursorPos,
-    GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HMENU, HTCAPTION, HTCLIENT, HWND_TOPMOST,
-    IDC_ARROW, IDC_HAND, IDC_IBEAM, KillTimer, LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
-    SM_CXDOUBLECLK, SM_CYDOUBLECLK, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetCursor,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE,
+    ES_AUTOVSCROLL, ES_MULTILINE, GWLP_WNDPROC, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, HMENU, HTCAPTION, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM,
+    KillTimer, LoadCursorW, PostMessageW, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
-    WM_GETMINMAXINFO, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDPROC, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    WM_GETMINMAXINFO, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDPROC,
+    WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
@@ -248,8 +247,8 @@ fn card_size(saved: Option<(i32, i32)>, dpi: u32, work: (i32, i32)) -> (i32, i32
 /// Pure: which resize edge a client point is on (a `HT*` code), or None. `b`: the border's width in pixels.
 fn resize_edge(x: i32, y: i32, w: i32, h: i32, b: i32) -> Option<u32> {
     use windows::Win32::UI::WindowsAndMessaging::{
-        HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    };
+    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+};
     let corner = b * 2;
     let (l, r, t, btm) = (x < b, x >= w - b, y < b, y >= h - b);
     let (lc, rc, tc, bc) = (x < corner, x >= w - corner, y < corner, y >= h - corner);
@@ -2654,8 +2653,7 @@ fn new_chat() {
 
 /// The mode menu under the header's switch.
 fn mode_menu() {
-    use windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
-    let Some((hwnd, rc, current)) = with(|p| (p.hwnd, p.rects.mode, p.mode)) else { return };
+        let Some((hwnd, rc, current)) = with(|p| (p.hwnd, p.rects.mode, p.mode)) else { return };
     let Some(rc) = rc else { return };
     let items = [
         (crate::Mode::AskFirst, Msg::ModeAsk, Msg::ModeAskWhy),
@@ -2663,20 +2661,15 @@ fn mode_menu() {
         (crate::Mode::Drive, Msg::ModeDrive, Msg::ModeDriveWhy),
         (crate::Mode::Guide, Msg::ModeGuide, Msg::ModeGuideWhy),
     ];
-    // SAFETY: a menu we create, show and destroy here; strings outlive the calls.
-    let chosen = unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        for (i, (m, name, why)) in items.iter().enumerate() {
-            let label = win::wide(&format!("{}\t{}", t(*name), t(*why)));
-            let flags = if *m == current { MF_STRING | MF_CHECKED } else { MF_STRING };
-            let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(label.as_ptr()));
-        }
-        let mut pt = POINT { x: rc.left, y: rc.bottom };
-        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
-        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), hwnd, None).0 as usize;
-        let _ = DestroyMenu(menu);
-        cmd
-    };
+    let entries = items.iter().enumerate().map(|(i, (m, name, why))| crate::menu::Item::new(i + 1, t(*name)).detail(t(*why)).checked(*m == current)).collect();
+    let (mut a, mut b) = (POINT { x: rc.left, y: rc.top }, POINT { x: rc.right, y: rc.bottom });
+    // SAFETY: plain coordinate conversions for our own window.
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut a);
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut b);
+    }
+    let under = RECT { left: a.x, top: a.y, right: b.x, bottom: b.y };
+    let chosen = crate::menu::show(Some(hwnd), crate::menu::Place::Below(under), entries).unwrap_or(0);
     if let Some((m, _, _)) = chosen.checked_sub(1).and_then(|i| items.get(i)) {
         set_mode(*m);
         ui::emit(FaceEvent::SetMode(*m));
@@ -2894,27 +2887,18 @@ fn context_menu(x: i32, y: i32) {
     const C_MESSAGE: usize = 2;
     const C_ALL: usize = 3;
     const C_LINK: usize = 4;
-    // SAFETY: a short-lived menu owned here; WM_NULL afterwards is the documented fix for menus that linger.
-    let cmd = unsafe {
-        let Ok(m) = CreatePopupMenu() else { return };
-        let item = |id: usize, s: &str, on: bool| {
-            let w = win::wide(s);
-            let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, id, PCWSTR(w.as_ptr()));
-        };
-        item(C_COPY, t(Msg::Copy), has_sel);
-        item(C_MESSAGE, t(Msg::CopyMessage), target.is_some());
-        if link.is_some() {
-            item(C_LINK, t(Msg::CopyLink), true);
-        }
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        item(C_ALL, t(Msg::CopyAll), any);
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(m);
-        cmd.0 as usize
-    };
+    use crate::menu::Item;
+    let mut entries = vec![
+        Item::new(C_COPY, t(Msg::Copy)).hint("Ctrl+C").enabled(has_sel),
+        Item::new(C_MESSAGE, t(Msg::CopyMessage)).enabled(target.is_some()),
+    ];
+    if link.is_some() {
+        entries.push(Item::new(C_LINK, t(Msg::CopyLink)));
+    }
+    entries.push(Item::Separator);
+    entries.push(Item::new(C_ALL, t(Msg::CopyAll)).enabled(any));
+    let at = win::cursor_pos();
+    let cmd = crate::menu::show(Some(hwnd), crate::menu::Place::At(POINT { x: at.0, y: at.1 }), entries).unwrap_or(0);
     let text = with(|p| match cmd {
         C_COPY => p.selected_text(),
         C_MESSAGE => target.and_then(|id| p.log.message(id)).map(|s| p.log.copy_text(s)).unwrap_or_default(),
@@ -2985,6 +2969,10 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                if crate::menu::is_menu(HWND(lp.0 as *mut _)) {
+                    // Our own menu (the mode switch, right-click) took the keyboard for a moment.
+                    return LRESULT(0);
+                }
                 // The quick bar closes when the user clicks elsewhere; the full chat stays until closed. (If the
                 // state is busy now, the watchdog closes it a moment later.)
                 let keep = with(|p| p.mic != Mic::Off || p.card).unwrap_or(true);

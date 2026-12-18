@@ -30,6 +30,7 @@ mod fox;
 mod hit;
 mod ink;
 mod md;
+mod menu;
 mod onboarding;
 mod overlay;
 #[doc(hidden)]
