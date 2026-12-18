@@ -333,4 +333,10 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DemoStep3, "Controllo che ci sia tutto"),
     (DemoDone, "**Fatto.** La tua lista è in Blocco note: uova, latte, pane. (Era una demo: aggiungi un modello nelle Impostazioni e lo farò davvero.)"),
     (SeeItWork, "Prima guardalo all'opera"),
+    (RelaunchVoice, "Sono già qui! Premi {key}, di' «{phrase}» o cliccami."),
+    (RelaunchKey, "Sono già qui! Premi {key} o cliccami."),
+    (RelaunchClick, "Sono già qui! Cliccami per parlare."),
+    (OpenChat, "Apri la chat"),
+    (FoxTalk, "Parla"),
+    (FoxHideHour, "Nascondi per 1 ora"),
 ];

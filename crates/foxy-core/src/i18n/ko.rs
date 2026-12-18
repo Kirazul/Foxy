@@ -333,4 +333,10 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DemoStep3, "빠짐없이 들어갔는지 확인 중"),
     (DemoDone, "**완료.** 목록을 메모장에 적었어요: 달걀, 우유, 빵. (이건 데모였어요. 설정에서 모델을 추가하면 실제로 해 드릴게요.)"),
     (SeeItWork, "먼저 작동 모습 보기"),
+    (RelaunchVoice, "이미 실행 중이에요! {key}를 누르거나, “{phrase}”라고 말하거나, 저를 클릭하세요."),
+    (RelaunchKey, "이미 실행 중이에요! {key}를 누르거나 저를 클릭하세요."),
+    (RelaunchClick, "이미 실행 중이에요! 이야기하려면 저를 클릭하세요."),
+    (OpenChat, "채팅 열기"),
+    (FoxTalk, "말하기"),
+    (FoxHideHour, "1시간 숨기기"),
 ];

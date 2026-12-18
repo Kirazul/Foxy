@@ -334,4 +334,10 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DemoStep3, "Controleren of alles er staat"),
     (DemoDone, "**Gereed.** Je lijst staat in Kladblok: eieren, melk, brood. (Dat was een demo: voeg een model toe in Instellingen en dan doe ik het echt.)"),
     (SeeItWork, "Eerst zien hoe het werkt"),
+    (RelaunchVoice, "Ik ben er al! Druk op {key}, zeg ‘{phrase}’ of klik op mij."),
+    (RelaunchKey, "Ik ben er al! Druk op {key} of klik op mij."),
+    (RelaunchClick, "Ik ben er al! Klik op mij om te praten."),
+    (OpenChat, "Chat openen"),
+    (FoxTalk, "Praten"),
+    (FoxHideHour, "1 uur verbergen"),
 ];

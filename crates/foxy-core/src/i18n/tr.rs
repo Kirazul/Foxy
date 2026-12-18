@@ -333,4 +333,10 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DemoStep3, "Her şeyin yerinde olduğu kontrol ediliyor"),
     (DemoDone, "**Bitti.** Listeniz Not Defteri'nde: yumurta, süt, ekmek. (Bu bir demoydu: Ayarlar'dan bir model ekleyin, ben de gerçekten yapayım.)"),
     (SeeItWork, "Önce nasıl çalıştığını görün"),
+    (RelaunchVoice, "Zaten buradayım! {key} tuşuna bas, “{phrase}” de ya da bana tıkla."),
+    (RelaunchKey, "Zaten buradayım! {key} tuşuna bas ya da bana tıkla."),
+    (RelaunchClick, "Zaten buradayım! Konuşmak için bana tıkla."),
+    (OpenChat, "Sohbeti aç"),
+    (FoxTalk, "Konuş"),
+    (FoxHideHour, "1 saat gizle"),
 ];

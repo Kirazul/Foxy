@@ -333,4 +333,10 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DemoStep3, "すべて入力されたか確認しています"),
     (DemoDone, "**完了。** リストをメモ帳に書きました：卵、牛乳、パン。（これはデモです。設定でモデルを追加すれば、実際に実行します。）"),
     (SeeItWork, "まず動きを見る"),
+    (RelaunchVoice, "もう起動しています！{key} を押すか、「{phrase}」と言うか、私をクリックしてね。"),
+    (RelaunchKey, "もう起動しています！{key} を押すか、私をクリックしてね。"),
+    (RelaunchClick, "もう起動しています！話すには私をクリックしてね。"),
+    (OpenChat, "チャットを開く"),
+    (FoxTalk, "話す"),
+    (FoxHideHour, "1時間隠す"),
 ];

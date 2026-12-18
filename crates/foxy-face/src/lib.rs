@@ -26,6 +26,7 @@ mod gfx;
 #[doc(hidden)]
 pub mod guard;
 mod hotkey;
+mod hit;
 mod ink;
 mod md;
 mod onboarding;

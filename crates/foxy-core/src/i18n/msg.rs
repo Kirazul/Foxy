@@ -106,4 +106,10 @@ messages! {
     DemoStep3,
     DemoDone,
     SeeItWork,
+    RelaunchVoice,
+    RelaunchKey,
+    RelaunchClick,
+    OpenChat,
+    FoxTalk,
+    FoxHideHour,
 }

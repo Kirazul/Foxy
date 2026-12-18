@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::{FaceCmd, FaceEvent, bubble, card, cursor, guard, hotkey, onboarding, overlay, popup, settings, tray, win};
+use crate::{FaceCmd, FaceEvent, bubble, card, cursor, guard, hit, hotkey, onboarding, overlay, popup, settings, tray, win};
 
 /// Posted to the main window when a command is waiting in the channel.
 pub const WM_FACE_CMD: u32 = WM_APP + 1;
@@ -206,7 +206,10 @@ fn handle(cmd: FaceCmd) {
             cursor::on_log(&line);
             popup::log(&line);
         }
-        FaceCmd::Busy(on) => popup::set_busy(on),
+        FaceCmd::Busy(on) => {
+            hit::set_busy(on);
+            popup::set_busy(on);
+        }
         FaceCmd::CursorSkin(on) => {
             if on {
                 if !cursor::apply_skin() {

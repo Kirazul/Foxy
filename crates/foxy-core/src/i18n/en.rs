@@ -340,4 +340,10 @@ pub(crate) const T: &[(Msg, &str)] = &[
     (DemoStep3, "Checking it's all there"),
     (DemoDone, "**Done.** Your list is in Notepad: eggs, milk, bread. (That was a demo: add a model in Settings and I'll do it for real.)"),
     (SeeItWork, "See it work first"),
+    (RelaunchVoice, "I'm already here! Press {key}, say “{phrase}”, or click me."),
+    (RelaunchKey, "I'm already here! Press {key} or click me."),
+    (RelaunchClick, "I'm already here! Click me to talk."),
+    (OpenChat, "Open chat"),
+    (FoxTalk, "Talk"),
+    (FoxHideHour, "Hide for 1 hour"),
 ];
