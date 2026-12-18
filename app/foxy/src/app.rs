@@ -30,8 +30,6 @@ use foxy_face::{Face, FaceCmd, FaceEvent, Mic, Mode, ModelList, OllamaInfo, Sett
 use foxy_guard::Takeover;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
-use windows::core::{HSTRING, w};
 
 use crate::{config, models, relaunch};
 
@@ -252,9 +250,13 @@ impl AppHost {
     fn ask_now(&self, question: &str) -> Option<String> {
         let (tx, rx) = mpsc::channel();
         *self.shared.question.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
-        self.face.send(FaceCmd::Say(question.to_string()));
         self.face.send(FaceCmd::Log(format!("? {question}")));
-        self.face.send(FaceCmd::ShowPopup);
+        // Never pulled in front of the user's work: with the chat open the question is in it; closed, the bubble
+        // asks (a click on it opens the chat to answer), with the "ask" sound either way.
+        if !foxy_face::chat_open() {
+            self.face.send(FaceCmd::SayReachable(question.to_string()));
+        }
+        sound::play(Cue::Ask);
         let answer = rx.recv_timeout(APPROVAL_WAIT).ok();
         *self.shared.question.lock().unwrap_or_else(PoisonError::into_inner) = None;
         // No answer: the chat stays as it is (the user may have opened it to do something else).
@@ -285,10 +287,7 @@ fn yes_or_no(text: &str) -> Option<bool> {
 }
 
 fn message(text: &str) {
-    // SAFETY: plain modal message box with valid strings.
-    unsafe {
-        MessageBoxW(None, &HSTRING::from(text), w!("Foxy"), MB_OK | MB_ICONINFORMATION);
-    }
+    foxy_face::notice(text);
 }
 
 /// Run Foxy until the user quits. Returns the process exit code.

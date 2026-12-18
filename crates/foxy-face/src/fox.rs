@@ -22,17 +22,16 @@ use std::time::{Duration, Instant};
 use foxy_core::Rect;
 use foxy_core::i18n::{Msg, t};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DefWindowProcW, DestroyMenu, DestroyWindow, GetCursorPos, GetSystemMetrics,
-    HWND_TOPMOST, IDC_HAND, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_SEPARATOR, MF_STRING, PostMessageW,
-    SM_CXDRAG, SM_CYDRAG, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DefWindowProcW, DestroyWindow, GetSystemMetrics, HWND_TOPMOST, IDC_HAND, KillTimer, LoadCursorW, MA_NOACTIVATE,
+    SM_CXDRAG, SM_CYDRAG, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor, SetTimer,
+    SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::core::PCWSTR;
 
 use crate::assets::{self, Image};
 use crate::win::{self, Dib, Monitor};
@@ -355,30 +354,15 @@ fn rotate(px: &mut [u32], size: (i32, i32), sprite: &Image, pivot: (f32, f32), a
 
 fn menu(hwnd: HWND) {
     let busy = hit::busy();
-    // SAFETY: a short-lived menu owned here; TrackPopupMenu needs our window in front, and the WM_NULL after it
-    // is the documented fix for menus that do not close.
-    let cmd = unsafe {
-        let Ok(m) = CreatePopupMenu() else { return };
-        let items = [(CMD_TALK, t(Msg::FoxTalk)), (CMD_SETTINGS, t(Msg::TraySettings)), (CMD_HIDE, t(Msg::FoxHideHour))];
-        let wide: Vec<(usize, Vec<u16>)> = items.iter().map(|&(id, s)| (id, win::wide(s))).collect();
-        for (id, w) in &wide {
-            let _ = AppendMenuW(m, MF_STRING, *id, PCWSTR(w.as_ptr()));
-        }
-        let stop = win::wide(t(Msg::Stop));
-        if busy {
-            let _ = AppendMenuW(m, MF_STRING, CMD_STOP, PCWSTR(stop.as_ptr()));
-        }
-        let quit = win::wide(t(Msg::TrayQuit));
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING, CMD_QUIT, PCWSTR(quit.as_ptr()));
-        let mut p = POINT::default();
-        let _ = GetCursorPos(&mut p);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, hwnd, None);
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(m);
-        cmd.0 as usize
-    };
+    use crate::menu::Item;
+    let mut items = vec![Item::new(CMD_TALK, t(Msg::FoxTalk)), Item::new(CMD_SETTINGS, t(Msg::TraySettings)), Item::new(CMD_HIDE, t(Msg::FoxHideHour))];
+    if busy {
+        items.push(Item::new(CMD_STOP, t(Msg::Stop)));
+    }
+    items.push(Item::Separator);
+    items.push(Item::new(CMD_QUIT, t(Msg::TrayQuit)));
+    let at = win::cursor_pos();
+    let cmd = crate::menu::show(Some(hwnd), crate::menu::Place::At(POINT { x: at.0, y: at.1 }), items).unwrap_or(0);
     match cmd {
         CMD_TALK => ui::emit(FaceEvent::VoiceStart { hands_free: true }),
         CMD_SETTINGS => ui::emit(FaceEvent::OpenSettings),

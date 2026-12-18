@@ -3,18 +3,13 @@
 
 use std::cell::RefCell;
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos, HICON, MF_SEPARATOR, MF_STRING, PostMessageW,
-    SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CONTEXTMENU,
-    WM_NULL,
-};
-use windows::core::PCWSTR;
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, SM_CXSMICON, WM_CONTEXTMENU};
 
 use foxy_core::i18n::{Msg, t, tf};
 
@@ -157,28 +152,16 @@ pub fn callback(hwnd: HWND, lp: LPARAM) {
 
 fn menu(hwnd: HWND) {
     let hotkey = STATE.with(|s| s.borrow().as_ref().map(|t| t.hotkey.clone())).unwrap_or_default();
-    let open = if hotkey.is_empty() { t(Msg::TrayOpen).to_string() } else { format!("{}\t{hotkey}", t(Msg::TrayOpen)) };
-    // SAFETY: a short-lived menu owned here; TrackPopupMenu needs our window in the foreground, and the
-    // WM_NULL afterwards is the documented fix for menus that do not close.
-    let cmd = unsafe {
-        let Ok(m) = CreatePopupMenu() else { return };
-        let o = win::wide(&open);
-        let se = win::wide(t(Msg::TraySettings));
-        let st = win::wide(t(Msg::Stop));
-        let q = win::wide(t(Msg::TrayQuit));
-        let _ = AppendMenuW(m, MF_STRING, CMD_OPEN, PCWSTR(o.as_ptr()));
-        let _ = AppendMenuW(m, MF_STRING, CMD_SETTINGS, PCWSTR(se.as_ptr()));
-        let _ = AppendMenuW(m, MF_STRING, CMD_STOP, PCWSTR(st.as_ptr()));
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(m, MF_STRING, CMD_QUIT, PCWSTR(q.as_ptr()));
-        let mut p = POINT::default();
-        let _ = GetCursorPos(&mut p);
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, p.x, p.y, None, hwnd, None);
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(m);
-        cmd.0 as usize
-    };
+    use crate::menu::Item;
+    let items = vec![
+        Item::new(CMD_OPEN, t(Msg::TrayOpen)).hint(&hotkey),
+        Item::new(CMD_SETTINGS, t(Msg::TraySettings)),
+        Item::new(CMD_STOP, t(Msg::Stop)).enabled(crate::hit::busy()),
+        Item::Separator,
+        Item::new(CMD_QUIT, t(Msg::TrayQuit)),
+    ];
+    let at = win::cursor_pos();
+    let cmd = crate::menu::show(Some(hwnd), crate::menu::Place::At(POINT { x: at.0, y: at.1 }), items).unwrap_or(0);
     match cmd {
         CMD_OPEN => popup::show(false),
         CMD_SETTINGS => ui::emit(FaceEvent::OpenSettings),

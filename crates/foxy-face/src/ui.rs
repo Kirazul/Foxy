@@ -177,7 +177,10 @@ fn drain() {
 fn handle(cmd: FaceCmd) {
     match cmd {
         FaceCmd::Enter { target } => overlay::enter(target),
-        FaceCmd::Target(r) => overlay::target(r),
+        FaceCmd::Target(r) => {
+            overlay::target(r);
+            popup::set_target(r);
+        }
         FaceCmd::Pose(p) => {
             overlay::pose(p);
             popup::set_pose(p);

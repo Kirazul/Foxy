@@ -8,6 +8,8 @@
 //! cargo run --release -p foxy-face --example anim_bench -- dcomp warp   # the same on the software rasterizer
 //! cargo run --release -p foxy-face --example anim_bench -- edges   # every edge, glides and pose changes
 //! cargo run --release -p foxy-face --example anim_bench -- clock   # how evenly each frame clock ticks
+//! cargo run --release -p foxy-face --example anim_bench -- chat    # chat and quick bar: open latency, status
+//!     latency, 1,000 messages (memory, scroll), resizing, GDI/USER handles over 100 open/close cycles
 //! ```
 
 use std::time::{Duration, Instant};
@@ -36,6 +38,7 @@ fn main() -> anyhow::Result<()> {
         Some("dcomp") => dcomp::run(ghz),
         Some("clock") => clocks(),
         Some("edges") => edges(ghz),
+        Some("chat") => chat(ghz),
         _ => gdi(ghz),
     }
 }
@@ -93,7 +96,7 @@ fn spread(mut ms: Vec<f64>) -> String {
 fn report(name: &str, wall: Duration, cyc: u64, ghz: f64, frames: &[perf::Frame]) {
     let cpu_ms = cyc as f64 / ghz / 1e6;
     println!("  {name:<6} cpu {cpu_ms:6.1} ms over {:.2} s ({:4.2}% of one core)", wall.as_secs_f64(), cpu_ms / wall.as_secs_f64() / 10.0);
-    for surface in ["lane", "bubble"] {
+    for surface in ["lane", "bubble", "chat", "bar", "menu"] {
         let f: Vec<_> = frames.iter().filter(|f| f.surface == surface).collect();
         if f.is_empty() {
             continue;
@@ -215,6 +218,157 @@ fn clocks() -> anyhow::Result<()> {
         }),
         None => println!("  DCompositionWaitForCompositorClock is not available on this Windows"),
     }
+    Ok(())
+}
+
+/// GDI and USER objects this process holds.
+fn handles() -> (u32, u32) {
+    use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetGuiResources};
+    // SAFETY: plain queries on our own process.
+    unsafe { (GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS), GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS)) }
+}
+
+fn private_mb() -> f64 {
+    use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX;
+    let mut m = PROCESS_MEMORY_COUNTERS_EX { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+    // SAFETY: a properly sized struct passed as the base type.
+    let _ = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), (&mut m as *mut PROCESS_MEMORY_COUNTERS_EX).cast(), m.cb) };
+    m.PrivateUsage as f64 / 1_048_576.0
+}
+
+/// This process's chat window.
+fn chat_window() -> Option<HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
+    let cls: Vec<u16> = "FoxyFacePopup\0".encode_utf16().collect();
+    let mut after = None;
+    // SAFETY: a class-name search over top-level windows; only our own process's window is taken.
+    unsafe {
+        while let Ok(h) = FindWindowExW(None, after, windows::core::PCWSTR(cls.as_ptr()), None) {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid == std::process::id() {
+                return Some(h);
+            }
+            after = Some(h);
+        }
+    }
+    None
+}
+
+/// The chat and the quick bar (a test copy of the state, no history): how fast they open, how fast a new status
+/// is painted, a 1,000-message conversation (memory, scrolling), resizing, and whether handles stay flat.
+fn chat(ghz: f64) -> anyhow::Result<()> {
+    use foxy_core::TaskStatus;
+    use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, PostMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, WM_MOUSEWHEEL};
+    // SAFETY: set before any other thread starts; process environment only.
+    unsafe {
+        std::env::set_var("FOXY_INSTANCE", "bench");
+        std::env::set_var("FOXY_CHAT_HISTORY", "off");
+    }
+    // Driven from a shell: never the Alt tap that unlocks the foreground (it would reach the user's window).
+    foxy_face::no_input_injection();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let face = Face::start(tx)?;
+    std::thread::sleep(Duration::from_millis(1500));
+    perf::record(true);
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    // Open latency: from the command to the first painted frame.
+    for (name, open, surface) in [("quick bar", (|| FaceCmd::ShowPopup) as fn() -> FaceCmd, "bar"), ("chat", (|| FaceCmd::ShowChat) as fn() -> FaceCmd, "chat")] {
+        let mut lat = Vec::new();
+        for _ in 0..6 {
+            let _ = perf::take();
+            let t0 = Instant::now();
+            face.send(open());
+            std::thread::sleep(Duration::from_millis(400));
+            if let Some(f) = perf::take().iter().find(|f| f.surface == surface) {
+                lat.push(ms(f.at - t0));
+            }
+            face.send(FaceCmd::HidePopup);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        println!("  open {name:<9} to first frame: {}", spread(lat));
+    }
+    let (g0, u0) = handles();
+    face.send(FaceCmd::ShowChat);
+    std::thread::sleep(Duration::from_millis(500));
+    face.send(FaceCmd::Busy(true));
+    // Status latency: from the event to the paint that shows it.
+    let _ = perf::take();
+    let (c0, t0) = (cycles(), Instant::now());
+    for i in 0..40u32 {
+        let st = match i % 4 {
+            0 => TaskStatus::Thinking { step: i },
+            1 => TaskStatus::Reasoning { step: i, thought: format!("Comparing the two buttons, step {i}") },
+            2 => TaskStatus::Writing { step: i },
+            _ => TaskStatus::Acting { what: format!("Clicking \u{201c}Button {i}\u{201d}") },
+        };
+        face.send(FaceCmd::TaskStatus(st));
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let frames = perf::take();
+    let lat: Vec<f64> = frames.iter().filter(|f| f.surface == "status").map(|f| ms(f.draw)).collect();
+    println!("  status event to painted: {} ({} of 40 painted)", spread(lat.clone()), lat.len());
+    report("status", t0.elapsed(), cycles() - c0, ghz, &frames);
+    face.send(FaceCmd::Busy(false));
+    // A long conversation.
+    let (ws0, pv0) = (working_set_mb(), private_mb());
+    for i in 0..500 {
+        face.send(FaceCmd::Log(format!("you: question number {i}, could you open Paint and draw a cat?")));
+        face.send(FaceCmd::Log(format!("\u{2713} Done: **Paint** is open and the cat is drawn (step {i}). See `Pictures\\cat-{i}.png`.")));
+    }
+    std::thread::sleep(Duration::from_millis(2500));
+    println!("  1,000 messages: working set {ws0:.1} -> {:.1} MB, private {pv0:.1} -> {:.1} MB", working_set_mb(), private_mb());
+    if let Some(h) = chat_window() {
+        let mut r = RECT::default();
+        // SAFETY: our own window.
+        let _ = unsafe { GetWindowRect(h, &mut r) };
+        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let _ = perf::take();
+        let (c0, t0) = (cycles(), Instant::now());
+        for i in 0..90 {
+            let delta: i32 = if i < 60 { 120 } else { -120 };
+            // SAFETY: a wheel message posted to our own window, at its centre.
+            unsafe {
+                let _ = PostMessageW(Some(h), WM_MOUSEWHEEL, WPARAM((delta as u16 as usize) << 16), LPARAM(((cy as u16 as isize) << 16) | (cx as u16 as isize)));
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        report("scroll", t0.elapsed(), cycles() - c0, ghz, &perf::take());
+        let (w, hh) = (r.right - r.left, r.bottom - r.top);
+        let _ = perf::take();
+        let (c0, t0) = (cycles(), Instant::now());
+        for i in 0..60 {
+            let k = (i as f64 / 59.0 * std::f64::consts::PI * 2.0).sin();
+            // SAFETY: our own window, resized like a drag on its corner would.
+            unsafe {
+                let _ = SetWindowPos(h, None, 0, 0, w + (k * 160.0) as i32, hh + (k * 120.0) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        report("resize", t0.elapsed(), cycles() - c0, ghz, &perf::take());
+        // SAFETY: as above.
+        unsafe {
+            let _ = SetWindowPos(h, None, 0, 0, w, hh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    face.send(FaceCmd::HidePopup);
+    std::thread::sleep(Duration::from_millis(300));
+    let (g1, u1) = handles();
+    for i in 0..100 {
+        face.send(if i % 2 == 0 { FaceCmd::ShowChat } else { FaceCmd::ShowPopup });
+        std::thread::sleep(Duration::from_millis(60));
+        face.send(FaceCmd::HidePopup);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let (g2, u2) = handles();
+    println!("  handles GDI/USER: start {g0}/{u0}, before the cycles {g1}/{u1}, after 100 open/close {g2}/{u2}");
+    perf::record(false);
+    face.send(FaceCmd::Quit);
+    face.join();
     Ok(())
 }
 

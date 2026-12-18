@@ -139,6 +139,27 @@ impl Drop for Select {
     }
 }
 
+/// Drawing on `dc` is limited to a rect until this is dropped.
+pub struct Clip(HDC, i32);
+
+impl Clip {
+    pub fn new(dc: HDC, r: windows::Win32::Foundation::RECT) -> Clip {
+        // SAFETY: plain GDI state calls on a live DC; restored on drop.
+        unsafe {
+            let saved = windows::Win32::Graphics::Gdi::SaveDC(dc);
+            let _ = windows::Win32::Graphics::Gdi::IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
+            Clip(dc, saved)
+        }
+    }
+}
+
+impl Drop for Clip {
+    fn drop(&mut self) {
+        // SAFETY: restores the state saved in `new`.
+        let _ = unsafe { windows::Win32::Graphics::Gdi::RestoreDC(self.0, self.1) };
+    }
+}
+
 /// Width of `s` in the DC's current font.
 pub fn width(dc: HDC, s: &str) -> i32 {
     let w = utf16(s);

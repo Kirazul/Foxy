@@ -25,30 +25,29 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DeleteObject, EndPaint, GetDC,
-    HBRUSH, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SetBkColor, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    BeginPaint, BitBlt, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_RIGHT, DeleteObject, EndPaint,
+    GetDC, HBRUSH, InvalidateRect, PAINTSTRUCT, ReleaseDC, SRCCOPY, ScreenToClient, SetBkColor, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_GETSEL, EM_LIMITTEXT, EM_LINEFROMCHAR, EM_LINESCROLL, EM_REPLACESEL,
     EM_SETCUEBANNER, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
+    GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOVSCROLL, ES_MULTILINE, GWLP_WNDPROC, GetClientRect, GetCursorPos,
-    GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HMENU, HTCAPTION, HTCLIENT, HWND_TOPMOST,
-    IDC_ARROW, IDC_HAND, IDC_IBEAM, KillTimer, LoadCursorW, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
-    SM_CXDOUBLECLK, SM_CYDOUBLECLK, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetCursor,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE,
+    ES_AUTOVSCROLL, ES_MULTILINE, GWLP_WNDPROC, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, HMENU, HTCAPTION, HTCLIENT, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM,
+    KillTimer, LoadCursorW, PostMessageW, SM_CXDOUBLECLK, SM_CYDOUBLECLK, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
-    WM_GETMINMAXINFO, WM_NULL, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDPROC, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    WM_GETMINMAXINFO, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDPROC,
+    WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
 
@@ -216,6 +215,57 @@ fn header_status(a: Activity, until: &str, steps: u32, step: &str, live: Option<
     }
 }
 
+/// The header's status line as painted, and the change in progress.
+#[derive(Default)]
+struct StatusLine {
+    now: Option<String>,
+    prev: Option<String>,
+    kind: &'static str,
+    changed: Option<Instant>,
+    slide: bool,
+}
+
+impl StatusLine {
+    /// Show `line` (of a phase of `kind`); a change starts the transition.
+    fn set(&mut self, line: Option<String>, kind: &'static str) {
+        if line == self.now {
+            return;
+        }
+        // The model's thoughts follow each other: they crossfade in place; anything else slides.
+        self.slide = !(kind == "reasoning" && self.kind == "reasoning" && self.now.is_some() && line.is_some());
+        self.prev = std::mem::replace(&mut self.now, line);
+        self.kind = kind;
+        self.changed = Some(Instant::now());
+    }
+}
+
+trait Since {
+    fn elapsed(&self) -> Duration;
+}
+
+impl Since for Option<Instant> {
+    /// Long ago when never.
+    fn elapsed(&self) -> Duration {
+        self.map_or(Duration::from_secs(3600), |t| t.elapsed())
+    }
+}
+
+/// Model phases: sent and waiting, thinking, writing the next step.
+fn model_phase(kind: &str) -> bool {
+    matches!(kind, "thinking" | "reasoning" | "writing")
+}
+
+/// Pure: the elapsed time next to a model phase that has lasted `secs`, from 3 s on ("· 7 s").
+fn elapsed_note(kind: &str, secs: u64) -> Option<String> {
+    (model_phase(kind) && secs >= 3).then(|| format!("· {}", i18n::tf(Msg::ElapsedSecs, &[("n", &secs)])))
+}
+
+/// Pure: past 15 s of waiting on the service or of writing, the line says so gently ("Still working on it…"); the
+/// model's own thoughts are always shown as they are, and only the watchdog ever says "stalled".
+fn gentle_line(kind: &str, secs: u64, line: String) -> String {
+    if matches!(kind, "thinking" | "writing") && secs >= 15 { t(Msg::StatusStillWorking).to_string() } else { line }
+}
+
 /// Pure: what the task's phase says about the state fox: (thinking, waiting for you, the line to show). None
 /// when there is no phase yet (the pose decides then).
 fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<String>)> {
@@ -229,6 +279,11 @@ fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<S
         S::WaitingForYou { .. } => (false, true, None),
         S::Finished { .. } => return None,
     })
+}
+
+/// Pure: the window rect `w` covers part of the target `t`.
+fn covers(w: RECT, t: foxy_core::Rect) -> bool {
+    w.left < t.x + t.w && t.x < w.right && w.top < t.y + t.h && t.y < w.bottom
 }
 
 /// Pure: should the chat step aside for Foxy's pointer? Only while he works and his pointer is actually over it
@@ -248,8 +303,8 @@ fn card_size(saved: Option<(i32, i32)>, dpi: u32, work: (i32, i32)) -> (i32, i32
 /// Pure: which resize edge a client point is on (a `HT*` code), or None. `b`: the border's width in pixels.
 fn resize_edge(x: i32, y: i32, w: i32, h: i32, b: i32) -> Option<u32> {
     use windows::Win32::UI::WindowsAndMessaging::{
-        HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    };
+    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+};
     let corner = b * 2;
     let (l, r, t, btm) = (x < b, x >= w - b, y < b, y >= h - b);
     let (lc, rc, tc, bc) = (x < corner, x >= w - corner, y < corner, y >= h - corner);
@@ -389,6 +444,15 @@ struct Popup {
     paused: bool,
     /// The running task's newest phase (Thinking, Looking, Acting, …), cleared when it ends.
     task_status: Option<foxy_core::TaskStatus>,
+    /// What Foxy is about to act on (screen pixels), while a task runs: the chat never covers it.
+    target: Option<foxy_core::Rect>,
+    /// The kind of the task's phase and when it began (the elapsed time of a long model call).
+    phase_since: (&'static str, Instant),
+    /// The header's status line as painted, the one before it, when it changed and whether it slides (a new kind
+    /// of phase) or only fades (the model's next line of thought).
+    line: StatusLine,
+    /// When the newest status arrived, until it is painted (the status latency measure).
+    status_at: Option<Instant>,
     /// How the last task ended, and when.
     outcome: Option<(bool, Instant)>,
     /// Steps of the running task, and the latest one's words.
@@ -413,6 +477,8 @@ thread_local! {
     static EDIT_COLORS: Cell<(u32, u32, isize)> = const { Cell::new((0xFAF9F5, 0x30302E, 0)) };
     static EDIT_PROC: Cell<isize> = const { Cell::new(0) };
     static CUE_MANUAL: Cell<bool> = const { Cell::new(false) };
+    /// While Foxy works, the empty input says what he is doing in full (the header has room for a few words).
+    static LIVE_CUE: RefCell<String> = const { RefCell::new(String::new()) };
     /// The cue's font and colour, readable while the state is borrowed (the EDIT paints at any time).
     static CUE_STYLE: Cell<(isize, u32)> = const { Cell::new((0, 0x8F8D86)) };
     /// Suggestion chip rects from the last paint (painting borrows the popup immutably).
@@ -524,6 +590,10 @@ pub fn init() -> anyhow::Result<()> {
             pose: foxy_core::Pose::Peek,
             paused: false,
             task_status: None,
+            target: None,
+            phase_since: ("", Instant::now()),
+            line: StatusLine::default(),
+            status_at: None,
             outcome: None,
             steps: 0,
             step_text: String::new(),
@@ -1015,8 +1085,19 @@ pub fn log(line: &str) {
     });
 }
 
+/// Foxy is about to act on `r`: if the chat covers it, it steps aside until he works elsewhere or the task ends.
+pub fn set_target(r: foxy_core::Rect) {
+    with(|p| {
+        p.target = (r.w > 0 && r.h > 0).then_some(r);
+        p.update_click_through();
+    });
+}
+
 pub fn set_busy(on: bool) {
     with(|p| {
+        if !on {
+            p.target = None;
+        }
         if on && !p.busy {
             p.steps = 0;
             p.step_text.clear();
@@ -1050,6 +1131,11 @@ pub fn set_pose(pose: foxy_core::Pose) {
 /// The running task's phase changed: the state fox and its line follow it.
 pub fn set_task_status(status: foxy_core::TaskStatus) {
     with(|p| {
+        let now = Instant::now();
+        if status.kind() != p.phase_since.0 {
+            p.phase_since = (status.kind(), now);
+        }
+        p.status_at = Some(now);
         p.task_status = (!matches!(status, foxy_core::TaskStatus::Finished { .. })).then_some(status);
         if p.visible {
             p.invalidate_icon();
@@ -1567,7 +1653,7 @@ impl Popup {
         }
         let m = self.px(12.0);
         let inside = |(x, y): (i32, i32)| x >= rc.left - m && x < rc.right + m && y >= rc.top - m && y < rc.bottom + m;
-        foxy_core::ghost::frame().is_some_and(|f| inside((f.x, f.y)))
+        foxy_core::ghost::frame().is_some_and(|f| inside((f.x, f.y))) || self.target.is_some_and(|t| covers(rc, t))
     }
 
     /// While Foxy works, the chat steps aside when his pointer is over it, so his click lands on what is
@@ -2034,7 +2120,9 @@ impl Popup {
     // --- Painting ----------------------------------------------------------------------------------------------
 
     /// Paint the whole window. False when nothing could be drawn (the guard then asks again).
-    fn paint(&mut self, dc: windows::Win32::Graphics::Gdi::HDC) -> bool {
+    /// Paint the window; `dirty` is the area Windows asks for (the rest of the frame is not shown, so the
+    /// conversation is only drawn when it is in it: the state fox's frames redraw only the header).
+    fn paint(&mut self, dc: windows::Win32::Graphics::Gdi::HDC, dirty: RECT) -> bool {
         if self.card {
             self.ensure_layout();
         }
@@ -2153,13 +2241,65 @@ impl Popup {
             text::draw_line(dcm, fonts.semi.0, "Foxy", name, t.text, DT_LEFT);
             // A status line only when it says something; the fox itself shows the rest.
             let live = phase(self.task_status.as_ref().filter(|_| self.busy)).and_then(|(_, _, line)| line);
-            if let (Some(st), Some(status)) = (r.head_status, header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref())) {
+            let (kind, since) = self.phase_since;
+            let secs = if self.busy && self.task_status.is_some() { since.elapsed().as_secs() } else { 0 };
+            let full = header_status(a, i18n::t(self.until), self.steps, &self.step_text, live.as_deref()).map(|l| gentle_line(kind, secs, l));
+            // The model's thoughts change every moment: the header just says it thinks (with the time), and the
+            // empty input below shows the thought itself, across the whole width.
+            let short = full.as_ref().map(|l| if kind == "reasoning" && self.busy { i18n::t(Msg::StatusThinking).to_string() } else { l.clone() });
+            self.line.set(short, kind);
+            let cue = if self.busy && a != Activity::Waiting { full.unwrap_or_default() } else { String::new() };
+            if LIVE_CUE.with(|c| *c.borrow() != cue) {
+                LIVE_CUE.with(|c| *c.borrow_mut() = cue);
+                if CUE_MANUAL.with(Cell::get) {
+                    // SAFETY: repaint our own input (it draws the cue).
+                    unsafe {
+                        let _ = InvalidateRect(Some(self.edit), None, true);
+                    }
+                }
+            }
+            if let Some(st) = r.head_status {
                 let color = match a {
                     Activity::Listening | Activity::Waiting if t.dark => ACCENT,
                     Activity::Listening | Activity::Waiting => ACCENT_PRESSED,
                     _ => t.secondary,
                 };
-                text::draw_line(dcm, fonts.label.0, &status, st, color, DT_LEFT | DT_END_ELLIPSIS);
+                // The new line slides up into place as the old one leaves (a new phase), or they crossfade (the
+                // model's next thought), over 180 ms; the bar behind is the header's surface.
+                let k = (self.line.changed.elapsed().as_secs_f64() / 0.18).min(1.0);
+                let e = crate::anim::EASE_OUT.ease(k) as f32;
+                let rise = if self.line.slide { p(7.0) } else { 0.0 };
+                let bg = t.surface;
+                let lh = st.bottom - st.top;
+                let shift = |r: RECT, dy: f32| RECT { top: r.top + dy as i32, bottom: r.top + dy as i32 + lh, ..r };
+                let _clip = text::Clip::new(dcm, st);
+                if k < 1.0
+                    && let Some(old) = &self.line.prev
+                {
+                    text::draw_line(dcm, fonts.label.0, old, shift(st, -rise * e), theme::mix(color, bg, e), DT_LEFT | DT_END_ELLIPSIS);
+                }
+                if let Some(cur) = &self.line.now {
+                    let note = elapsed_note(kind, secs);
+                    let note_w = note.as_deref().map_or(0, |n| {
+                        let _s = text::Select::font(dcm, fonts.label.0);
+                        text::width(dcm, n) + p(6.0) as i32
+                    });
+                    let line_w = {
+                        let _s = text::Select::font(dcm, fonts.label.0);
+                        text::width(dcm, cur)
+                    };
+                    let at = shift(st, rise * (1.0 - e));
+                    let fg = theme::mix(bg, color, e);
+                    let text_rc = RECT { right: (st.right - note_w).max(st.left), ..at };
+                    text::draw_line(dcm, fonts.label.0, cur, text_rc, fg, DT_LEFT | DT_END_ELLIPSIS);
+                    if let Some(n) = note {
+                        let x = (st.left + line_w + p(6.0) as i32).min(text_rc.right + p(6.0) as i32);
+                        text::draw_line(dcm, fonts.label.0, &n, RECT { left: x, ..at }, theme::mix(bg, t.muted, e), DT_LEFT);
+                    }
+                }
+                if let Some(at) = self.status_at.take() {
+                    crate::perf::frame("status", at);
+                }
             }
             if let Some(m) = r.mode {
                 let label = RECT { left: m.left + p(12.0) as i32, top: m.top, right: m.right - p(26.0) as i32, bottom: m.bottom };
@@ -2176,7 +2316,12 @@ impl Popup {
                 }
             }
         }
-        if let Some(lr) = r.log {
+        if let Some(lr) = r.log
+            && lr.left < dirty.right
+            && dirty.left < lr.right
+            && lr.top < dirty.bottom
+            && dirty.top < lr.bottom
+        {
             self.paint_log(&mut dib, lr);
         }
         // The fox's tooltip: what he is doing, in words.
@@ -2654,8 +2799,7 @@ fn new_chat() {
 
 /// The mode menu under the header's switch.
 fn mode_menu() {
-    use windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
-    let Some((hwnd, rc, current)) = with(|p| (p.hwnd, p.rects.mode, p.mode)) else { return };
+        let Some((hwnd, rc, current)) = with(|p| (p.hwnd, p.rects.mode, p.mode)) else { return };
     let Some(rc) = rc else { return };
     let items = [
         (crate::Mode::AskFirst, Msg::ModeAsk, Msg::ModeAskWhy),
@@ -2663,20 +2807,15 @@ fn mode_menu() {
         (crate::Mode::Drive, Msg::ModeDrive, Msg::ModeDriveWhy),
         (crate::Mode::Guide, Msg::ModeGuide, Msg::ModeGuideWhy),
     ];
-    // SAFETY: a menu we create, show and destroy here; strings outlive the calls.
-    let chosen = unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        for (i, (m, name, why)) in items.iter().enumerate() {
-            let label = win::wide(&format!("{}\t{}", t(*name), t(*why)));
-            let flags = if *m == current { MF_STRING | MF_CHECKED } else { MF_STRING };
-            let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(label.as_ptr()));
-        }
-        let mut pt = POINT { x: rc.left, y: rc.bottom };
-        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut pt);
-        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), hwnd, None).0 as usize;
-        let _ = DestroyMenu(menu);
-        cmd
-    };
+    let entries = items.iter().enumerate().map(|(i, (m, name, why))| crate::menu::Item::new(i + 1, t(*name)).detail(t(*why)).checked(*m == current)).collect();
+    let (mut a, mut b) = (POINT { x: rc.left, y: rc.top }, POINT { x: rc.right, y: rc.bottom });
+    // SAFETY: plain coordinate conversions for our own window.
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut a);
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut b);
+    }
+    let under = RECT { left: a.x, top: a.y, right: b.x, bottom: b.y };
+    let chosen = crate::menu::show(Some(hwnd), crate::menu::Place::Below(under), entries).unwrap_or(0);
     if let Some((m, _, _)) = chosen.checked_sub(1).and_then(|i| items.get(i)) {
         set_mode(*m);
         ui::emit(FaceEvent::SetMode(*m));
@@ -2874,7 +3013,9 @@ fn draw_cue(edit: HWND) {
         rc.bottom = rc.top + lh;
         let dc = GetDC(Some(edit));
         SetBkMode(dc, TRANSPARENT);
-        text::draw_line(dc, windows::Win32::Graphics::Gdi::HFONT(font as *mut _), t(Msg::ChatCue), rc, muted, DT_LEFT);
+        let live = LIVE_CUE.with(|c| c.borrow().clone());
+        let cue = if live.is_empty() { t(Msg::ChatCue) } else { live.as_str() };
+        text::draw_line(dc, windows::Win32::Graphics::Gdi::HFONT(font as *mut _), cue, rc, muted, DT_LEFT | DT_END_ELLIPSIS);
         ReleaseDC(Some(edit), dc);
     }
 }
@@ -2894,27 +3035,18 @@ fn context_menu(x: i32, y: i32) {
     const C_MESSAGE: usize = 2;
     const C_ALL: usize = 3;
     const C_LINK: usize = 4;
-    // SAFETY: a short-lived menu owned here; WM_NULL afterwards is the documented fix for menus that linger.
-    let cmd = unsafe {
-        let Ok(m) = CreatePopupMenu() else { return };
-        let item = |id: usize, s: &str, on: bool| {
-            let w = win::wide(s);
-            let _ = AppendMenuW(m, if on { MF_STRING } else { MF_STRING | MF_GRAYED }, id, PCWSTR(w.as_ptr()));
-        };
-        item(C_COPY, t(Msg::Copy), has_sel);
-        item(C_MESSAGE, t(Msg::CopyMessage), target.is_some());
-        if link.is_some() {
-            item(C_LINK, t(Msg::CopyLink), true);
-        }
-        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
-        item(C_ALL, t(Msg::CopyAll), any);
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
-        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        let _ = DestroyMenu(m);
-        cmd.0 as usize
-    };
+    use crate::menu::Item;
+    let mut entries = vec![
+        Item::new(C_COPY, t(Msg::Copy)).hint("Ctrl+C").enabled(has_sel),
+        Item::new(C_MESSAGE, t(Msg::CopyMessage)).enabled(target.is_some()),
+    ];
+    if link.is_some() {
+        entries.push(Item::new(C_LINK, t(Msg::CopyLink)));
+    }
+    entries.push(Item::Separator);
+    entries.push(Item::new(C_ALL, t(Msg::CopyAll)).enabled(any));
+    let at = win::cursor_pos();
+    let cmd = crate::menu::show(Some(hwnd), crate::menu::Place::At(POINT { x: at.0, y: at.1 }), entries).unwrap_or(0);
     let text = with(|p| match cmd {
         C_COPY => p.selected_text(),
         C_MESSAGE => target.and_then(|id| p.log.message(id)).map(|s| p.log.copy_text(s)).unwrap_or_default(),
@@ -2943,8 +3075,11 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let mut ps = PAINTSTRUCT::default();
             // SAFETY: standard paint cycle on our own window.
             let dc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let started = Instant::now();
             let done = with(|p| {
-                let ok = p.paint(dc);
+                let ok = p.paint(dc, ps.rcPaint);
+                // The frame's full area: a chat open shows as one large frame.
+                crate::perf::frame(if p.card { "chat" } else { "bar" }, started);
                 p.chips = CHIPS.with(|c| c.borrow().clone());
                 ok
             })
@@ -2985,6 +3120,10 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_ACTIVATE => {
             if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                if crate::menu::is_menu(HWND(lp.0 as *mut _)) {
+                    // Our own menu (the mode switch, right-click) took the keyboard for a moment.
+                    return LRESULT(0);
+                }
                 // The quick bar closes when the user clicks elsewhere; the full chat stays until closed. (If the
                 // state is busy now, the watchdog closes it a moment later.)
                 let keep = with(|p| p.mic != Mic::Off || p.card).unwrap_or(true);
@@ -3357,6 +3496,35 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chat_never_covers_what_foxy_works_on() {
+        let chat = RECT { left: 100, top: 100, right: 500, bottom: 700 };
+        assert!(covers(chat, foxy_core::Rect::new(450, 650, 120, 30)), "a corner under it");
+        assert!(!covers(chat, foxy_core::Rect::new(500, 100, 50, 50)), "just beside it");
+        assert!(!covers(chat, foxy_core::Rect::new(10, 10, 90, 90)));
+    }
+
+    #[test]
+    fn long_model_calls_show_their_time_and_never_look_stuck() {
+        assert_eq!(elapsed_note("thinking", 2), None, "nothing before 3 s");
+        assert_eq!(elapsed_note("reasoning", 7).as_deref(), Some("· 7 s"));
+        assert_eq!(elapsed_note("acting", 30), None, "only model phases count time");
+        assert_eq!(gentle_line("thinking", 14, "Asking the AI…".into()), "Asking the AI…");
+        assert_eq!(gentle_line("thinking", 16, "Asking the AI…".into()), t(Msg::StatusStillWorking));
+        assert_eq!(gentle_line("reasoning", 40, "Thinking: compare".into()), "Thinking: compare", "thoughts stay");
+        let mut l = StatusLine::default();
+        l.set(Some("Asking the AI…".into()), "thinking");
+        assert!(l.slide && l.prev.is_none());
+        l.set(Some("Thinking: a".into()), "reasoning");
+        assert!(l.slide, "a new phase slides");
+        l.set(Some("Thinking: b".into()), "reasoning");
+        assert!(!l.slide, "the next thought crossfades in place");
+        assert_eq!(l.prev.as_deref(), Some("Thinking: a"));
+        let at = l.changed;
+        l.set(Some("Thinking: b".into()), "reasoning");
+        assert_eq!(l.changed, at, "the same line is no change");
+    }
 
     #[test]
     fn offsets_round_trip() {

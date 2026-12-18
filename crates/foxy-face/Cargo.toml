@@ -38,8 +38,9 @@ windows = { version = "0.101.0", features = [
 ] }
 
 [dev-dependencies]
-# Only for examples/anim_bench.rs (CPU and memory counters); the library does not use these.
+# Only for the examples (CPU, thread and memory counters); the library does not use these.
 windows = { version = "0.101.0", features = [
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
     "Win32_System_WindowsProgramming",
 ] }

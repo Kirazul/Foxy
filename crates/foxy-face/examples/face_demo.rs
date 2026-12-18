@@ -73,6 +73,8 @@ fn main() -> anyhow::Result<()> {
     unsafe { std::env::set_var("FOXY_CHAT_HISTORY", "off") };
     // Its own saved window state, never the user's (HKCU\Software\Foxy\Test\demo).
     unsafe { std::env::set_var("FOXY_INSTANCE", "demo") };
+    // Driven from a shell: never the Alt tap that unlocks the foreground (it would reach the user's window).
+    foxy_face::no_input_injection();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("states") {
         return states(&args);
@@ -408,6 +410,15 @@ fn states(args: &[String]) -> anyhow::Result<()> {
     demo.face.send(FaceCmd::TaskStatus(foxy_core::TaskStatus::Retrying { seconds: 3 }));
     demo.wait(0.7);
     shot("04c-retrying", chat);
+    // The model's own phases: asking, its latest thought (with the time once it lasts), deciding.
+    demo.face.send(FaceCmd::TaskStatus(foxy_core::TaskStatus::Thinking { step: 3 }));
+    demo.wait(0.5);
+    shot("04d-asking", chat);
+    demo.face.send(FaceCmd::TaskStatus(foxy_core::TaskStatus::Reasoning { step: 3, thought: "The Save button is in the File menu, so I'll open that menu first".into() }));
+    demo.wait(0.5);
+    shot("04e-reasoning", chat);
+    demo.wait(3.0);
+    shot("04f-reasoning-time", chat);
     demo.face.send(FaceCmd::TaskStatus(foxy_core::TaskStatus::Acting { what: "Clicking \u{201c}Save\u{201d}".into() }));
     demo.step("waiting for the OK", FaceCmd::Approve { id: 7, text: "Save “sun.png” to Pictures?".into() });
     demo.wait(1.2);

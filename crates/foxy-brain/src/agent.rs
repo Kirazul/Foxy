@@ -314,7 +314,8 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
             if failed.is_some() {
                 break;
             }
-            pulse.set(phase_of(call));
+            let label = call.arguments["id"].as_u64().and_then(|id| run.scene.element(id as u32)).map(|e| e.name.clone()).unwrap_or_default();
+            pulse.set(phase_of(call, &label));
             if drive(host, &call.name) {
                 run.hands_out();
             }
@@ -596,7 +597,8 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "not needed: the last action's effect is already on screen (verified), so no wait" }));
                     continue;
                 }
-                pulse.set(phase_of(call));
+                let shown = call.arguments["id"].as_u64().and_then(|id| run.scene.element(id as u32)).map(|e| e.name.clone()).unwrap_or_default();
+                pulse.set(phase_of(call, &shown));
                 // Foxy's hands (cursor, overlay, take-over watch) come out only for tools that act on the PC.
                 if drive(host, &call.name) {
                     acted_since_check = true;
@@ -787,17 +789,42 @@ fn risky_tool(call: &ToolCall, label: &str) -> bool {
     }
 }
 
-/// The phase a tool call puts the task in, for the status line and the watchdog.
-fn phase_of(call: &ToolCall) -> TaskStatus {
-    match call.name.as_str() {
-        "wait" => TaskStatus::WaitingForApp { what: String::new() },
-        "launch_app" => TaskStatus::WaitingForApp { what: format!("opening {}", call.arguments["name"].as_str().unwrap_or("the app")) },
-        "ask_user" => TaskStatus::WaitingForYou { why: UserWait::Question },
-        "look" | "see_screen" | "read_text" => TaskStatus::Looking,
-        "knowledge" if call.arguments["web"].as_bool() == Some(true) => TaskStatus::Acting { what: "looking it up on the web".into() },
-        "knowledge" => TaskStatus::Acting { what: "looking it up".into() },
-        name => TaskStatus::Acting { what: name.replace('_', " ") },
-    }
+/// The phase a tool call puts the task in, for the status line and the watchdog. `label` is the name of the
+/// element the call acts on, when it names one ("Save"). The line is in the user's language and says exactly what
+/// is happening ("Clicking “Save”", "Typing into “Search”", "Waiting for “Done”").
+fn phase_of(call: &ToolCall, label: &str) -> TaskStatus {
+    let tt = |m: Msg| t(m).to_string();
+    let a = &call.arguments;
+    let arg = |k: &str| a[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| clip(s, 40));
+    let target = (!label.trim().is_empty()).then(|| clip(label.trim(), 40));
+    let on = |with: Msg, without: Msg| match &target {
+        Some(t) => tf(with, &[("target", t)]),
+        None => tt(without),
+    };
+    let what = match call.name.as_str() {
+        "wait" => return TaskStatus::WaitingForApp { what: arg("until_text").map_or_else(|| tt(Msg::DoWait), |x| tf(Msg::DoWaitFor, &[("text", &x)])) },
+        "launch_app" => return TaskStatus::WaitingForApp { what: tf(Msg::DoOpen, &[("app", &arg("name").unwrap_or_default())]) },
+        "ask_user" => return TaskStatus::WaitingForYou { why: UserWait::Question },
+        "look" | "see_screen" | "read_text" => return TaskStatus::Looking,
+        "click" => on(Msg::DoClick, Msg::DoClickPoint),
+        "type_text" => on(Msg::DoType, Msg::DoTypeHere),
+        "set_value" => on(Msg::DoSetValue, Msg::DoTypeHere),
+        "hover" => on(Msg::DoHover, Msg::DoWorking),
+        "press_keys" => tf(Msg::DoKeys, &[("keys", &arg("keys").unwrap_or_default())]),
+        "scroll" => tt(Msg::DoScroll),
+        "drag" => tt(Msg::DoDrag),
+        "draw" => tt(Msg::DoDraw),
+        "guide" => tt(Msg::DoGuide),
+        "clipboard" => tt(Msg::DoClipboard),
+        "window" | "snap" | "resize" | "move" | "restore" => tt(Msg::DoWindow),
+        "focus_window" => arg("title").map_or_else(|| tt(Msg::DoWindow), |x| tf(Msg::DoSwitch, &[("app", &x)])),
+        "settings" => tt(Msg::DoSettings),
+        "run_workflow" => tt(Msg::DoWorkflow),
+        "knowledge" if a["web"].as_bool() == Some(true) => tt(Msg::DoLookUpWeb),
+        "knowledge" => tt(Msg::DoLookUp),
+        _ => tt(Msg::DoWorking),
+    };
+    TaskStatus::Acting { what }
 }
 
 /// A model error that says the request is too long for its context window.
@@ -1834,6 +1861,22 @@ impl Run<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_status_line_says_exactly_what_is_happening() {
+        let c = |name: &str, args: Value| crate::llm::ToolCall { id: String::new(), name: name.into(), arguments: args };
+        let what = |s: TaskStatus| s.line();
+        assert_eq!(what(phase_of(&c("click", json!({"id": 3})), "Save")), "Clicking “Save”");
+        assert_eq!(what(phase_of(&c("click", json!({"x": 3, "y": 4})), "")), "Clicking");
+        assert_eq!(what(phase_of(&c("type_text", json!({"id": 5})), "Search")), "Typing into “Search”");
+        assert_eq!(what(phase_of(&c("press_keys", json!({"keys": "ctrl+s"})), "")), "Pressing ctrl+s");
+        assert_eq!(what(phase_of(&c("wait", json!({"until_text": "Done"})), "")), "Waiting for “Done”");
+        assert_eq!(what(phase_of(&c("launch_app", json!({"name": "Paint"})), "")), "Opening Paint");
+        assert_eq!(phase_of(&c("see_screen", json!({})), ""), TaskStatus::Looking);
+        let long = "x".repeat(80);
+        assert!(what(phase_of(&c("click", json!({"id": 1})), &long)).chars().count() < 60, "long names are cut");
+        assert_eq!(what(phase_of(&c("some_new_tool", json!({})), "")), "Working");
+    }
 
     #[test]
     fn spots_announcements_that_are_not_answers() {
