@@ -13,6 +13,7 @@ mod bench;
 mod config;
 mod console;
 mod doctor;
+mod env;
 mod knowledge;
 mod models;
 mod relaunch;
@@ -37,6 +38,8 @@ USAGE
   foxy learned [forget <n>|all]
                       what Foxy learned from experience (procedures only), and forgetting it
   foxy doctor          check this PC: model key and endpoint, voice, screen reading, OCR, microphone
+  foxy env [--why]     what Foxy knows about this PC (language, keyboard, browser, most used apps) and how it
+                       sees each open app (technology, strategy, table size, readiness)
   foxy --version
 
 SETTINGS (the Settings window saves these in your user environment; setx works too)
@@ -57,6 +60,10 @@ SETTINGS (the Settings window saves these in your user environment; setx works t
   FOXY_WEB_LOOKUP=0             never look things up on the web (on by default, only when local knowledge
                                 isn't sure; only general how-to words are sent)
   FOXY_LEARN=0                  don't learn from experience
+  FOXY_SEARCH_ENGINE            google (default), bing, duckduckgo, ecosia, brave, qwant, startpage…
+                                (also learned when you say e.g. \"always search with Bing\")
+  FOXY_AWARE=0                  ignore this PC's profile and the apps' technologies (to compare)
+  FOXY_BUS=0                    settle by polling instead of app events and screen changes (to compare)
 ";
 
 /// Lets go of the modifier keys and mouse buttons that are down (Foxy may have pressed them when it crashed).
@@ -155,6 +162,11 @@ fn main() {
             knowledge::learned(&args[1..])
         }
         Some("--read-setting") => knowledge::read_setting(args.get(1).map(String::as_str).unwrap_or_default()),
+        Some("--read-console") => env::read_console(args.get(1).map(String::as_str).unwrap_or_default()),
+        Some("env") => {
+            console::attach();
+            env::run()
+        }
         Some("doctor") => {
             console::attach();
             doctor::run()

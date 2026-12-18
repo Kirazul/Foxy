@@ -2,6 +2,7 @@
 
 mod agent;
 mod clocks;
+pub mod environment;
 pub mod instant;
 pub mod knowledge;
 pub mod learn;

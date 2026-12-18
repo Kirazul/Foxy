@@ -4,6 +4,7 @@
 //! pointer and leaves the user's mouse, keyboard and window in front alone whenever he can.
 
 mod act;
+mod aware;
 mod live;
 mod pulse;
 mod replay;
@@ -203,7 +204,7 @@ fn auto_shots_from_env() -> AutoShots {
 /// Tools that change something on the PC. In read-only mode (`FOXY_READ_ONLY=1`) they are refused.
 const ACTING_TOOLS: &[&str] = &[
     "click", "type_text", "press_keys", "scroll", "launch_app", "focus_window", "set_value", "drag", "draw", "hover", "clipboard", "window",
-    "run_workflow",
+    "run_workflow", "find_item",
     "navigate", "upload", "find_text",
 ];
 
@@ -218,6 +219,8 @@ fn read_only_from_env() -> bool {
 pub fn run_task(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, takeover: &Takeover) -> Outcome {
     let pulse = pulse::Pulse::new(host);
     let token = takeover.token();
+    // Hears app changes during the task only (see `aware`).
+    let _bus = aware::Bus::start();
     crate::learn::begin(goal, &host.earlier());
     let mut outcome = std::thread::scope(|s| {
         s.spawn(|| pulse.watch(&token));
@@ -422,11 +425,14 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     // A question that needs no PC is answered with little thinking.
     let light = sure(router::Route::Answer, 0.6) || sure(router::Route::Chat, 0.6);
     let mut tips_sent = HashSet::new();
+    let mut tech_sent = HashSet::new();
     let mut lessons_sent = std::collections::BTreeSet::new();
     // What Foxy knows for this request, most specific first: lessons from earlier tasks, a workflow that worked
     // before (a hint, checked against the screen), then the knowledge base and the user's own guides.
     let skills = crate::skills::Skills::open();
-    let known: Vec<String> = [crate::learn::for_task(goal), skills.as_ref().and_then(|s| s.lookup(goal, "", "")), knowledge::first_turn(goal)]
+    crate::environment::learn_from(goal);
+    let pc = crate::environment::summary(Duration::from_millis(300));
+    let known: Vec<String> = [pc, crate::learn::for_task(goal), skills.as_ref().and_then(|s| s.lookup(goal, "", "")), knowledge::first_turn(goal)]
         .into_iter()
         .flatten()
         .collect();
@@ -796,6 +802,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
             note = Some(BUDGET);
         }
         messages.extend(app_tips(&run.scene, &mut tips_sent));
+        messages.extend(run.tech_note(&mut tech_sent).into_iter().chain(run.busy_note()));
         messages.extend(crate::learn::for_app(&run.scene.process, goal, &mut lessons_sent).map(|l| json!({ "role": "user", "content": l })));
         messages.extend(run.atlas_note(&mut atlas_sent, goal));
         if let Some(found) = web_pending.take_if(|h| h.is_finished()).and_then(|h| h.join().ok().flatten()) {
@@ -1091,7 +1098,7 @@ fn app_tips(scene: &Scene, sent: &mut HashSet<&'static str>) -> Option<Value> {
 /// True when the element table says too little to work with (canvases, games, remote desktops).
 fn poor_scene(scene: &Scene) -> bool {
     let named = scene.elements.iter().filter(|e| !e.name.trim().is_empty()).count();
-    named < POOR_SCENE_NAMES || VISUAL_PROCESSES.contains(&scene.process.to_lowercase().as_str())
+    named < POOR_SCENE_NAMES || VISUAL_PROCESSES.contains(&scene.process.to_lowercase().as_str()) || aware::pixels_only()
 }
 
 /// Width and height of a PNG, from its header.
@@ -1330,11 +1337,13 @@ impl Run<'_> {
             self.scene = scene;
             self.scene.page_notes = foxy_web::user::page_notes(&self.scene);
             foxy_eyes::set_capture_window(w);
+            aware::looked(w);
             return Ok(());
         }
         self.scene = self.eyes.snapshot(&opts)?;
         self.scene.page_notes = foxy_web::user::page_notes(&self.scene);
         foxy_eyes::set_capture_window(self.eyes.window());
+        aware::looked(self.eyes.window());
         self.shared_looked();
         Ok(())
     }
@@ -1347,6 +1356,10 @@ impl Run<'_> {
             return self.look();
         }
         self.pulse.set(TaskStatus::Looking);
+        // Event-driven when the change bus runs (see `aware`); the polling below is the fallback.
+        if self.settle_events(before)? {
+            return Ok(());
+        }
         let start = Instant::now();
         // The grace for a slow app runs from the last action, so time spent checking it already counts.
         let acted = self.acted_at.take().unwrap_or(start);
@@ -1646,6 +1659,7 @@ impl Run<'_> {
                 Ok(format!("clicked {label}; {seen}"))
             }
             "type_text" => {
+                aware::sync_layout();
                 let raw = a["text"].as_str().ok_or_else(|| anyhow!("type_text needs text"))?;
                 let (body, submit, unescaped) = shared::split_submit(raw, a["submit"].as_bool() == Some(true));
                 let text = body.as_str();
@@ -1694,6 +1708,7 @@ impl Run<'_> {
             }
             "press_keys" => {
                 let keys = a["keys"].as_str().ok_or_else(|| anyhow!("press_keys needs keys"))?;
+                aware::sync_layout();
                 for combo in keys.split_whitespace() {
                     self.check(foxy_guard::classify_keys(combo, &self.scene), &format!("press {combo}"))?;
                 }
@@ -1748,6 +1763,9 @@ impl Run<'_> {
             }
             "launch_app" => {
                 let name = a["name"].as_str().ok_or_else(|| anyhow!("launch_app needs a name"))?;
+                // "browser", "mail": the app the user really uses for it.
+                let resolved = crate::environment::resolve_launch(name);
+                let name = resolved.as_deref().unwrap_or(name);
                 self.check(foxy_guard::classify_launch(name), &format!("open {name}"))?;
                 self.start_driving(Pose::Type, &format!("Opening {name}"));
                 let target = self.web.launch_target(name);
@@ -1804,6 +1822,10 @@ impl Run<'_> {
             "read_text" => {
                 self.host.pose(Pose::Curious);
                 self.host.say(t(Msg::ReadingWindow));
+                // A terminal gives its exact text (the console buffer), never OCR.
+                if let Some(text) = self.terminal_read() {
+                    return Ok(text);
+                }
                 // A web page or document gives its whole text at once (also what is scrolled away): far better
                 // than OCR of the visible pixels.
                 if let Some(doc) = page_document(&self.scene)
@@ -1829,6 +1851,9 @@ impl Run<'_> {
             "wait" => {
                 let secs = a["seconds"].as_f64().unwrap_or(2.0).clamp(0.1, 15.0);
                 self.host.pose(Pose::Shh);
+                if a["until_ready"].as_bool() == Some(true) {
+                    return self.wait_ready_tool(secs);
+                }
                 if let Some(gone) = a["until_gone"].as_str() {
                     return self.wait_until_gone(gone, secs);
                 }
@@ -1867,6 +1892,7 @@ impl Run<'_> {
                 }
             }
             "look" => Ok("the screen table follows".into()),
+            "find_item" => self.find_item_tool(a),
             "see_screen" => {
                 if !self.vision {
                     return Ok("this model can't read images; use read_text to read the window instead".into());

@@ -323,6 +323,8 @@ pub fn run() -> Result<i32> {
 
     let host = AppHost { face: face.clone(), shared: shared.clone(), takeover: takeover.clone(), overlay: AtomicBool::new(false) };
     std::thread::Builder::new().name("foxy-agent".into()).spawn(move || agent_worker(host, tasks_rx))?;
+    // Which apps the user spends time in (names and minutes only), for "my browser" and the first-turn profile.
+    foxy_brain::environment::start_usage_tracking();
     face.send(FaceCmd::VoiceEngine(voice_engine()));
 
     greet(&face, &shared);
