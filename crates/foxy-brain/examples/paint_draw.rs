@@ -2,8 +2,8 @@
 //! and a filled colour change. Saves a screenshot of the canvas after each run, then closes Paint without saving.
 //!
 //! cargo run -p foxy-brain --example paint_draw --release -- <folder for screenshots>
-//! cargo run -p foxy-brain --example paint_draw --release -- close     (closes unsaved "Untitled" Paint windows
-//!                                                                     without saving, e.g. after an agent run)
+//! cargo run -p foxy-brain --example paint_draw --release -- close [shot.png]
+//!     closes unsaved "Untitled" Paint windows without saving (after an agent run), with a screenshot first
 
 use std::time::{Duration, Instant};
 
@@ -97,8 +97,17 @@ fn main() -> Result<()> {
     let arg = std::env::args().nth(1).unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into());
     let mut eyes = Eyes::new()?;
     if arg == "close" {
+        let shot = std::env::args().nth(2);
         for w in list_windows().into_iter().filter(|w| w.process.eq_ignore_ascii_case("mspaint.exe")) {
             if w.title.starts_with("Sans titre") || w.title.starts_with("Untitled") {
+                if let Some(path) = &shot {
+                    let _ = foxy_hands::focus_window(w.hwnd);
+                    std::thread::sleep(Duration::from_millis(500));
+                    if let Ok((png, _)) = foxy_eyes::screenshot_png(Some(foxy_hands::window_rect(w.hwnd)?), 1600) {
+                        std::fs::write(path, png)?;
+                        println!("screenshot: {path}");
+                    }
+                }
                 println!("closing \"{}\": {:?}", w.title, close_without_saving(&mut eyes, w.hwnd).err());
             }
         }

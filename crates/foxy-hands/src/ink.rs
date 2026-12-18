@@ -107,6 +107,24 @@ pub const COLORS: &[(&str, (u8, u8, u8))] = &[
     ("lime", (181, 230, 29)),
     ("citron vert", (181, 230, 29)),
     ("sky blue", (153, 217, 234)),
+    // Paint's own palette names (English and French).
+    ("bleu indigo", (63, 72, 204)),
+    ("gray-50%", (127, 127, 127)),
+    ("gris 50 %", (127, 127, 127)),
+    ("gris 50%", (127, 127, 127)),
+    ("gray-25%", (195, 195, 195)),
+    ("gris 25 %", (195, 195, 195)),
+    ("gris 25%", (195, 195, 195)),
+    ("light gray", (195, 195, 195)),
+    ("gris clair", (195, 195, 195)),
+    ("light yellow", (239, 228, 176)),
+    ("jaune clair", (239, 228, 176)),
+    ("light turquoise", (153, 217, 234)),
+    ("turquoise clair", (153, 217, 234)),
+    ("blue-gray", (112, 146, 190)),
+    ("bleu-gris", (112, 146, 190)),
+    ("lavender", (200, 191, 231)),
+    ("lavande", (200, 191, 231)),
 ];
 
 /// "#ff8800", "#f80", "ff8800" or a name from [`COLORS`].

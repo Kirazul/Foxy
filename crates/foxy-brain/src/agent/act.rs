@@ -727,6 +727,9 @@ impl Run<'_> {
             }
             _ => "unverified: couldn't capture the canvas to compare".into(),
         };
+        // Fills switch to the bucket and back: say each pen setting once.
+        let mut seen = std::collections::HashSet::new();
+        play.notes.retain(|n| seen.insert(n.clone()));
         let notes = if play.notes.is_empty() { String::new() } else { format!(" [{}]", play.notes.join("; ")) };
         Ok(format!(
             "drew {} strokes{} on the canvas at {},{} {}x{} in {:.1} s with the real mouse{notes}; {check}",
@@ -911,8 +914,15 @@ mod tests {
         assert!(find_tool(&scene, "spray").is_none());
         assert_eq!(find_colour(&scene, (255, 0, 0)).unwrap().0.id, 5);
         assert_eq!(find_colour(&scene, (250, 220, 10)).unwrap().0.id, 6, "closest palette colour");
+        let mut paint = scene.clone();
+        paint.push(el(9, "listitem", "Violet"));
+        assert_eq!(find_colour(&paint, ink_blue()).unwrap().0.id, 7, "blue is Paint's \"Bleu indigo\", not the nearby violet");
         let english = vec![el(1, "listitem", "Red"), el(2, "listitem", "Black")];
         assert_eq!(find_colour(&english, (0, 0, 0)).unwrap().0.id, 2);
+    }
+
+    fn ink_blue() -> (u8, u8, u8) {
+        foxy_hands::ink::parse_color("blue").unwrap()
     }
 
     #[test]
