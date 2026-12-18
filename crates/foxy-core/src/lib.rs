@@ -121,6 +121,10 @@ pub struct Element {
     /// No area on screen (e.g. YouTube's volume slider before hovering): it can't be clicked, but its value can be
     /// read and set.
     pub hidden: bool,
+    /// Scrolled out of view (web pages read through the browser): no point to click, but actions by id still
+    /// reach it (it is scrolled into view first).
+    #[serde(default)]
+    pub offscreen: bool,
 }
 
 /// A range value: where a slider or progress bar is between its minimum and maximum.
@@ -149,6 +153,10 @@ pub struct Scene {
     /// Elements scrolled out of view above and below the window (web pages, long lists): scrolling shows them.
     pub above: usize,
     pub below: usize,
+    /// About the web page in front, when Foxy reads it through the browser: what it is made with and what to do
+    /// differently (a virtualized list, still loading, a canvas app, a CAPTCHA or sign-in to hand to the user…).
+    #[serde(default)]
+    pub page_notes: Vec<String>,
 }
 
 impl Scene {
@@ -216,6 +224,8 @@ impl Scene {
         }
         if e.hidden {
             s.push_str(" hidden");
+        } else if e.offscreen {
+            s.push_str(" offscreen");
         } else {
             // The centre is all the model needs to click; full rectangles cost ~40% more tokens.
             let (cx, cy) = e.rect.center();
@@ -240,6 +250,11 @@ impl Scene {
     /// The lines after the elements: what was left out, what is scrolled away, the other windows.
     pub fn footer(&self) -> String {
         let mut s = String::new();
+        // What Foxy noticed about the web page (framework, lazy lists, sign-in, CAPTCHA…). In the footer so a
+        // screen sent as its changes still carries them when they change.
+        if !self.page_notes.is_empty() {
+            s.push_str(&format!("page: {}\n", self.page_notes.join("; ")));
+        }
         if self.omitted > 0 {
             s.push_str(&format!("({} more elements not listed)\n", self.omitted));
         }
@@ -270,7 +285,7 @@ impl Scene {
             e.value.hash(&mut h);
             e.level.map(|l| l.value.to_bits()).hash(&mut h);
             (e.checked, e.expanded, e.selected).hash(&mut h);
-            (e.rect.x, e.rect.y, e.rect.w, e.rect.h, e.focused, e.enabled).hash(&mut h);
+            (e.rect.x, e.rect.y, e.rect.w, e.rect.h, e.focused, e.enabled, e.offscreen).hash(&mut h);
         }
         h.finish()
     }

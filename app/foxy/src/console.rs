@@ -86,12 +86,13 @@ pub fn run_task(goal: &str) -> Result<i32> {
         println!("  (what stopped it: {})", takeover.reason());
     }
     println!(
-        "\n{} {}\n  {} steps, {} tokens, {:.1} s",
+        "\n{} {}\n  {} steps, {} tokens, {:.1} s, {} screenshots",
         if out.success { "Done:" } else { "Not done:" },
         out.summary,
         out.steps,
         out.tokens,
-        out.seconds
+        out.seconds,
+        out.screenshots
     );
     // A failed or long task is worth a short reflection now (one small model call), while nothing runs.
     let lessons = foxy_brain::learn::reflect_pending(&client, 1);

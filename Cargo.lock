@@ -486,6 +486,7 @@ dependencies = [
  "foxy-eyes",
  "foxy-guard",
  "foxy-hands",
+ "foxy-web",
  "miniz_oxide 0.9.1",
  "serde",
  "serde_json",
@@ -568,6 +569,16 @@ dependencies = [
  "foxy-core",
  "sha2",
  "ureq",
+ "windows",
+]
+
+[[package]]
+name = "foxy-web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "foxy-core",
+ "serde_json",
  "windows",
 ]
 

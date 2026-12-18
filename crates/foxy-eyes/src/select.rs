@@ -237,6 +237,7 @@ pub(crate) fn to_element(c: &Candidate, id: u32) -> Element {
         selected: c.selected,
         level: c.level,
         hidden: hidden_range(c),
+        offscreen: false,
     }
 }
 

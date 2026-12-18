@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Foxy test: tasks app</title>
+<style>body{font:15px system-ui;max-width:640px;margin:20px auto}.todo{display:flex;gap:8px;padding:4px 0}.done span{text-decoration:line-through}.chip{cursor:pointer;padding:2px 8px;border:1px solid #999;border-radius:10px}.chip.on{background:#fd7}</style></head>
+<body><div id="root"></div>
+<script>
+// A React-style app without a library: state, controlled inputs (the value comes only from state, re-rendered
+// on every input event), event delegation on the root, div "buttons" with click handlers, a modal.
+let state = { text: '', filter: 'all', todos: [{t:'Buy milk',d:false},{t:'Call the bank',d:true},{t:'Book train tickets',d:false}], modal: null };
+const root = document.getElementById('root');
+function set(p){ state = Object.assign({}, state, p); render(); }
+function render(){
+  const vis = state.todos.map((x,i)=>[x,i]).filter(([x])=> state.filter==='all' || (state.filter==='open')===!x.d);
+  root.innerHTML = `<h1>My tasks</h1>
+  <div role="toolbar" aria-label="Filter">${['all','open','done'].map(f=>`<div class="chip ${state.filter===f?'on':''}" data-filter="${f}">${f[0].toUpperCase()+f.slice(1)}</div>`).join('')}</div>
+  <p>${state.todos.filter(x=>!x.d).length} open, ${state.todos.filter(x=>x.d).length} done</p>
+  <div>${vis.map(([x,i])=>`<div class="todo ${x.d?'done':''}"><input type="checkbox" data-toggle="${i}" ${x.d?'checked':''} aria-label="Done: ${x.t}"><span>${x.t}</span><div class="chip" data-del="${i}" title="Delete ${x.t}">✕</div></div>`).join('')}</div>
+  <input id="new" placeholder="What needs to be done?" value="${state.text.replace(/"/g,'&quot;')}"> <div class="chip" data-add="1">Add task</div>
+  ${state.modal!==null?`<div role="dialog" aria-modal="true" aria-label="Confirm delete"><p>Delete "${state.todos[state.modal].t}"?</p><div class="chip" data-yes="1">Yes, delete</div> <div class="chip" data-no="1">Cancel</div></div>`:''}`;
+  const n = document.getElementById('new'); if (window.__focusNew) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+}
+root.addEventListener('input', e => { if (e.target.id==='new') { window.__focusNew = true; set({text: e.target.value}); } });
+root.addEventListener('keydown', e => { if (e.target.id==='new' && e.key==='Enter') add(); });
+root.addEventListener('click', e => { const d = e.target.dataset || {}; window.__focusNew = false;
+  if (d.filter) set({filter:d.filter}); if (d.toggle) { const t = state.todos.slice(); t[d.toggle] = {t:t[d.toggle].t, d:!t[d.toggle].d}; set({todos:t}); }
+  if (d.del) set({modal:+d.del}); if (d.yes) set({todos: state.todos.filter((_,i)=>i!==state.modal), modal:null}); if (d.no) set({modal:null}); if (d.add) add(); });
+function add(){ if (!state.text.trim()) return; set({todos: state.todos.concat([{t:state.text.trim(), d:false}]), text:''}); document.title = 'Foxy test: tasks app (' + state.todos.length + ')'; }
+render();
+</script></body></html>

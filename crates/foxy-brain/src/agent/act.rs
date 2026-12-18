@@ -985,6 +985,8 @@ pub fn run_tool(eyes: &mut foxy_eyes::Eyes, host: &dyn super::Host, takeover: &f
         acted_at: None,
         pulse: &pulse,
         pause_given_up: std::cell::Cell::new(false),
+        web: super::web::Web::new(false),
+        shots: 0,
     };
     run.look()?;
     run.hands_out();

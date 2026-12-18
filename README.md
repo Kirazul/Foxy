@@ -174,6 +174,10 @@ environment variable still works and wins. Keys an older version saved in plain 
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
 | `FOXY_LANGUAGE` | the installer's choice | Interface language and Foxy's fallback reply language: `auto` (Windows display language, else English), `en`, `fr`, `ar`, `de`, `es`, `it`, `ptbr`, `pt`, `nl`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zhcn`, `zhtw` (BCP-47 tags such as `pt-BR` work too) |
+| `FOXY_BROWSER` | `auto` | Which browser web tasks use: `auto` (your browser, the one you actually use, not just Windows' default; Foxy's own Edge window only for research when no browser of yours is found: Google shows its robot check to a fresh Edge profile), `own` (always yours), `foxy` (always Foxy's). Web searches use Google unless you name another engine |
+| `FOXY_USER_BROWSER` | detected | Your browser, if the detection picks the wrong one: `zen`, `firefox`, `chrome`, `edge`… or an exe path |
+| `FOXY_BROWSER_PROFILE` | `%LOCALAPPDATA%\Foxy\browser` | Profile folder of Foxy's own browser (never your browser's profile) |
+| `FOXY_BROWSER_EXE` | Microsoft Edge | Another Chromium browser for Foxy's own browser |
 | `FOXY_VISION` | auto | `always` or `off`: screenshots for the model |
 | `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; Esc, Stop and the hard blocks stay) |
 | `FOXY_SHARED_CURSOR` | on | `0` = Foxy drives the real mouse (human-like path) and any mouse move, click or key of yours stops him |

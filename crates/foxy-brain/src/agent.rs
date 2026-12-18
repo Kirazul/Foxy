@@ -9,6 +9,7 @@ mod pulse;
 mod replay;
 mod screens;
 mod shared;
+mod web;
 
 pub use act::run_tool;
 
@@ -126,6 +127,8 @@ pub struct Outcome {
     pub steps: usize,
     pub tokens: u64,
     pub seconds: f32,
+    /// Screenshots sent to the model.
+    pub screenshots: usize,
 }
 
 struct Run<'a> {
@@ -155,6 +158,10 @@ struct Run<'a> {
     acted_at: Option<Instant>,
     /// The user's pause lasted too long once: later pauses in this task don't hold it up again.
     pause_given_up: std::cell::Cell<bool>,
+    /// Foxy's own browser, for web pages (see [`web`]).
+    web: web::Web,
+    /// Screenshots attached so far.
+    shots: usize,
 }
 
 /// An attached screenshot: `w` x `h` image pixels showing the screen area `rect`.
@@ -197,6 +204,7 @@ fn auto_shots_from_env() -> AutoShots {
 const ACTING_TOOLS: &[&str] = &[
     "click", "type_text", "press_keys", "scroll", "launch_app", "focus_window", "set_value", "drag", "draw", "hover", "clipboard", "window",
     "run_workflow",
+    "navigate", "upload", "find_text",
 ];
 
 fn read_only_from_env() -> bool {
@@ -286,15 +294,19 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         fresh: false,
         acted_at: None,
         pause_given_up: std::cell::Cell::new(false),
+        web: web::Web::for_task(goal),
+        shots: 0,
     };
     let auto_shots = auto_shots_from_env();
     let mut tokens = 0u64;
+    let shots = std::cell::Cell::new(0usize);
     let end = |success: bool, summary: String, steps: usize, tokens: u64| Outcome {
         success,
         summary,
         steps,
         tokens,
         seconds: started.elapsed().as_secs_f32(),
+        screenshots: shots.get(),
     };
     // Retries and the model's progress (started, reasoning, writing) as the task's status.
     let on_retry = |e: Event| match e {
@@ -377,11 +389,21 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     // Lazy perception: the first turn gets the request and a cheap line about the window in front; the model
     // looks (look / see_screen) or acts when it needs the screen. A request about the screen (or a game, a
     // drawing) gets it up front instead: one model turn less.
-    let tool_schema = tools::schema();
+    let mut tool_schema = tools::schema();
+    if run.web.on
+        && let Some(list) = tool_schema.as_array_mut()
+    {
+        list.extend(web::Web::schema());
+    }
     let screen_first = sure(router::Route::Screen, 0.6)
         || sure(router::Route::Visual, 0.6)
         || foxy_eyes::target_window().is_some_and(|w| names_window(goal, &w.title));
     let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language, detected, screen_first)];
+    if run.web.on {
+        messages.push(json!({ "role": "user", "content": web::NOTE }));
+    } else if let Some(b) = run.web.user.as_ref().filter(|_| web::is_web_task(goal)) {
+        messages.push(json!({ "role": "user", "content": web::user_note(b) }));
+    }
     // What the model has seen of the screen: later screens of the same window come as their changes only.
     let mut screens = screens::Screens::default();
     // The screen as last read, before OCR lines were added to it: what "did anything change" compares against.
@@ -395,6 +417,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         run.add_ocr();
         messages.push(screens.message(&run.scene, None));
         messages.extend(run.shot_message(auto_shots));
+        shots.set(run.shots);
     }
     // A question that needs no PC is answered with little thinking.
     let light = sure(router::Route::Answer, 0.6) || sure(router::Route::Chat, 0.6);
@@ -782,6 +805,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         run.add_ocr();
         messages.push(screens.message(&run.scene, note));
         messages.extend(run.shot_message(auto_shots));
+        shots.set(run.shots);
         said.extend(host.interjection());
         said.iter().for_each(|t| crate::learn::said(t));
         messages.extend(said.iter().map(|t| interjection_message(t)));
@@ -821,6 +845,7 @@ fn phase_of(call: &ToolCall, label: &str) -> TaskStatus {
     let what = match call.name.as_str() {
         "wait" => return TaskStatus::WaitingForApp { what: arg("until_text").map_or_else(|| tt(Msg::DoWait), |x| tf(Msg::DoWaitFor, &[("text", &x)])) },
         "launch_app" => return TaskStatus::WaitingForApp { what: tf(Msg::DoOpen, &[("app", &arg("name").unwrap_or_default())]) },
+        "navigate" => return TaskStatus::WaitingForApp { what: tf(Msg::DoOpen, &[("app", &arg("to").unwrap_or_default())]) },
         "ask_user" => return TaskStatus::WaitingForYou { why: UserWait::Question },
         "look" | "see_screen" | "read_text" => return TaskStatus::Looking,
         "click" => on(Msg::DoClick, Msg::DoClickPoint),
@@ -828,7 +853,7 @@ fn phase_of(call: &ToolCall, label: &str) -> TaskStatus {
         "set_value" => on(Msg::DoSetValue, Msg::DoTypeHere),
         "hover" => on(Msg::DoHover, Msg::DoWorking),
         "press_keys" => tf(Msg::DoKeys, &[("keys", &arg("keys").unwrap_or_default())]),
-        "scroll" => tt(Msg::DoScroll),
+        "scroll" | "find_text" => tt(Msg::DoScroll),
         "drag" => tt(Msg::DoDrag),
         "draw" => tt(Msg::DoDraw),
         "guide" => tt(Msg::DoGuide),
@@ -1225,6 +1250,7 @@ impl Run<'_> {
         match captured {
             Ok((png, shot)) => {
                 self.shot = Some(shot);
+                self.shots += 1;
                 Some(shot_message(&png, shot))
             }
             Err(e) => {
@@ -1291,6 +1317,9 @@ impl Run<'_> {
 
     /// Reads the window Foxy works in (with the shared cursor), else the window in front.
     fn look(&mut self) -> Result<()> {
+        if let Some(r) = self.web_look() {
+            return r;
+        }
         self.pulse.set(TaskStatus::Looking);
         self.fresh = true;
         self.looked = true;
@@ -1299,10 +1328,12 @@ impl Run<'_> {
             && let Ok(scene) = self.eyes.snapshot_window(w, &opts)
         {
             self.scene = scene;
+            self.scene.page_notes = foxy_web::user::page_notes(&self.scene);
             foxy_eyes::set_capture_window(w);
             return Ok(());
         }
         self.scene = self.eyes.snapshot(&opts)?;
+        self.scene.page_notes = foxy_web::user::page_notes(&self.scene);
         foxy_eyes::set_capture_window(self.eyes.window());
         self.shared_looked();
         Ok(())
@@ -1311,6 +1342,10 @@ impl Run<'_> {
     /// Wait until the screen stops changing: two equal reads 60 ms apart, at most 1.5 s. When `before` (the screen
     /// before acting) is given and the screen still looks the same, give the app up to 400 ms to react first.
     fn settle(&mut self, before: Option<u64>) -> Result<()> {
+        // Foxy's browser: each action already waited for the page to settle (on its own events).
+        if self.web.active {
+            return self.look();
+        }
         self.pulse.set(TaskStatus::Looking);
         let start = Instant::now();
         // The grace for a slow app runs from the last action, so time spent checking it already counts.
@@ -1542,6 +1577,12 @@ impl Run<'_> {
             bail!("this exact action already ran twice on this same screen without effect; try a different approach");
         }
         self.last_calls.push(key);
+        let google = self.google_search(call);
+        let call = google.as_ref().unwrap_or(call);
+        let a = &call.arguments;
+        if let Some(r) = self.web_execute(call) {
+            return r;
+        }
 
         match call.name.as_str() {
             "click" => {
@@ -1709,6 +1750,8 @@ impl Run<'_> {
                 let name = a["name"].as_str().ok_or_else(|| anyhow!("launch_app needs a name"))?;
                 self.check(foxy_guard::classify_launch(name), &format!("open {name}"))?;
                 self.start_driving(Pose::Type, &format!("Opening {name}"));
+                let target = self.web.launch_target(name);
+                let name = target.as_str();
                 if self.shared() {
                     return self.shared_launch(name);
                 }

@@ -17,6 +17,7 @@ foxy-brain = { path = "crates/foxy-brain" }
 foxy-face = { path = "crates/foxy-face" }
 foxy-voice = { path = "crates/foxy-voice" }
 foxy-mcp = { path = "crates/foxy-mcp" }
+foxy-web = { path = "crates/foxy-web" }
 
 [profile.release]
 opt-level = 3
@@ -24,3 +25,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The web engine is size-tuned (its heavy lifting is the browser's): ~125 KB less exe, still well ahead of Playwright.
+[profile.release.package.foxy-web]
+opt-level = "z"
