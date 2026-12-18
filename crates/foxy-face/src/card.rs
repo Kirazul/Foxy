@@ -225,6 +225,11 @@ pub fn cancel(id: u64) {
     }
 }
 
+/// An approval card is on screen, waiting for the user.
+pub fn waiting() -> bool {
+    with(|c| c.shown_at.is_some()).unwrap_or(false)
+}
+
 /// The card stays where it was placed; nothing to do when Foxy moves.
 pub fn set_anchor(_a: Option<Anchor>) {}
 

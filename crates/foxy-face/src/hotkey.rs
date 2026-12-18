@@ -1,7 +1,11 @@
 //! The global hotkeys: Foxy's (tap to type, hold to talk) and the voice shortcut (hold to talk, tap for
 //! hands-free).
 //!
-//! Each is a `RegisterHotKey` with its own id. On `WM_HOTKEY` its key is polled every 25 ms until released:
+//! Each is a `RegisterHotKey` with its own id. On `WM_HOTKEY` its key is watched until released, two ways: a
+//! timer on the UI thread every 25 ms, and a small watcher thread that posts the hold and the release to it. The
+//! thread is what makes the release reliable: WM_TIMER only comes when the UI thread's queue is empty and can
+//! be held back for long while it is busy (a modal loop, a burst of posted messages), so push-to-talk could
+//! keep listening after the key was let go. A posted message is never held back that way.
 //!
 //! - **Foxy's hotkey** (FOXY_HOTKEY, else Win+Shift+F, else Ctrl+Alt+F): released before 350 ms is a tap (quick
 //!   bar; a second tap soon after opens the full chat; a later tap closes it); held longer is push-to-talk.
@@ -11,19 +15,28 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
     UnregisterHotKey,
 };
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, PostMessageW, SetTimer, WM_APP};
 
 use crate::{FaceEvent, Mic, popup, ui};
 
 const HOLD_MS: u128 = 350;
 const POLL_MS: u32 = 25;
+/// How often the watcher thread looks at the key.
+const WATCH_MS: u64 = 15;
+/// The watcher thread's report to the UI thread: wParam = which shortcut, lParam = 1 still down (the hold
+/// threshold passed), 0 released.
+pub const WM_KEY_WATCH: u32 = WM_APP + 31;
+
+/// One count per shortcut: a new press makes the last press's watcher stop.
+static WATCH_GEN: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 /// Which of the two shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,6 +286,57 @@ pub fn pressed(hwnd: HWND, which: Which) {
     });
     // SAFETY: timer on our own window.
     unsafe { SetTimer(Some(hwnd), which.timer(), POLL_MS, None) };
+    if let Some((_, key)) = slot(which).combo {
+        let generation = WATCH_GEN[which.index()].fetch_add(1, Ordering::SeqCst) + 1;
+        let target = hwnd.0 as isize;
+        let _ = std::thread::Builder::new().name("foxy-key-watch".into()).spawn(move || watch(target, which, key, generation));
+    }
+}
+
+/// Pure: what the watcher posts for a key that is `down` (or not) after `held` ms, once it already told about
+/// the hold (`told_hold`): Some(true) the hold, Some(false) the release, None nothing yet.
+fn watch_step(down: bool, held: u128, told_hold: bool) -> Option<bool> {
+    match down {
+        false => Some(false),
+        true if !told_hold && held >= HOLD_MS => Some(true),
+        true => None,
+    }
+}
+
+/// The watcher thread: reports the hold and the release of `key` to the UI thread, then ends (also when a newer
+/// press took over).
+fn watch(target: isize, which: Which, key: u32, generation: u64) {
+    watch_loop(
+        || WATCH_GEN[which.index()].load(Ordering::SeqCst) == generation,
+        // SAFETY: plain key-state query (works from any thread).
+        || unsafe { GetAsyncKeyState(key as i32) } < 0,
+        // SAFETY: posting to the UI thread's window; it fails harmlessly if the window is gone.
+        |down| unsafe { PostMessageW(Some(HWND(target as *mut _)), WM_KEY_WATCH, WPARAM(which.index()), LPARAM(down as isize)) }.is_ok(),
+    );
+}
+
+/// [`watch`] with its three effects passed in: still the current press, is the key down, post a report.
+fn watch_loop(current: impl Fn() -> bool, down: impl Fn() -> bool, post: impl Fn(bool) -> bool) {
+    let start = Instant::now();
+    let mut told_hold = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(WATCH_MS));
+        if !current() {
+            return;
+        }
+        let Some(report) = watch_step(down(), start.elapsed().as_millis(), told_hold) else { continue };
+        if !post(report) || !report {
+            return;
+        }
+        told_hold = true;
+    }
+}
+
+/// [`WM_KEY_WATCH`]: what the watcher thread saw.
+pub fn observed(hwnd: HWND, index: usize, down: bool) {
+    if let Some(which) = Which::ALL.into_iter().find(|w| w.index() == index) {
+        step(hwnd, which, Some(down));
+    }
 }
 
 /// The voice shortcut went down. Returns true when the press stopped a take (its release then does nothing).
@@ -322,6 +386,11 @@ fn gesture(s: &Slot, down: bool, held: u128) -> Gesture {
 
 /// Timer tick while a key is down.
 pub fn poll(hwnd: HWND, which: Which) {
+    step(hwnd, which, None);
+}
+
+/// The key is `down` (None: look now).
+fn step(hwnd: HWND, which: Which, down: Option<bool>) {
     let s = slot(which);
     let (Some(t0), Some((_, key))) = (s.down_at, s.combo) else {
         update(which, |s| s.down_at = None);
@@ -330,10 +399,12 @@ pub fn poll(hwnd: HWND, which: Which) {
         return;
     };
     // SAFETY: plain key-state query.
-    let down = unsafe { GetAsyncKeyState(key as i32) } < 0;
+    let down = down.unwrap_or_else(|| unsafe { GetAsyncKeyState(key as i32) } < 0);
     let g = gesture(&s, down, t0.elapsed().as_millis());
     if !down {
         update(which, |s| s.down_at = None);
+        // Its watcher (if still running) has nothing left to tell.
+        WATCH_GEN[which.index()].fetch_add(1, Ordering::SeqCst);
         // SAFETY: our own timer.
         let _ = unsafe { KillTimer(Some(hwnd), which.timer()) };
     }
@@ -417,6 +488,39 @@ mod tests {
         let spent = Slot { spent: true, ..fresh };
         assert_eq!(gesture(&spent, true, 900), Gesture::Wait, "a press that stopped a take never starts a hold");
         assert_eq!(gesture(&spent, false, 900), Gesture::Done);
+    }
+
+    #[test]
+    fn the_watcher_reports_the_hold_once_and_always_the_release() {
+        assert_eq!(watch_step(true, 100, false), None);
+        assert_eq!(watch_step(true, HOLD_MS, false), Some(true));
+        assert_eq!(watch_step(true, 5_000, true), None, "the hold is told once");
+        assert_eq!(watch_step(false, 30, false), Some(false), "a quick tap");
+        assert_eq!(watch_step(false, 5_000, true), Some(false), "the release after a long hold");
+        // What the UI thread makes of the two reports.
+        let fresh = Slot::default();
+        assert_eq!(gesture(&fresh, true, HOLD_MS), Gesture::HoldStart);
+        assert_eq!(gesture(&Slot { holding: true, ..fresh }, false, 5_000), Gesture::HoldEnd);
+    }
+
+    /// A hold then a release: the watcher posts both, in order, and stops; a newer press stops it at once.
+    #[test]
+    fn the_watcher_posts_the_hold_and_the_release() {
+        use std::sync::atomic::AtomicBool;
+        let start = Instant::now();
+        let posts = Mutex::new(Vec::new());
+        watch_loop(|| true, || start.elapsed() < Duration::from_millis(HOLD_MS as u64 + 150), |d| {
+            posts.lock().unwrap().push(d);
+            true
+        });
+        assert_eq!(*posts.lock().unwrap(), vec![true, false]);
+        let stale = AtomicBool::new(false);
+        let posts = Mutex::new(Vec::new());
+        watch_loop(|| !stale.swap(true, Ordering::SeqCst), || true, |d| {
+            posts.lock().unwrap().push(d);
+            true
+        });
+        assert!(posts.lock().unwrap().is_empty(), "a watcher of an older press says nothing");
     }
 
     #[test]

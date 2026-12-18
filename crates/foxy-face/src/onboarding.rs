@@ -45,6 +45,8 @@ enum Hot {
     Next,
     Back,
     Skip,
+    /// "See it work first": a scripted run in the chat, no key needed.
+    Demo,
     C(CHot),
 }
 
@@ -192,7 +194,13 @@ fn finish() {
         // Only a new choice changes the model setup; an existing setup is never touched from here unless the user
         // picked something (Settings is the place to change it).
         let chose = !w.skipped && !w.connect.picking && w.connect.ready(&w.c) && w.connect.dirty(&w.c);
-        let settings = chose.then(|| w.connect.fill(&w.c, w.s.clone()));
+        // Finishing this step after reading what is sent where counts as agreeing to it (Settings asks again when
+        // the provider changes).
+        let settings = chose.then(|| {
+            let s = w.connect.fill(&w.c, w.s.clone());
+            let host = crate::settings::data_host(&s.base_url).unwrap_or_default();
+            Settings { disclosed: host, ..s }
+        });
         (name, settings)
     });
     if let Some((name, settings)) = done {
@@ -301,6 +309,10 @@ impl Window {
             Hot::Close => Some(if self.step == Step::Tips { Action::Finish } else { Action::Hide }),
             Hot::Next => self.next(),
             Hot::Back => self.go(if self.step == Step::Tips { Step::Model } else { Step::Name }),
+            Hot::Demo => {
+                ui::emit(FaceEvent::Demo);
+                Some(Action::None)
+            }
             Hot::Skip => {
                 self.connect.stop_wait(&self.c);
                 set_text(self.c.edits[E_KEY], "");
@@ -416,6 +428,7 @@ impl Window {
                 let y = p(254.0) + ih;
                 items.push(Item::Text { r: rect(x0, y, x1, y + p(20.0)), s: t(Msg::CallYou).into(), font: F::Semi, color: th.text, align: DT_LEFT });
                 items.push(Item::Field { r: rect(x0, y + p(26.0), x1, y + p(66.0)), edit: E_NAME, button: None });
+                items.push(link(t(Msg::SeeItWork), Hot::Demo));
                 items.push(primary(t(Msg::Continue)));
             }
             Step::Model => {
@@ -457,8 +470,22 @@ impl Window {
                     items.push(Item::Text { r: rect(x0 + p(16.0), y, x0 + kw, y + rh), s: k.to_string(), font: F::Semi, color: ACCENT_TEXT, align: DT_LEFT });
                     items.push(Item::Text { r: rect(x0 + kw, y, x1 - p(16.0), y + rh), s: what.to_string(), font: F::Label, color: th.text, align: DT_LEFT });
                 }
-                let more = t(if !self.skipped && (self.s.has_key || self.connect.ready(&self.c)) { Msg::SettingsWhere } else { Msg::AddKeyLater });
-                items.push(Item::Center { r: rect(x0, top + rh * n + p(16.0), x1, top + rh * n + p(60.0)), s: more.into(), font: F::Small, color: th.muted });
+                let connected = !self.skipped && (self.s.has_key || self.connect.ready(&self.c));
+                let more = t(if connected { Msg::SettingsWhere } else { Msg::AddKeyLater });
+                let y = top + rh * n + p(16.0);
+                let mh = self.c.para_h(F::Small, more, x1 - x0);
+                items.push(Item::Center { r: rect(x0, y, x1, y + mh), s: more.into(), font: F::Small, color: th.muted });
+                // What leaves this PC, and to whom, before the first request.
+                if connected {
+                    let base = self.connect.fill(&self.c, self.s.clone()).base_url;
+                    let note = match crate::settings::data_host(&base) {
+                        Some(host) => tf(Msg::DataSentTo, &[("host", &host)]),
+                        None => t(Msg::DataStaysHere).to_string(),
+                    };
+                    let nh = self.c.para_h(F::Small, &note, x1 - x0);
+                    let ny = (y + mh + p(10.0)).min(by - p(12.0) - nh);
+                    items.push(Item::Center { r: rect(x0, ny, x1, ny + nh), s: note, font: F::Small, color: th.secondary });
+                }
                 items.push(link(t(Msg::Back), Hot::Back));
                 items.push(primary(t(Msg::Done)));
             }

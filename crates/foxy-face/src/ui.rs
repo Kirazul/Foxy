@@ -148,7 +148,7 @@ fn setup() -> anyhow::Result<HWND> {
     bubble::init()?;
     card::init()?;
     popup::init()?;
-    settings::init()?;
+    settings::init(popup::hwnds().0)?;
     onboarding::init()?;
     hotkey::register_all(hwnd);
     tray::init(hwnd);
@@ -177,7 +177,14 @@ fn handle(cmd: FaceCmd) {
     match cmd {
         FaceCmd::Enter { target } => overlay::enter(target),
         FaceCmd::Target(r) => overlay::target(r),
-        FaceCmd::Pose(p) => overlay::pose(p),
+        FaceCmd::Pose(p) => {
+            overlay::pose(p);
+            popup::set_pose(p);
+        }
+        FaceCmd::Paused(on) => popup::set_paused(on),
+        FaceCmd::Mode(m) => popup::set_mode(m),
+        FaceCmd::VoiceModels(list) => settings::voice_models(list),
+        FaceCmd::Ollama(info) => settings::ollama(info),
         FaceCmd::Say(text) => bubble::say(&text),
         FaceCmd::Leave => {
             bubble::say("");
@@ -333,6 +340,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_TIMER if wp.0 == TIMER_VOICE_KEY => {
             hotkey::poll(hwnd, hotkey::Which::Voice);
+            LRESULT(0)
+        }
+        hotkey::WM_KEY_WATCH => {
+            hotkey::observed(hwnd, wp.0, lp.0 != 0);
             LRESULT(0)
         }
         WM_HOTKEY => {

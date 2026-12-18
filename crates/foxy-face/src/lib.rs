@@ -119,8 +119,84 @@ pub enum FaceCmd {
     SignedIn { id: u32, result: Result<Secret, String> },
     /// The answer to [`FaceEvent::FindLocal`]: ids of the local model servers that answered (e.g. "ollama").
     LocalServers(Vec<String>),
+    /// The running task waits for the user (they are talking to Foxy): the header's fox shows "Paused".
+    Paused(bool),
+    /// How Foxy works (the chat header's switch shows it).
+    Mode(Mode),
+    /// Offline speech models for Settings › Voice: the catalog, what is on this PC, and any download.
+    VoiceModels(Vec<VoiceModelInfo>),
+    /// Local Ollama models for Settings › Model (`None`: Ollama isn't running), and a pull's progress.
+    Ollama(Option<OllamaInfo>),
     /// Restore cursors, remove the tray icon, close every window and end the UI thread.
     Quit,
+}
+
+/// How Foxy works, switched from the chat header (saved as FOXY_MODE).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// He asks before anything risky (the default).
+    #[default]
+    AskFirst,
+    /// With his own pointer only: he never moves yours, and still asks before anything risky.
+    Background,
+    /// He drives your mouse and keyboard, and still asks before anything risky.
+    Drive,
+    /// He shows where to click and what to type, and never acts himself.
+    Guide,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 4] = [Mode::AskFirst, Mode::Background, Mode::Drive, Mode::Guide];
+
+    /// The FOXY_MODE value.
+    pub fn code(self) -> &'static str {
+        match self {
+            Mode::AskFirst => "ask",
+            Mode::Background => "background",
+            Mode::Drive => "drive",
+            Mode::Guide => "guide",
+        }
+    }
+
+    /// A FOXY_MODE value (anything else is the default).
+    pub fn from_code(s: Option<&str>) -> Mode {
+        let s = s.unwrap_or_default().trim().to_ascii_lowercase();
+        Mode::ALL.into_iter().find(|m| m.code() == s).unwrap_or_default()
+    }
+}
+
+/// One offline speech model, as Settings › Voice lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceModelInfo {
+    pub id: String,
+    pub name: String,
+    /// Language codes it understands.
+    pub languages: Vec<String>,
+    /// Download size in MB.
+    pub mb: u64,
+    /// 0 fastest, 1 fast, 2 slower.
+    pub speed: u8,
+    /// On this PC.
+    pub downloaded: bool,
+    /// Came with the installer (can't be deleted).
+    pub bundled: bool,
+    /// The one chosen in the settings (FOXY_VOICE_MODEL).
+    pub chosen: bool,
+    /// Being downloaded: percent done.
+    pub progress: Option<u8>,
+    /// Why the last download or delete failed.
+    pub error: Option<String>,
+}
+
+/// Ollama's local models, for Settings › Model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OllamaInfo {
+    /// Model names (`llama3.2:3b`…).
+    pub models: Vec<String>,
+    /// A pull in progress: (model, percent).
+    pub pulling: Option<(String, u8)>,
+    /// The last pull's error.
+    pub error: Option<String>,
 }
 
 /// What the face tells the app.
@@ -160,6 +236,22 @@ pub enum FaceEvent {
     VoiceStop,
     /// Stop listening and drop the take (Esc, or the chat was closed).
     VoiceCancel,
+    /// "New chat": forget the conversation (the chat is already cleared).
+    NewChat,
+    /// The user picked how Foxy works in the chat header.
+    SetMode(Mode),
+    /// Settings › Voice: download (true) or delete (false) offline speech model `id`.
+    VoiceModel { id: String, download: bool },
+    /// Settings › Voice: cancel the running model download.
+    CancelVoiceModel,
+    /// Settings › Model: pull this model with Ollama.
+    OllamaPull(String),
+    /// Settings › Model asks what Ollama has (answered with [`FaceCmd::Ollama`]).
+    OllamaList,
+    /// Esc in the chat: stop reading a reply aloud.
+    StopSpeaking,
+    /// The welcome window's "See it work first": a scripted demo that needs no key and acts on nothing.
+    Demo,
     /// The face shut down (Quit command or tray Quit).
     Quit,
 }
@@ -200,6 +292,22 @@ pub struct Settings {
     /// Interface language (FOXY_LANGUAGE): "auto" (the Windows display language) or an installer code such as
     /// "fr" or "zhtw" (see [`foxy_core::i18n::Lang`]). Settings previews a choice at once and reverts on Cancel.
     pub language: String,
+    /// Short sounds for listening, sent, done, needs your OK and failed (FOXY_SOUNDS, on unless "0").
+    pub sounds: bool,
+    /// Their loudness, 0–100 (FOXY_SOUND_VOLUME).
+    pub sound_volume: u8,
+    /// The wake phrase ("Foxy", "Hey Foxy", or the user's own; FOXY_WAKE_PHRASE).
+    pub wake_phrase: String,
+    /// How readily it is heard, 0–100 (FOXY_WAKE_SENSITIVITY).
+    pub wake_sensitivity: u8,
+    /// Foxy reads his answers aloud with a Windows voice, offline (FOXY_SPEAK_REPLIES).
+    pub speak_replies: bool,
+    /// The offline speech model in use (FOXY_VOICE_MODEL; "" is the default).
+    pub voice_model: String,
+    /// How Foxy works (FOXY_MODE).
+    pub mode: Mode,
+    /// The provider whose data notice the user accepted (FOXY_DISCLOSED: the endpoint's host).
+    pub disclosed: String,
 }
 
 impl std::fmt::Debug for Settings {
@@ -222,6 +330,14 @@ impl std::fmt::Debug for Settings {
             .field("voice_hotkey", &self.voice_hotkey)
             .field("wake_word", &self.wake_word)
             .field("language", &self.language)
+            .field("sounds", &self.sounds)
+            .field("sound_volume", &self.sound_volume)
+            .field("wake_phrase", &self.wake_phrase)
+            .field("wake_sensitivity", &self.wake_sensitivity)
+            .field("speak_replies", &self.speak_replies)
+            .field("voice_model", &self.voice_model)
+            .field("mode", &self.mode)
+            .field("disclosed", &self.disclosed)
             .finish()
     }
 }
