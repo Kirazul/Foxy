@@ -20,6 +20,8 @@ pub enum Kind {
     /// Anything else ("· " optional): a step.
     #[default]
     Step,
+    /// A fenced code block inside one of Foxy's messages (monospace, in a box, with a copy button).
+    Code,
 }
 
 pub fn classify(line: &str) -> (Kind, String) {
@@ -55,6 +57,10 @@ pub struct Entry {
     pub text: String,
     /// The same, as characters (positions count characters).
     pub chars: Vec<char>,
+    /// Bold, code and link runs (see [`crate::md`]).
+    pub spans: Vec<crate::md::Span>,
+    /// When it arrived (seconds since 1970).
+    pub at: u64,
 }
 
 /// A caret position: character `ch` (0..=len) of message `id`.
@@ -97,27 +103,77 @@ impl Sel {
 pub struct Log {
     pub entries: VecDeque<Entry>,
     next: u64,
+    /// The lines as they arrived, with their time: what the chat history keeps across restarts.
+    pub lines: VecDeque<(u64, String)>,
+}
+
+/// Seconds since 1970, now.
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 impl Log {
     /// Add a message (a log line with its prefix). Returns false for an empty one.
     pub fn push(&mut self, line: &str, max: usize) -> bool {
+        self.push_at(line, max, now())
+    }
+
+    /// [`Log::push`] for a message that arrived at `at` (seconds since 1970). Foxy's Markdown is resolved here: a
+    /// reply with a code block becomes several entries (prose, code, prose).
+    pub fn push_at(&mut self, line: &str, max: usize, at: u64) -> bool {
         let (kind, text) = classify(line);
         if text.is_empty() {
             return false;
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let chars = text.chars().collect();
-        self.entries.push_back(Entry { id: self.next, kind, text, chars });
-        self.next += 1;
+        let blocks = if kind == Kind::User {
+            vec![crate::md::Block::Text { text, spans: Vec::new() }]
+        } else {
+            crate::md::parse(&text)
+        };
+        if blocks.is_empty() {
+            return false;
+        }
+        for (i, b) in blocks.into_iter().enumerate() {
+            let (k, text, spans) = match b {
+                crate::md::Block::Text { text, spans } => (if i == 0 || kind != Kind::Foxy { kind } else { Kind::Foxy }, text, spans),
+                crate::md::Block::Code { text } => (Kind::Code, text, Vec::new()),
+            };
+            let chars = text.chars().collect();
+            self.entries.push_back(Entry { id: self.next, kind: k, text, chars, spans, at });
+            self.next += 1;
+        }
         while self.entries.len() > max {
             self.entries.pop_front();
+        }
+        self.lines.push_back((at, line.trim().to_string()));
+        while self.lines.len() > max {
+            self.lines.pop_front();
         }
         true
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.lines.clear();
+    }
+
+    /// The links of message `e`: its Markdown links and the bare https addresses in its text, as (start, end, url).
+    pub fn links_of(e: &Entry) -> Vec<(usize, usize, String)> {
+        let mut out: Vec<(usize, usize, String)> = e
+            .spans
+            .iter()
+            .filter_map(|s| match &s.style {
+                crate::md::Style::Link(u) => Some((s.start, s.end, u.clone())),
+                _ => None,
+            })
+            .collect();
+        for (a, b) in links(&e.chars) {
+            if !out.iter().any(|&(s, t, _)| a < t && b > s) {
+                out.push((a, b, e.chars[a..b].iter().collect()));
+            }
+        }
+        out
     }
 
     pub fn get(&self, id: u64) -> Option<&Entry> {
@@ -173,6 +229,55 @@ impl Log {
         let e = self.get(id)?;
         Some(Sel { anchor: Pos { id, ch: 0 }, head: Pos { id, ch: e.chars.len() } })
     }
+}
+
+/// The chat history as saved: one `<seconds> <line>` per message, newlines inside a message escaped. Lines that
+/// look like they hold a secret (an API key pasted into the chat) are left out.
+pub fn save_history(lines: &VecDeque<(u64, String)>) -> String {
+    let mut out = String::new();
+    for (at, l) in lines {
+        if looks_secret(l) {
+            continue;
+        }
+        out.push_str(&format!("{at} {}\n", l.replace('\\', "\\\\").replace('\n', "\\n")));
+    }
+    out
+}
+
+/// [`save_history`]'s text, back as lines (bad lines are skipped).
+pub fn load_history(s: &str) -> Vec<(u64, String)> {
+    s.lines()
+        .filter_map(|l| {
+            let (at, rest) = l.split_once(' ')?;
+            let mut text = String::with_capacity(rest.len());
+            let mut it = rest.chars();
+            while let Some(c) = it.next() {
+                match (c, c == '\\') {
+                    (_, true) => match it.next() {
+                        Some('n') => text.push('\n'),
+                        Some(o) => text.push(o),
+                        None => {}
+                    },
+                    _ => text.push(c),
+                }
+            }
+            Some((at.parse().ok()?, text))
+        })
+        .collect()
+}
+
+/// A word that looks like an API key or token: a known key prefix, or 32+ characters of letters, digits and
+/// `-_` with both letters and digits.
+pub fn looks_secret(s: &str) -> bool {
+    s.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '=' | ':'))
+        .any(|w| {
+            let known = ["sk-", "sk_", "AIza", "ghp_", "gho_", "github_pat_", "xox", "hf_", "glpat-", "AKIA"].iter().any(|p| w.starts_with(p) && w.len() >= 20);
+            let long = w.len() >= 32
+                && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && w.chars().any(|c| c.is_ascii_digit())
+                && w.chars().any(|c| c.is_ascii_alphabetic());
+            known || long
+        })
 }
 
 fn is_status(k: Kind) -> bool {
@@ -607,5 +712,47 @@ mod tests {
         assert_eq!(s.range_in(4, 10), None);
         assert_eq!(s.range_in(0, 10), None);
         assert!(Sel { anchor: Pos { id: 1, ch: 1 }, head: Pos { id: 1, ch: 1 } }.is_empty());
+    }
+
+    #[test]
+    fn markdown_replies_become_styled_entries() {
+        let mut log = Log::default();
+        assert!(log.push_at("foxy: Use **this**:\n```\ndir /b\n```\nDone.", 50, 7));
+        let kinds: Vec<Kind> = log.entries.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [Kind::Foxy, Kind::Code, Kind::Foxy]);
+        assert_eq!(log.entries[0].text, "Use this:");
+        assert_eq!(log.entries[1].text, "dir /b");
+        assert!(log.entries.iter().all(|e| e.at == 7));
+        assert_eq!(log.lines.len(), 1, "one line kept for the history");
+        // The user's own words are never reinterpreted.
+        log.push("you: compute 2**3**4", 50);
+        assert_eq!(log.entries.back().unwrap().text, "compute 2**3**4");
+    }
+
+    #[test]
+    fn history_round_trips_and_never_keeps_keys() {
+        let mut log = Log::default();
+        log.push_at("you: line one\nline \\two", 50, 100);
+        log.push_at("foxy: ok", 50, 101);
+        log.push_at("you: my key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", 50, 102);
+        let saved = save_history(&log.lines);
+        assert!(!saved.contains("sk-ant"), "keys are not written to disk");
+        let back = load_history(&saved);
+        assert_eq!(back, vec![(100, "you: line one\nline \\two".to_string()), (101, "foxy: ok".to_string())]);
+        assert!(load_history("garbage\n12x hello\n").is_empty());
+        assert!(looks_secret("token=ghp_0123456789abcdefghij0123"));
+        assert!(!looks_secret("Open https://example.com/some/long/path-name-without-digits"));
+        assert!(!looks_secret("Which Windows version is this PC running?"));
+    }
+
+    #[test]
+    fn markdown_links_are_links() {
+        let mut log = Log::default();
+        log.push("foxy: See [docs](https://a.example/x) or https://b.example", 50);
+        let e = log.entries.back().unwrap();
+        let l = Log::links_of(e);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0], (4, 8, "https://a.example/x".to_string()));
+        assert_eq!(l[1].2, "https://b.example");
     }
 }
