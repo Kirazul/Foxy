@@ -140,6 +140,19 @@ pub fn parse(file: &str, text: &str) -> Result<Vec<Entry>, ParseError> {
             set = Some((prefix.to_string(), app.trim().to_string()));
             continue;
         }
+        if let Some(rest) = line.strip_prefix("+ ") {
+            // More aliases for an entry defined elsewhere: "+ <id> :: alias | alias" (merged by `merge`).
+            finish(current.take(), &mut out, &src)?;
+            set = None;
+            let (id, names) = rest.split_once("::").ok_or_else(|| err(n, "expected \"+ id :: alias | alias\"".into()))?;
+            out.push(Entry {
+                id: format!("+{}", id.trim()),
+                aliases: names.split('|').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
+                source: src.clone(),
+                ..Default::default()
+            });
+            continue;
+        }
         if let Some(rest) = line.strip_prefix("- ") {
             finish(current.take(), &mut out, &src)?;
             let Some((prefix, app)) = &set else { return Err(err(n, "a line entry needs an @set before it".into())) };
@@ -209,10 +222,24 @@ pub fn sources() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Folds "+ id" alias lines into their entries. Returns the entries and the ids of alias lines with no entry.
+pub fn merge(parsed: Vec<Entry>) -> (Vec<Entry>, Vec<String>) {
+    let (extra, mut entries): (Vec<Entry>, Vec<Entry>) = parsed.into_iter().partition(|e| e.id.starts_with('+'));
+    let at: std::collections::HashMap<String, usize> = entries.iter().enumerate().map(|(i, e)| (e.id.clone(), i)).collect();
+    let mut orphans = Vec::new();
+    for x in extra {
+        match at.get(&x.id[1..]) {
+            Some(&i) => entries[i].aliases.extend(x.aliases),
+            None => orphans.push(x.id[1..].to_string()),
+        }
+    }
+    (entries, orphans)
+}
+
 /// Every built-in entry (parsed once). A file with an error is skipped here; the tests reject it.
 pub fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
-    ENTRIES.get_or_init(|| sources().iter().flat_map(|(name, text)| parse(name, text).unwrap_or_default()).collect())
+    ENTRIES.get_or_init(|| merge(sources().iter().flat_map(|(name, text)| parse(name, text).unwrap_or_default()).collect()).0)
 }
 
 #[cfg(test)]

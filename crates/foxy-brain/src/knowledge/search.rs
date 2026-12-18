@@ -9,8 +9,13 @@
 //! Scores are normalized by the query's own IDF mass: 1.0 means every query word (and n-gram) was found in one key.
 //! Words the index has never seen count in that mass with the highest IDF, so "write a haiku about foxes" scores
 //! low everywhere and nothing is suggested for it. That is what the injection threshold relies on.
+//!
+//! Paraphrases meet through **concepts** (`data/concepts.txt`): groups of words that mean the same across the five
+//! languages ("raccourci", "Tastenkombi", "shortcut"). Every indexed word also indexes its concepts; a query word
+//! scores the best of its own match and [`CONCEPT_WEIGHT`] times its concept's match.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// BM25 term-frequency saturation and length normalization.
 const K1: f32 = 1.2;
@@ -22,6 +27,8 @@ const GRAM_WEIGHT: f32 = 0.6;
 const BODY_WEIGHT: f32 = 0.25;
 /// A small bonus for documents about the app in front.
 const APP_BONUS: f32 = 0.04;
+/// What a match through a concept (a synonym, a translation) is worth against the same word.
+const CONCEPT_WEIGHT: f32 = 0.7;
 
 /// Words that say nothing about what to do, in English, French, German, Spanish and Arabic (already folded).
 const STOPWORDS: &[&str] = &[
@@ -92,14 +99,25 @@ fn is_arabic(token: &str) -> bool {
 /// article "ال" (and "وال", "بال", "لل").
 fn stem(token: &str) -> String {
     if is_arabic(token) {
+        let mut t = token;
         for prefix in ["وال", "بال", "فال", "كال", "لل", "ال"] {
-            if let Some(rest) = token.strip_prefix(prefix)
+            if let Some(rest) = t.strip_prefix(prefix)
                 && rest.chars().count() >= 2
             {
-                return rest.to_string();
+                t = rest;
+                break;
             }
         }
-        return token.to_string();
+        // Light suffix stripping: plural -ات, possessive -ها / -هم, feminine -ه (ta marbuta, folded).
+        for suffix in ["ات", "ها", "هم", "ه"] {
+            if let Some(rest) = t.strip_suffix(suffix)
+                && rest.chars().count() >= 3
+            {
+                t = rest;
+                break;
+            }
+        }
+        return t.to_string();
     }
     let n = token.chars().count();
     if n >= 5 && token.ends_with('s') && !token.ends_with("ss") && !token.ends_with("us") && !token.ends_with("is") {
@@ -144,6 +162,31 @@ fn grams(ws: &[String]) -> Vec<u32> {
 
 fn word_ids(ws: &[String]) -> Vec<u32> {
     ws.iter().map(|w| hash(1, w)).collect()
+}
+
+/// Word hash -> the concepts it belongs to (as term hashes).
+fn concepts() -> &'static HashMap<u32, Vec<u32>> {
+    static MAP: OnceLock<HashMap<u32, Vec<u32>>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map: HashMap<u32, Vec<u32>> = HashMap::new();
+        let groups = include_str!("../../data/concepts.txt").lines().filter(|l| !l.starts_with(';') && !l.trim().is_empty());
+        for (i, line) in groups.enumerate() {
+            let concept = hash(4, &i.to_string());
+            for w in line.split('|').flat_map(words) {
+                let v = map.entry(hash(1, &w)).or_default();
+                if !v.contains(&concept) {
+                    v.push(concept);
+                }
+            }
+        }
+        map
+    })
+}
+
+/// The concept terms of some words.
+fn concept_ids(word_ids: &[u32]) -> Vec<u32> {
+    let map = concepts();
+    word_ids.iter().filter_map(|w| map.get(w)).flatten().copied().collect()
 }
 
 /// Postings: term -> (key or document, term frequency).
@@ -236,15 +279,17 @@ impl Index {
                 }
                 ws.extend(app_words.iter().cloned());
                 let unit = ix.key_doc.len() as u32;
-                let (wi, gi) = (word_ids(&ws), grams(&ws));
+                let (mut wi, gi) = (word_ids(&ws), grams(&ws));
                 ix.key_len_w.push(wi.len() as f32);
                 ix.key_len_g.push(gi.len() as f32);
+                wi.extend(concept_ids(&wi));
                 add(&mut ix.key_words, unit, &wi);
                 add(&mut ix.key_grams, unit, &gi);
                 ix.key_doc.push(d as u32);
             }
-            let body = word_ids(&words(&doc.body));
+            let mut body = word_ids(&words(&doc.body));
             ix.body_len.push(body.len() as f32);
+            body.extend(concept_ids(&body));
             add(&mut ix.body_words, d as u32, &body);
             ix.docs = d + 1;
         }
@@ -269,6 +314,32 @@ impl Index {
         self.key_words.contains_key(&h) || self.body_words.contains_key(&h)
     }
 
+    /// Adds one query word's matches to `acc` (per key or document): the word itself, or one of its concepts at
+    /// [`CONCEPT_WEIGHT`], whichever is better. Returns the word's IDF (its share of the query's mass).
+    fn match_word(&self, word: u32, post: &Postings, n: usize, acc: &mut [f32], tf: impl Fn(usize, u16) -> f32) -> f32 {
+        let direct = post.get(&word);
+        let i = idf(direct.map_or(0, Vec::len), n);
+        let mut gain: HashMap<u32, f32> = HashMap::new();
+        for &(u, f) in direct.into_iter().flatten() {
+            gain.insert(u, i * tf(u as usize, f));
+        }
+        for c in concept_ids(&[word]) {
+            let Some(cp) = post.get(&c) else { continue };
+            let ic = idf(cp.len(), n).min(i);
+            for &(u, f) in cp {
+                let g = CONCEPT_WEIGHT * ic * tf(u as usize, f);
+                let e = gain.entry(u).or_insert(0.0);
+                if g > *e {
+                    *e = g;
+                }
+            }
+        }
+        for (u, g) in gain {
+            acc[u as usize] += g;
+        }
+        i
+    }
+
     /// The best `k` documents for `query`, best first, with scores from 0 (nothing in common) to about 1 (every
     /// word in one key). `app`: the app in front, whose documents get a small bonus.
     pub fn search(&self, query: &str, k: usize, app: Option<&str>) -> Vec<Scored> {
@@ -286,12 +357,7 @@ impl Index {
         let mut acc_g = vec![0f32; nk];
         let mut mass_w = 0.0;
         for t in &qw {
-            let post = self.key_words.get(t);
-            let i = idf(post.map_or(0, Vec::len), nk);
-            mass_w += i;
-            for &(u, tf) in post.into_iter().flatten() {
-                acc_w[u as usize] += i * tf_weight(tf, self.key_len_w[u as usize], self.avg_w, B_KEY);
-            }
+            mass_w += self.match_word(*t, &self.key_words, nk, &mut acc_w, |u, tf| tf_weight(tf, self.key_len_w[u], self.avg_w, B_KEY));
         }
         let mut mass_g = 0.0;
         for t in &qg {
@@ -317,12 +383,7 @@ impl Index {
         let mut mass_b = 0.0;
         let mut body = vec![0f32; nd];
         for t in &qw {
-            let post = self.body_words.get(t);
-            let i = idf(post.map_or(0, Vec::len), nd);
-            mass_b += i;
-            for &(d, tf) in post.into_iter().flatten() {
-                body[d as usize] += i * tf_weight(tf, self.body_len[d as usize], self.avg_body, B_BODY);
-            }
+            mass_b += self.match_word(*t, &self.body_words, nd, &mut body, |d, tf| tf_weight(tf, self.body_len[d], self.avg_body, B_BODY));
         }
         let app = app.map(|a| hash(3, &fold(a.trim())));
         let mut out: Vec<Scored> = (0..nd)

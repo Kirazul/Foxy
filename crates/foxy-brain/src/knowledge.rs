@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 use serde_json::{Value, json};
 
 /// Lowest score for a built-in entry to be put into the first turn unasked (see the eval test).
-pub const INJECT_MIN: f32 = 0.52;
+pub const INJECT_MIN: f32 = 0.6;
 /// Entries put into the first turn at most, and how close to the best one they must be.
 const INJECT_MAX: usize = 3;
 const INJECT_RATIO: f32 = 0.8;
@@ -47,12 +47,37 @@ pub fn enabled() -> bool {
 pub fn index() -> &'static search::Index {
     static INDEX: OnceLock<search::Index> = OnceLock::new();
     INDEX.get_or_init(|| {
-        search::Index::build(base::entries().iter().map(|e| {
+        let entries = base::entries();
+        // Extra keys: a short command is a name too ("regedit", "shell:Downloads"), and a shortcut is found as
+        // "<what it does> keyboard shortcut" (so "the shortcut to copy" meets Ctrl+C).
+        let extra: Vec<Vec<String>> = entries
+            .iter()
+            .map(|e| {
+                let mut v = Vec::new();
+                let c = e.command.trim();
+                if is_shortcut(c) {
+                    v.push(format!("{} keyboard shortcut", e.title));
+                } else if !c.is_empty() && c.len() <= 40 && !c.contains(' ') && !c.contains("://") {
+                    v.push(c.to_string());
+                }
+                v
+            })
+            .collect();
+        search::Index::build(entries.iter().zip(&extra).map(|(e, extra)| {
             let mut keys = vec![e.title.as_str()];
             keys.extend(e.aliases.iter().map(String::as_str));
+            keys.extend(extra.iter().map(String::as_str));
             search::DocText { keys, app: &e.app, body: format!("{} {} {}", e.command, e.steps, e.note) }
         }))
     })
+}
+
+/// A key combination ("Ctrl+Shift+N", "Win+L", "F2", "Alt+F4").
+fn is_shortcut(command: &str) -> bool {
+    let c = command.trim().to_ascii_lowercase();
+    let first = c.split([' ', ',']).next().unwrap_or_default();
+    ["ctrl+", "win+", "alt+", "shift+"].iter().any(|p| first.starts_with(p))
+        || (first.len() <= 3 && first.starts_with('f') && first[1..].chars().all(|ch| ch.is_ascii_digit()) && first.len() > 1)
 }
 
 /// One result.
