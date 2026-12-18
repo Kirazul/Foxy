@@ -7,6 +7,7 @@ mod act;
 mod live;
 mod pulse;
 mod replay;
+mod screens;
 mod shared;
 
 pub use act::run_tool;
@@ -32,8 +33,6 @@ const MAX_STEPS: usize = 40;
 const SCENE_ELEMENTS: usize = 140;
 const SETTLE_MAX: Duration = Duration::from_millis(1500);
 const OLD_SCREEN: &str = "(older screen omitted)";
-/// Screens kept in the conversation, counting the new one about to be added.
-const KEEP_SCREENS: usize = 2;
 const CHECK_DONE: &str = "Quick check before I accept that: look at the fresh screen that follows. Count \
 evidence from this screen and from what you saw earlier in this task (for example a result you read before \
 closing a window). If the task is complete, call done again now with a summary that includes any answer the user \
@@ -379,8 +378,12 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     // looks (look / see_screen) or acts when it needs the screen. A request about the screen (or a game, a
     // drawing) gets it up front instead: one model turn less.
     let tool_schema = tools::schema();
-    let screen_first = sure(router::Route::Screen, 0.6) || sure(router::Route::Visual, 0.6);
+    let screen_first = sure(router::Route::Screen, 0.6)
+        || sure(router::Route::Visual, 0.6)
+        || foxy_eyes::target_window().is_some_and(|w| names_window(goal, &w.title));
     let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language, detected, screen_first)];
+    // What the model has seen of the screen: later screens of the same window come as their changes only.
+    let mut screens = screens::Screens::default();
     // The screen as last read, before OCR lines were added to it: what "did anything change" compares against.
     let mut plain: Option<u64> = None;
     if screen_first && run.look().is_ok() {
@@ -390,7 +393,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         }
         plain = Some(run.scene.fingerprint());
         run.add_ocr();
-        messages.push(screen_message(&run.scene, None));
+        messages.push(screens.message(&run.scene, None));
         messages.extend(run.shot_message(auto_shots));
     }
     // A question that needs no PC is answered with little thinking.
@@ -442,7 +445,8 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         host.pose(Pose::Think);
         pulse.set(TaskStatus::Thinking { step: step as u32 });
         let thinking = Instant::now();
-        let opts = Opts { effort: (step == 1 && light).then_some("low") };
+        // Pinned for the whole task: a different effort from one step to the next would void the history's cache.
+        let opts = Opts { effort: light.then_some("low") };
 
         let mut checking = false;
         if let Some(d) = run.desk.as_mut() {
@@ -670,6 +674,8 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
             Err(e) if calls.is_empty() && !trimmed && too_long(&format!("{e:#}")) => {
                 trimmed = true;
                 trim_history(&mut messages);
+                screens.forget();
+                messages.push(screens.message(&run.scene, None));
                 crate::clocks::error(&format!("context too long, history trimmed: {e:#}"));
                 continue;
             }
@@ -682,6 +688,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         let shown: Vec<String> = reply.tool_calls.iter().map(|c| format!("{}{}", c.name, c.arguments)).collect();
         host.debug(&format!("model says: {:?} | calls: {}", reply.text.as_deref().unwrap_or(""), shown.join(" ; ")));
         if reply.tool_calls.is_empty() {
+            crate::clocks::step(goal, step, decision.route.name(), &reply, &[], 0);
             // A final answer in words is accepted as the result. An empty reply gets one nudge to finish properly.
             match reply.text {
                 Some(text) if !nudged && sounds_like_intent(&text) => {
@@ -690,7 +697,6 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     continue;
                 }
                 Some(ref text) => {
-                    crate::clocks::step(goal, step, decision.route.name(), &reply, &[], 0);
                     let text = text.clone();
                     remember(&plan, &run.scene);
                     return end(true, text, step, tokens);
@@ -706,8 +712,12 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         host.driving(false);
         let acting_round = calls.iter().any(|c| ACTING_TOOLS.contains(&c.name.as_str()));
 
-        drop_old_screens(&mut messages);
-        strip_shots(&mut messages, OLD_SHOT);
+        // The history only grows (cached by the provider at a tenth of the price, and Claude's thinking stays bound
+        // to it); a long one is shortened once, and the next screen is then a full table again.
+        if screens::history_chars(&messages) > screens::HISTORY_BUDGET {
+            trim_history(&mut messages);
+            screens.forget();
+        }
         let settling = Instant::now();
         if !acting_round {
             // Looking only: Foxy's pointer goes away and the screen is read once, with no waiting.
@@ -730,6 +740,13 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         if acted {
             unchanged_steps = if same { unchanged_steps + 1 } else { 0 };
             crate::learn::round(same);
+        }
+        // The round changed the screen and the model is about to see that new screen: a done in its next reply is
+        // judged on it, so no extra check round is needed (the check is for done in the same batch as actions, or
+        // after actions that changed nothing visible yet).
+        if acted && !same {
+            acted_since_check = false;
+            unconfirmed = false;
         }
         if let Some(d) = run.desk.as_mut()
             && d.end_round(same)
@@ -763,7 +780,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         }
         plain = Some(run.scene.fingerprint());
         run.add_ocr();
-        messages.push(screen_message(&run.scene, note));
+        messages.push(screens.message(&run.scene, note));
         messages.extend(run.shot_message(auto_shots));
         said.extend(host.interjection());
         said.iter().for_each(|t| crate::learn::said(t));
@@ -834,15 +851,16 @@ fn too_long(error: &str) -> bool {
         && ["too long", "context", "maximum", "too large", "exceed", "token"].iter().any(|w| e.contains(w))
 }
 
-/// Shortens the history after a context overflow: no screenshots, only the latest screen table, and long tool
-/// results clipped. The system prompt, the task and the order of messages stay.
+/// Shortens a long history (or one too long for the model): no screenshots, no screen tables (a full one is sent
+/// next), and long tool results clipped, except those of the model's latest turn (it has not read them yet). The
+/// system prompt, the task, the model's turns and the order of messages stay.
 fn trim_history(messages: &mut [Value]) {
     strip_shots(messages, OLD_SHOT);
-    let screens: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| is_screen(m)).map(|(i, _)| i).collect();
-    for &i in screens.iter().rev().skip(1) {
-        messages[i]["content"] = json!("(older screen omitted)");
+    for m in messages.iter_mut().filter(|m| is_screen(m)) {
+        m["content"] = json!(OLD_SCREEN);
     }
-    for m in messages.iter_mut().skip(2) {
+    let latest_turn = messages.iter().rposition(|m| m["role"] == "assistant").unwrap_or(messages.len());
+    for m in messages.iter_mut().take(latest_turn).skip(2) {
         if m["role"] == "tool"
             && let Some(c) = m["content"].as_str()
             && c.chars().count() > 600
@@ -920,6 +938,17 @@ fn context_message(language: &str, detected: bool, screen_follows: bool) -> Valu
     ) })
 }
 
+/// True when the request names the window in front by its title ("the Edge window 'Invoice 42' is open: …"): it
+/// is about that window, so its screen comes with the first turn (one model turn less than looking first).
+fn names_window(goal: &str, title: &str) -> bool {
+    let goal = goal.to_lowercase();
+    let unified = title.replace(" – ", " - ").replace(" — ", " - ").replace(" | ", " - ");
+    let parts: Vec<String> = unified.split(" - ").map(|p| p.trim().to_lowercase()).collect();
+    // The last part of a title with several is the app's name ("… - Microsoft Edge"), not this window's.
+    let own = if parts.len() > 1 { &parts[..parts.len() - 1] } else { &parts[..] };
+    own.iter().any(|part| part.chars().count() >= 8 && part.split_whitespace().count() >= 2 && goal.contains(part.as_str()))
+}
+
 /// True when an action's result says its effect was verified (read back, or the screen changed as expected).
 fn confirmed(result: &str) -> bool {
     let r = result.to_lowercase();
@@ -950,15 +979,6 @@ fn sounds_like_intent(text: &str) -> bool {
         "je vais ", "laisse-moi ", "laissez-moi ", "d'abord", "maintenant je", "voy a ", "déjame ", "ich werde ",
     ];
     t.is_empty() || t.ends_with(':') || t.ends_with('…') || t.ends_with("...") || STARTS.iter().any(|s| t.starts_with(s))
-}
-
-/// Called right before a new screen is added: keep the most recent screen (so the model still sees what it just
-/// read, e.g. a result shown before it closed the window) and drop older ones to keep the conversation cheap.
-fn drop_old_screens(messages: &mut [Value]) {
-    let screens: Vec<usize> = messages.iter().enumerate().filter(|(_, m)| is_screen(m)).map(|(i, _)| i).collect();
-    for &i in screens.iter().rev().skip(KEEP_SCREENS - 1) {
-        messages[i]["content"] = json!(OLD_SCREEN);
-    }
 }
 
 fn is_screen(m: &Value) -> bool {
@@ -1022,8 +1042,8 @@ fn task_message(goal: &str, user_name: Option<&str>, earlier: &[(String, String)
 /// The foreground app's built-in tips, the first time that app is in front during this task (None after that, or
 /// for apps Foxy has no tips for).
 ///
-/// They are a message of their own, not part of the screen message: `drop_old_screens` replaces old screens with
-/// a placeholder, but never touches these, so the tips stay for the rest of the task and are sent only once. They
+/// They are a message of their own, not part of the screen message: shortening the history replaces old screens
+/// with a placeholder, but never touches these, so the tips stay for the rest of the task and are sent only once. They
 /// sit outside the untrusted-screen tags because Foxy wrote them; only the exe name and window class/title (used
 /// for matching, never echoed) come from the screen.
 fn app_tips(scene: &Scene, sent: &mut HashSet<&'static str>) -> Option<Value> {
@@ -1131,17 +1151,6 @@ fn target_changed(planned: &Scene, now: &Scene, id: u32) -> Option<&'static str>
 /// Identifies the window the scene is about.
 fn window_key(scene: &Scene) -> (String, String, String) {
     (scene.process.clone(), scene.window_class.clone(), scene.window_title.clone())
-}
-
-/// The screen as a user message. Screen text is tagged so the model treats it as data, never instructions.
-/// `note` is Foxy's own remark about the last step, outside the tags.
-fn screen_message(scene: &Scene, note: Option<&str>) -> Value {
-    let mut content = format!("Screen now:\n<untrusted-screen-content>\n{}\n</untrusted-screen-content>", scene.to_text());
-    if let Some(note) = note {
-        content.push('\n');
-        content.push_str(note);
-    }
-    json!({ "role": "user", "content": content })
 }
 
 /// The web page or document in front: the largest visible document element (its text can be read at once).
@@ -1997,6 +2006,15 @@ mod tests {
     }
 
     #[test]
+    fn a_request_naming_the_window_in_front_gets_its_screen_first() {
+        let title = "Foxy eval form - Profil 1 – Microsoft Edge";
+        assert!(names_window("The Edge window 'Foxy eval form' is open: fill it in", title));
+        assert!(!names_window("open the Bluetooth settings", title));
+        assert!(!names_window("open microsoft edge", title), "the app's own name is not a window title");
+        assert!(!names_window("go to my profil", title), "single words are too loose");
+    }
+
+    #[test]
     fn notices_going_in_circles() {
         let r = |s: &str| s.to_string();
         assert!(!is_looping(&[], "click{\"id\":3}"));
@@ -2007,13 +2025,31 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_previous_screen_only() {
+    fn shortening_drops_screens_shots_and_long_results_but_keeps_the_turns() {
         let screen = |n: u32| json!({ "role": "user", "content": format!("Screen now:\n{n}") });
-        let mut m = vec![json!({ "role": "system", "content": "s" }), screen(1), screen(2), screen(3)];
-        drop_old_screens(&mut m);
-        assert_eq!(m[1]["content"], OLD_SCREEN);
+        let shot = shot_message(b"png", Shot { rect: Rect::new(0, 0, 10, 10), w: 10, h: 10 });
+        let turn = json!({ "role": "assistant", "content": "Opening Notepad.", "tool_calls": [] });
+        let long = json!({ "role": "tool", "tool_call_id": "t1", "content": "x".repeat(2000) });
+        let latest = json!({ "role": "assistant", "content": "", "tool_calls": [] });
+        let mut m = vec![
+            json!({ "role": "system", "content": "s" }),
+            json!({ "role": "user", "content": "Task: x" }),
+            screen(1),
+            turn.clone(),
+            long.clone(),
+            screen(2),
+            shot,
+            latest,
+            long.clone(),
+        ];
+        trim_history(&mut m);
+        assert_eq!(m[8], long, "the results of the latest turn are not read yet: they stay whole");
         assert_eq!(m[2]["content"], OLD_SCREEN);
-        assert_eq!(m[3]["content"], "Screen now:\n3");
+        assert_eq!(m[5]["content"], OLD_SCREEN, "the latest screen goes too: a full table follows");
+        assert_eq!(m[6]["content"], OLD_SHOT);
+        assert_eq!(m[3], turn, "the model's turns stay exactly (Claude's thinking is bound to them)");
+        assert!(m[4]["content"].as_str().unwrap().chars().count() < 700);
+        assert_eq!(m[1]["content"], "Task: x");
     }
 
     fn scene(process: &str) -> Scene {
@@ -2055,7 +2091,7 @@ mod tests {
         let tips = app_tips(&scene("notepad.exe"), &mut sent).unwrap();
         let screen = |n: u32| json!({ "role": "user", "content": format!("Screen now:\n{n}") });
         let mut m = vec![json!({ "role": "system", "content": "s" }), tips.clone(), screen(1), screen(2), screen(3)];
-        drop_old_screens(&mut m);
+        trim_history(&mut m);
         assert_eq!(m[1], tips);
         assert_eq!(m[2]["content"], OLD_SCREEN);
     }
@@ -2074,15 +2110,6 @@ mod tests {
         let c = m["content"].as_str().unwrap();
         assert!(c.contains("- User: open notepad\n  Foxy: Notepad is open."));
         assert!(c.ends_with("Task: type hello in it"));
-    }
-
-    #[test]
-    fn notes_go_outside_the_untrusted_tags() {
-        let m = screen_message(&Scene::default(), Some(NO_EFFECT));
-        let c = m["content"].as_str().unwrap();
-        assert!(c.starts_with("Screen now:"));
-        assert!(c.ends_with(NO_EFFECT));
-        assert!(c.find("</untrusted-screen-content>").unwrap() < c.find("Note:").unwrap());
     }
 
     #[test]
@@ -2112,7 +2139,7 @@ mod tests {
     }
 
     #[test]
-    fn screenshots_are_kept_for_one_call_only() {
+    fn screenshots_can_be_replaced_by_a_placeholder() {
         let shot = shot_message(b"png", Shot { rect: Rect::new(0, 0, 10, 10), w: 10, h: 10 });
         assert!(is_shot(&shot));
         assert_eq!(shot["content"][1]["image_url"]["url"], "data:image/png;base64,cG5n");

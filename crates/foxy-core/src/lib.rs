@@ -170,51 +170,76 @@ impl Scene {
     pub fn to_text(&self) -> String {
         let mut s = String::with_capacity(64 * (self.elements.len() + 8));
         s.push_str(&format!(
-            "screen {}x{} cursor=({},{})\nforeground window: \"{}\" app={} [{},{} {}x{}]\n",
-            self.screen.w, self.screen.h, self.cursor.0, self.cursor.1, clip(&self.window_title, 120), self.process,
-            self.window_rect.x, self.window_rect.y, self.window_rect.w, self.window_rect.h
+            "screen {}x{} cursor=({},{})\n{}\n",
+            self.screen.w, self.screen.h, self.cursor.0, self.cursor.1, self.window_line()
         ));
-        let page = self.page_url().map(origin);
+        let page = self.page_origin();
         for e in &self.elements {
-            s.push_str(&format!("#{} {}", e.id, e.role));
-            if !e.name.is_empty() {
-                s.push_str(&format!(" \"{}\"", clip(&e.name, 80)));
-            }
-            if let Some(v) = e.value.as_deref().filter(|v| !v.is_empty()) {
-                let v = if e.password {
-                    "•••".into()
-                } else if e.role == "link" {
-                    clip(&short_url(v, page), 70)
-                } else {
-                    clip(v, 90)
-                };
-                s.push_str(&format!(" value=\"{v}\""));
-            }
-            if let Some(l) = e.level {
-                s.push_str(&format!(" level={}[{}..{}]", num(l.value), num(l.min), num(l.max)));
-            }
-            if e.hidden {
-                s.push_str(" hidden");
-            } else {
-                // The centre is all the model needs to click; full rectangles cost ~40% more tokens.
-                let (cx, cy) = e.rect.center();
-                s.push_str(&format!(" @{cx},{cy}"));
-            }
-            for (on, flag) in [
-                (e.checked == Some(true), " on"),
-                (e.checked == Some(false), " off"),
-                (e.expanded, " expanded"),
-                (e.selected, " selected"),
-                (e.focused, " focused"),
-                (!e.enabled, " disabled"),
-                (e.password, " password"),
-            ] {
-                if on {
-                    s.push_str(flag);
-                }
-            }
+            s.push_str(&self.element_line(e, page));
             s.push('\n');
         }
+        s.push_str(&self.footer());
+        s
+    }
+
+    /// The window line of the table: title, app and where it is.
+    pub fn window_line(&self) -> String {
+        format!(
+            "foreground window: \"{}\" app={} [{},{} {}x{}]",
+            clip(&self.window_title, 120), self.process, self.window_rect.x, self.window_rect.y, self.window_rect.w, self.window_rect.h
+        )
+    }
+
+    /// The site of the page in front (for shortening link targets in [`Scene::element_line`]).
+    pub fn page_origin(&self) -> Option<&str> {
+        self.page_url().map(origin)
+    }
+
+    /// One element as a line of the table: `#id role "name" value="…" @x,y flags`.
+    pub fn element_line(&self, e: &Element, page: Option<&str>) -> String {
+        let mut s = format!("#{} {}", e.id, e.role);
+        if !e.name.is_empty() {
+            s.push_str(&format!(" \"{}\"", clip(&e.name, 80)));
+        }
+        if let Some(v) = e.value.as_deref().filter(|v| !v.is_empty()) {
+            let v = if e.password {
+                "•••".into()
+            } else if e.role == "link" {
+                clip(&short_url(v, page), 70)
+            } else {
+                clip(v, 90)
+            };
+            s.push_str(&format!(" value=\"{v}\""));
+        }
+        if let Some(l) = e.level {
+            s.push_str(&format!(" level={}[{}..{}]", num(l.value), num(l.min), num(l.max)));
+        }
+        if e.hidden {
+            s.push_str(" hidden");
+        } else {
+            // The centre is all the model needs to click; full rectangles cost ~40% more tokens.
+            let (cx, cy) = e.rect.center();
+            s.push_str(&format!(" @{cx},{cy}"));
+        }
+        for (on, flag) in [
+            (e.checked == Some(true), " on"),
+            (e.checked == Some(false), " off"),
+            (e.expanded, " expanded"),
+            (e.selected, " selected"),
+            (e.focused, " focused"),
+            (!e.enabled, " disabled"),
+            (e.password, " password"),
+        ] {
+            if on {
+                s.push_str(flag);
+            }
+        }
+        s
+    }
+
+    /// The lines after the elements: what was left out, what is scrolled away, the other windows.
+    pub fn footer(&self) -> String {
+        let mut s = String::new();
         if self.omitted > 0 {
             s.push_str(&format!("({} more elements not listed)\n", self.omitted));
         }
@@ -227,7 +252,7 @@ impl Scene {
         if !self.other_windows.is_empty() {
             s.push_str("other windows: ");
             let list: Vec<String> =
-                self.other_windows.iter().take(14).map(|(t, p)| format!("\"{}\" ({})", clip(t, 50), p)).collect();
+                self.other_windows.iter().take(10).map(|(t, p)| format!("\"{}\" ({})", clip(t, 40), p)).collect();
             s.push_str(&list.join(", "));
             s.push('\n');
         }

@@ -52,7 +52,8 @@ pub fn step(goal: &str, step: usize, route: &str, reply: &Reply, actions: &[(Str
         "kind": "step", "at": now_ms(), "task": foxy_core::clip(goal, 80), "step": step, "route": route,
         "model_ms": t.total_ms, "first_byte_ms": t.first_byte_ms, "first_tool_ms": t.first_tool_ms,
         "attempts": t.attempts, "streamed": t.streamed,
-        "input_tokens": reply.prompt_tokens, "cached_tokens": reply.cached_tokens, "output_tokens": reply.completion_tokens,
+        "input_tokens": reply.prompt_tokens, "cached_tokens": reply.cached_tokens, "cache_write_tokens": reply.cache_write_tokens, "cache_write_1h_tokens": reply.cache_write_1h_tokens,
+        "output_tokens": reply.completion_tokens,
         "actions": actions.iter().map(|(name, ms)| json!({ "tool": name, "ms": ms })).collect::<Vec<_>>(),
         "settle_ms": settle_ms,
     }));

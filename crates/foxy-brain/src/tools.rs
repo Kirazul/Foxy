@@ -25,11 +25,10 @@ pub fn schema() -> Value {
         }
         list.push(tool(
             "run_workflow",
-            "Replay a workflow that worked before (its id is shown with the plan), step by step: each step's control \
-            is found again on the current screen and the screen is checked after it. It stops and hands back where \
-            the screen differs, a value is missing or text must be typed; then continue yourself.",
+            "Replay a workflow that worked before (id shown with the plan), checking the screen after each step; it \
+            hands back where the screen differs or text must be typed.",
             json!({
-                "id": { "type": "string", "description": "the workflow id (8 characters)" },
+                "id": { "type": "string" },
                 "value": { "type": "string", "description": "the value for {1}, e.g. the app or word of this request" }
             }),
             &["id"],
@@ -38,53 +37,52 @@ pub fn schema() -> Value {
     tools
 }
 
-/// The screen, mouse and keyboard tools.
+/// The screen, mouse and keyboard tools. Descriptions stay short: how to work is in the system prompt.
 fn pc_schema() -> Value {
+    let coords = json!({ "type": "string", "enum": ["screen", "image", "grid"] });
+    let point = json!({ "type": "array", "items": { "type": "number" } });
+    let button = json!({ "type": "string", "enum": ["left", "right", "middle"] });
     json!([
-        tool("click", "Click an element by id (preferred), at screen coordinates x,y, at image_x,image_y (a point in the \
-            latest screenshot, in image pixels), or at gx,gy (0-1000 grid over the window: canvases, games, boards).", json!({
-            "id": { "type": "integer", "description": "element id from the latest screen" },
+        tool("click", "Click an element by id (preferred), or at x,y (screen), image_x,image_y (pixels of the latest \
+            screenshot) or gx,gy (0-1000 grid over the window: canvases, games, boards).", json!({
+            "id": { "type": "integer" },
             "x": { "type": "integer" }, "y": { "type": "integer" },
             "image_x": { "type": "integer" }, "image_y": { "type": "integer" },
             "gx": { "type": "number" }, "gy": { "type": "number" },
-            "button": { "type": "string", "enum": ["left", "right", "middle"] },
-            "count": { "type": "integer", "description": "2 double-click (open, select a word), 3 triple-click (select a line)" },
-            "hold_ms": { "type": "integer", "description": "long press: hold the button this long" },
-            "modifiers": { "type": "string", "description": "keys held during the click, e.g. \"ctrl\", \"shift\", \"ctrl+shift\" (one atomic click: nothing stays held)" }
+            "button": button,
+            "count": { "type": "integer", "description": "2 double-click, 3 triple-click" },
+            "hold_ms": { "type": "integer", "description": "long press" },
+            "modifiers": { "type": "string", "description": "keys held during the click, e.g. \"ctrl+shift\"" }
         }), &[]),
-        tool("type_text", "Type text into a field (id) or the focused one. A line break inside the text is a new line \
-            (never sends); to press Enter after the text (search, send, submit) set submit true. The result says if \
-            the field was read back (verified) and never types twice.", json!({
+        tool("type_text", "Type text into a field (id) or the focused one; read back when possible, never typed twice.", json!({
             "text": { "type": "string" },
             "id": { "type": "integer" },
-            "submit": { "type": "boolean", "description": "press Enter once the text is in" },
-            "paste": { "type": "boolean", "description": "paste it through the clipboard (restored after): use for long text, over ~200 characters" },
-            "method": { "type": "string", "enum": ["auto", "keys", "scancodes"], "description": "keys: real key presses only (autocomplete that needs keystrokes); scancodes: games and apps reading the raw keyboard" }
+            "submit": { "type": "boolean", "description": "press Enter after the text" },
+            "paste": { "type": "boolean", "description": "through the clipboard: for text over ~200 characters" },
+            "method": { "type": "string", "enum": ["auto", "keys", "scancodes"], "description": "keys: real key presses (autocomplete); scancodes: games, raw keyboard apps" }
         }), &["text"]),
-        tool("press_keys", "Press keys or shortcuts, e.g. \"enter\", \"ctrl+s\", \"alt+f4\", \"ctrl+l\". Space-separated for a sequence. \
-            hold_ms holds one key or combo down that long (games: \"w\" for 1000 ms). To hold Shift or Ctrl during a click or drag, use their modifiers.", json!({
+        tool("press_keys", "Press keys or shortcuts (\"enter\", \"ctrl+s\", \"ctrl+l\"), space-separated for a sequence. \
+            hold_ms holds one key or combo (games). For Shift or Ctrl during a click or drag use their modifiers.", json!({
             "keys": { "type": "string" },
             "hold_ms": { "type": "integer" }
         }), &["keys"]),
-        tool("scroll", "Scroll over an element (or the window centre), or at a point (at: [x, y] in coords). Positive \
-            amount scrolls down (or right with horizontal).", json!({
+        tool("scroll", "Scroll over an element (default: the window centre) or at a point. amount: wheel notches, + down \
+            (or right with horizontal), - up.", json!({
             "id": { "type": "integer" },
-            "amount": { "type": "integer", "description": "wheel notches, + down / - up" },
-            "at": { "type": "array", "items": { "type": "number" } },
-            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "amount": { "type": "integer" },
+            "at": point,
+            "coords": coords,
             "horizontal": { "type": "boolean" }
         }), &["amount"]),
-        tool("drag", "Drag with the mouse button held: sliders, files onto folders or other windows, selections, \
-            window edges, game pieces (chess), cards, map panning. from and to are element ids or [x, y] points in \
-            coords (screen pixels, image pixels of the latest screenshot, or a 0-1000 grid over the window); path adds \
-            points in between. One smooth, real drag; the result says what changed.", json!({
+        tool("drag", "One smooth real drag with the button held: sliders, files onto folders or windows, selections, \
+            window edges, game pieces, map panning. from/to: element id or [x, y] in coords; path adds points between.", json!({
             "from": { "description": "element id or [x, y]" },
             "to": { "description": "element id or [x, y]" },
-            "path": { "type": "array", "items": { "type": "array", "items": { "type": "number" } } },
-            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
-            "button": { "type": "string", "enum": ["left", "right", "middle"] },
-            "modifiers": { "type": "string", "description": "held during the drag, e.g. \"ctrl\" to copy, \"shift\"" },
-            "speed": { "type": "string", "enum": ["fast", "normal", "slow"], "description": "fast for game pieces and sliders, slow for drag-and-drop between apps" },
+            "path": { "type": "array", "items": point },
+            "coords": coords,
+            "button": button,
+            "modifiers": { "type": "string", "description": "e.g. \"ctrl\" to copy" },
+            "speed": { "type": "string", "enum": ["fast", "normal", "slow"], "description": "fast: game pieces, sliders; slow: between apps" },
             "hold_ms": { "type": "integer", "description": "hold still after pressing (long-press drags)" }
         }), &["from", "to"]),
         tool("draw", "Paint a picture in a canvas app (Paint, a web canvas) in ONE call: give scene, and Foxy lays it \
@@ -108,74 +106,65 @@ fn pc_schema() -> Value {
             "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
             "speed": { "type": "string", "enum": ["fast", "normal", "slow"] }
         }), &[]),
-        tool("guide", "Show the user where something is without clicking anything (\"how do I…\", \"where is…\"): marks \
-            on Foxy's overlay for some seconds. One per line: \"point #id \\\"label\\\"\" or \"point x y \\\"label\\\"\", \"circle #id\" \
-            or \"circle x y [r]\", \"arrow #id \\\"label\\\"\" or \"arrow x1 y1 x2 y2\", \"highlight #id\" or \"highlight x y w h\", \
-            \"clear\".", json!({
+        tool("guide", "Show the user where something is, without clicking: marks on Foxy's overlay, one per line: \
+            \"point #id \\\"label\\\"\" or \"point x y \\\"label\\\"\", \"circle #id\" or \"circle x y [r]\", \"arrow #id \
+            \\\"label\\\"\" or \"arrow x1 y1 x2 y2\", \"highlight #id\" or \"highlight x y w h\", \"clear\".", json!({
             "show": { "type": "string" },
-            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "coords": coords,
             "seconds": { "type": "number" }
         }), &["show"]),
-        tool("hover", "Rest the mouse over an element or point to open its tooltip or hover menu; the result lists \
-            what appeared while hovering.", json!({
+        tool("hover", "Rest the mouse over an element or point; lists what appeared (tooltips, hover menus).", json!({
             "id": { "type": "integer" },
-            "at": { "type": "array", "items": { "type": "number" } },
-            "coords": { "type": "string", "enum": ["screen", "image", "grid"] },
+            "at": point,
+            "coords": coords,
             "ms": { "type": "integer" }
         }), &[]),
-        tool("clipboard", "Read the clipboard's text, or put text on it (text given).", json!({
+        tool("clipboard", "Read the clipboard's text, or set it (text given).", json!({
             "text": { "type": "string" }
         }), &[]),
-        tool("window", "Move, resize, snap (left, right, top-left, …, center), maximize, minimize or restore the window \
-            Foxy works in (or the one whose title contains title). x, y, w, h in screen pixels.", json!({
+        tool("window", "Move, resize, snap, maximize, minimize or restore your window (or the one whose title contains \
+            title); x, y, w, h in screen pixels.", json!({
             "action": { "type": "string", "enum": ["move", "resize", "place", "snap", "maximize", "minimize", "restore"] },
             "to": { "type": "string", "description": "snap: left, right, top, bottom, top-left, top-right, bottom-left, bottom-right, center" },
             "x": { "type": "integer" }, "y": { "type": "integer" }, "w": { "type": "integer" }, "h": { "type": "integer" },
             "title": { "type": "string" }
         }), &["action"]),
-        tool("launch_app", "Open an app (by name, e.g. \"notepad\", \"word\", \"spotify\"; falls back to Start menu search), \
-            file, folder, settings page (ms-settings:...) or URL. Waits for its window to come up.", json!({
+        tool("launch_app", "Open an app by name (Start menu search as fallback), a file, folder, ms-settings: page or \
+            URL; returns once its window is up.", json!({
             "name": { "type": "string" }
         }), &["name"]),
         tool("focus_window", "Bring a window to the front by (part of) its title.", json!({
             "title": { "type": "string" }
         }), &["title"]),
-        tool("set_value", "Set a slider (volume, seek bar, zoom, brightness…) to a level, or replace a text field's whole \
-            text, by element id: no dragging, and it works on hidden elements (e.g. YouTube's Volume). For a slider give \
-            a number in its range, shown as level=value[min..max] (a time like \"1:30\" means 90 seconds). Foxy reports \
-            the new level.", json!({
+        tool("set_value", "Set a slider (also hidden ones, e.g. YouTube's volume) to a number in its range (a time like \
+            \"1:30\" is 90 s), or replace a text field's whole text, by element id. Reports the new level.", json!({
             "id": { "type": "integer" },
             "value": { "type": "string" }
         }), &["id", "value"]),
-        tool("read_text", "Read the text of the foreground window: a web page's or document's whole text, including \
-            what is scrolled out of view (fast, exact), else OCR of the visible pixels (canvases, games, images). \
-            Long pages come in parts: pass the offset it gives to read on.", json!({
-            "offset": { "type": "integer", "description": "character to start from (default 0)" }
+        tool("read_text", "Read your window's text: a page's or document's whole text, also what is scrolled away, else \
+            OCR of the pixels. Long pages come in parts: pass the offset it gives.", json!({
+            "offset": { "type": "integer" }
         }), &[]),
-        tool("look", "Read the element table of the window you work in (cheap, no picture). Call it first when the \
-            request is about what is on screen or you need element ids; acting tools bring the new screen anyway.", json!({}), &[]),
-        tool("see_screen", "Attach a screenshot of the window you work in to the next screen, to look at what the \
-            element table can't show (canvases, games, images, layout, colours). Boxes on it are numbered with element \
-            ids. zoom with an id crops around that element at full resolution.", json!({
-            "zoom": { "type": "integer", "description": "element id to look at closely" }
+        tool("look", "Read the element table of your window (cheap, no picture).", json!({}), &[]),
+        tool("see_screen", "Attach a screenshot of your window to the next screen (canvases, games, images, layout, \
+            colours); boxes on it are numbered with element ids. zoom: an element id to see at full resolution.", json!({
+            "zoom": { "type": "integer" }
         }), &[]),
-        tool("wait", "Wait for something: a number of seconds, or (better) until some text appears on screen \
-            (until_text), until it is gone (until_gone: \"Loading\", a dialog), or until the pixels of an area change \
-            (until_changed: element id or [x, y, w, h]; canvases, games, videos).", json!({
+        tool("wait", "Wait seconds, or better until text appears (until_text), is gone (until_gone), or the pixels of an \
+            area change (until_changed: element id or [x, y, w, h]).", json!({
             "seconds": { "type": "number" },
             "until_text": { "type": "string" },
             "until_gone": { "type": "string" },
             "until_changed": { "description": "element id or [x, y, w, h]" },
-            "coords": { "type": "string", "enum": ["screen", "image", "grid"] }
+            "coords": coords
         }), &[]),
-        tool("ask_user", "Ask the user a question and wait for the answer. Only for information only the user has \
-            (a password, a choice between real options); never to ask permission for what they already asked.", json!({
+        tool("ask_user", "Ask the user and wait for the answer: only for what only they know (a password, a real \
+            choice), never for permission they already gave.", json!({
             "question": { "type": "string" }
         }), &["question"]),
-        tool("done", "Finish the task, or answer right away when the request needs no action on the PC. The summary is shown in Foxy's speech bubble: the result or the answer to the \
-            user's question in 1-2 short, plain sentences in the language of the user's latest message (never the screen's); no markdown, no lists, no \"Done.\" prefix.", json!({
-            "summary": { "type": "string", "description": "e.g. \"12 × 7 = 84.\" or \"Bluetooth is now on.\"" },
-            "success": { "type": "boolean", "description": "false if the task could not be completed" }
+        tool("done", "Finish the task, or answer at once when no action on the PC is needed.", json!({
+            "summary": { "type": "string", "description": "1-2 short plain sentences in the user's language: the result or answer, e.g. \"12 × 7 = 84.\"" },
+            "success": { "type": "boolean", "description": "false if it could not be done" }
         }), &["summary", "success"]),
     ])
 }
