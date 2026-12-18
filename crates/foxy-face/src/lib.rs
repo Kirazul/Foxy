@@ -33,6 +33,7 @@ mod overlay;
 pub mod perf;
 mod popup;
 mod settings;
+pub mod sound;
 mod text;
 mod theme;
 mod tray;

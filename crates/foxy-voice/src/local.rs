@@ -13,12 +13,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow};
 
 use crate::fetch::{self, Artifact};
-use crate::sherpa::{self, Api, Recognizer, TransducerFiles};
+use crate::models::{self, VoiceModel};
+use crate::sherpa::{self, Api, Recognizer};
 use crate::wav;
 
 /// What Settings and `foxy doctor` call the offline model.
 pub const MODEL_NAME: &str = "NVIDIA FastConformer (English, French, German, Spanish)";
-/// The model's folder inside the voice folder (as named in its archive).
+/// The default model's folder inside the voice folder (as named in its archive).
+#[cfg(test)]
 const MODEL_DIR: &str = "sherpa-onnx-nemo-fast-conformer-transducer-en-de-es-fr-14288-int8";
 /// The loaded model is freed after this long without a take.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
@@ -83,9 +85,25 @@ pub fn is_complete(dir: &Path) -> bool {
     ARTIFACTS.iter().all(|a| fetch::has_files(dir, a))
 }
 
-/// The folder the engine is in, if it is anywhere.
+/// The folder the engine's runtime (the two DLLs) is in, if it is anywhere.
+pub fn runtime_folder() -> Option<PathBuf> {
+    folders().into_iter().find(|d| fetch::has_files(d, &RUNTIME))
+}
+
+/// The folder the engine's runtime is in, when it and the model in use ([`models::active`]) are both on this PC.
 pub fn installed() -> Option<PathBuf> {
-    folders().into_iter().find(|d| is_complete(d))
+    if let Some(dir) = folders().into_iter().find(|d| is_complete(d))
+        && (models::chosen().id == models::DEFAULT || !models::is_downloaded(models::chosen()))
+    {
+        return Some(dir);
+    }
+    let rt = runtime_folder()?;
+    models::is_downloaded(models::active()).then_some(rt)
+}
+
+/// The name of the model in use, for Settings and `foxy doctor`.
+pub fn active_model_name() -> &'static str {
+    models::active().name
 }
 
 /// The engine's folder, downloading it first if needed. `progress(done, total)` reports download bytes.
@@ -132,6 +150,7 @@ fn short_path(p: &Path) -> Option<String> {
 
 /// The loaded model, shared by every take.
 struct Engine {
+    model: &'static str,
     dir: PathBuf,
     recognizer: Recognizer,
     last_used: Instant,
@@ -155,21 +174,35 @@ fn threads() -> i32 {
     std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4) as i32)
 }
 
-/// Load the model from `dir` into `slot` unless it is already there.
-fn ensure_loaded<'a>(slot: &'a mut Option<Engine>, dir: &Path) -> Result<&'a mut Engine> {
-    if slot.as_ref().is_some_and(|e| e.dir != dir) {
+/// Drop the loaded model if it was loaded from `model_dir` (before its files are deleted).
+pub(crate) fn forget(model_dir: &Path) {
+    let mut slot = engine();
+    if slot.as_ref().is_some_and(|e| models::by_id(e.model).is_some_and(|m| e.dir.join(m.dir) == model_dir)) {
+        *slot = None;
+    }
+}
+
+/// Load `model` (its files in the voice folder `dir`; the runtime from `runtime`) into `slot` unless it is
+/// already there. Switching models frees the old one first.
+fn ensure_loaded<'a>(slot: &'a mut Option<Engine>, runtime: &Path, model: &'static VoiceModel, dir: &Path) -> Result<&'a mut Engine> {
+    if slot.as_ref().is_some_and(|e| e.dir != dir || e.model != model.id) {
         *slot = None;
     }
     if slot.is_none() {
-        let m = dir.join(MODEL_DIR);
-        let (encoder, decoder, joiner, tokens) =
-            (m.join("encoder.int8.onnx"), m.join("decoder.int8.onnx"), m.join("joiner.int8.onnx"), m.join("tokens.txt"));
-        let files = TransducerFiles { encoder: &encoder, decoder: &decoder, joiner: &joiner, tokens: &tokens };
-        let recognizer = Recognizer::new(api(dir)?, &files, threads())?;
-        *slot = Some(Engine { dir: dir.to_path_buf(), recognizer, last_used: Instant::now() });
+        let api = api(runtime)?;
+        let recognizer = models::with_files(model, dir, |files| Recognizer::new(api, files, threads()))?;
+        *slot = Some(Engine { model: model.id, dir: dir.to_path_buf(), recognizer, last_used: Instant::now() });
         start_reaper();
     }
     slot.as_mut().ok_or_else(|| anyhow!("the offline voice model is not loaded"))
+}
+
+/// The runtime folder, the model in use and its voice folder, if all are on this PC.
+fn ready() -> Option<(PathBuf, &'static VoiceModel, PathBuf)> {
+    let runtime = installed()?;
+    let model = models::active();
+    let dir = models::folder_of(model)?;
+    Some((runtime, model, dir))
 }
 
 /// Free the model once it has been idle for [`IDLE_UNLOAD`]. One background thread, only while a model is loaded.
@@ -198,10 +231,10 @@ fn start_reaper() {
 /// Load the model in the background if the engine is installed, so the take is transcribed the moment the user
 /// lets go. Never downloads. Call it when recording starts.
 pub fn warm_up() {
-    let Some(dir) = installed() else { return };
+    let Some((runtime, model, dir)) = ready() else { return };
     let _ = std::thread::Builder::new().name("foxy-voice-load".into()).spawn(move || {
         let mut slot = engine();
-        if let Ok(e) = ensure_loaded(&mut slot, &dir) {
+        if let Ok(e) = ensure_loaded(&mut slot, &runtime, model, &dir) {
             e.last_used = Instant::now();
         }
     });
@@ -209,9 +242,9 @@ pub fn warm_up() {
 
 /// Load the model now (blocking) and report how long that took. For `foxy doctor`.
 pub fn load() -> Result<Duration> {
-    let dir = installed().ok_or_else(|| anyhow!("the offline voice engine is not installed"))?;
+    let (runtime, model, dir) = ready().ok_or_else(|| anyhow!("the offline voice engine is not installed"))?;
     let started = Instant::now();
-    ensure_loaded(&mut engine(), &dir)?;
+    ensure_loaded(&mut engine(), &runtime, model, &dir)?;
     Ok(started.elapsed())
 }
 
@@ -223,10 +256,24 @@ pub fn transcribe(wav_bytes: &[u8]) -> Result<String> {
 
 /// Transcribe mono 16-bit samples at `rate` Hz.
 pub fn transcribe_samples(samples: &[i16], rate: u32) -> Result<String> {
-    let dir = install(&mut |_, _| {})?;
+    install(&mut |_, _| {})?;
+    let (runtime, model, dir) = ready().ok_or_else(|| anyhow!("the offline voice engine is not installed"))?;
     let audio: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
     let mut slot = engine();
-    let e = ensure_loaded(&mut slot, &dir)?;
+    let e = ensure_loaded(&mut slot, &runtime, model, &dir)?;
+    let text = e.recognizer.transcribe(&audio, rate)?;
+    e.last_used = Instant::now();
+    Ok(text)
+}
+
+/// Transcribe with a given catalog model whose files are in the voice folder `dir` (the runtime from `dir` or the
+/// usual folders). For trying a model before switching to it.
+pub fn transcribe_with(model: &'static VoiceModel, dir: &Path, samples: &[i16], rate: u32) -> Result<String> {
+    let runtime = if fetch::has_files(dir, &RUNTIME) { Some(dir.to_path_buf()) } else { runtime_folder() };
+    let runtime = runtime.ok_or_else(|| anyhow!("the offline voice engine is not installed"))?;
+    let audio: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
+    let mut slot = engine();
+    let e = ensure_loaded(&mut slot, &runtime, model, dir)?;
     let text = e.recognizer.transcribe(&audio, rate)?;
     e.last_used = Instant::now();
     Ok(text)

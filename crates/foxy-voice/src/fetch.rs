@@ -6,6 +6,7 @@ use std::io::{self, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -14,7 +15,7 @@ use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// A pinned archive and the files Foxy keeps from it.
-pub(crate) struct Artifact {
+pub struct Artifact {
     pub url: &'static str,
     pub sha256: &'static str,
     pub bytes: u64,
@@ -41,7 +42,34 @@ pub(crate) fn has_files(dir: &Path, art: &Artifact) -> bool {
 
 /// Download and unpack whatever is missing from `dir`. `progress(done, total)` is called as bytes arrive.
 pub(crate) fn install(dir: &Path, artifacts: &[&Artifact], progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
-    install_with(dir, artifacts, progress, &mut download)
+    install_with(dir, artifacts, progress, &mut |a, p, f| download(a, p, f, None))
+}
+
+/// [`install`] that stops (keeping the partial download for next time) as soon as `cancel` is set.
+pub(crate) fn install_cancellable(
+    dir: &Path,
+    artifacts: &[&Artifact],
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<()> {
+    install_with(dir, artifacts, progress, &mut |a, p, f| download(a, p, f, Some(cancel)))
+}
+
+/// The error [`install_cancellable`] returns when it was cancelled.
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("download cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// Where partial downloads of `art` wait under `dir` (deleted with the model).
+pub(crate) fn partial(dir: &Path, art: &Artifact) -> PathBuf {
+    dir.join(WORK_DIR).join(format!("{}.part", art.file_name()))
 }
 
 type Fetcher<'a> = dyn FnMut(&Artifact, &Path, &mut dyn FnMut(u64)) -> Result<()> + 'a;
@@ -135,7 +163,7 @@ fn agent() -> Agent {
 }
 
 /// Download `art` into `part`, resuming from what is already there.
-fn download(art: &Artifact, part: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
+fn download(art: &Artifact, part: &Path, progress: &mut dyn FnMut(u64), cancel: Option<&AtomicBool>) -> Result<()> {
     let mut have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
     if have > art.bytes {
         fs::remove_file(part)?;
@@ -168,6 +196,10 @@ fn download(art: &Artifact, part: &Path, progress: &mut dyn FnMut(u64)) -> Resul
         };
         out.write_all(&buf[..n])?;
         have += n as u64;
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            out.flush()?;
+            return Err(Cancelled.into());
+        }
         if have > art.bytes {
             bail!("{} is larger than expected", art.file_name());
         }
