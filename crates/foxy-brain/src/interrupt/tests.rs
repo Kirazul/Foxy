@@ -19,7 +19,7 @@ fn cases(tsv: &str) -> Vec<Case> {
                 _ => Awaiting::Nothing,
             };
             let goal = learned::goal(f[1]).expect("goal");
-            Case { awaiting, goal, text: f[2].to_string(), expected: f[3].to_string() }
+            Case { awaiting, goal, text: f[2].to_string(), expected: f[3].trim().to_string() }
         })
         .collect()
 }
