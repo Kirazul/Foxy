@@ -1,0 +1,82 @@
+# Blind split for the interjection classifier: written before the rules and never used to tune them; the test
+# only reports its accuracy and fails below a floor. Same columns as interrupt_eval.tsv.
+# context	goal	text	expected
+run	g1	Stop right now!	stop
+run	g1	Cancel it please	stop
+run	g1	Okay stop, that's enough	stop
+run	g2	Arrêtez	stop
+run	g2	annule tout	stop
+run	g3	Halt, stopp!	stop
+run	g3	Lass es	stop
+run	g4	Para ya	stop
+run	g4	Déjalo	stop
+run	g5	أوقف	stop
+run	g1	Hold on a sec	pause
+run	g1	wait a minute	pause
+run	g1	Just a second Foxy	pause
+run	g2	Attendez	pause
+run	g2	Un moment	pause
+run	g3	Sekunde	pause
+run	g3	Warte kurz	pause
+run	g4	Espera un segundo	pause
+run	g4	Momento	pause
+run	g5	ثانية	pause
+paused	g1	Okay, carry on	resume
+paused	g1	go ahead	resume
+paused	g1	you can go on now	resume
+paused	g2	vas-y, reprends	resume
+paused	g2	continuez	resume
+paused	g3	weitermachen	resume
+paused	g4	puedes seguir	resume
+paused	g5	واصل	resume
+run	g1	actually, address it to Tom	steer
+run	g1	instead of Sarah, write to Mike	steer
+run	g1	no not that, the work account	steer
+run	g1	also say thanks at the end	steer
+run	g2	add bananas as well	steer
+run	g2	en fait, ajoute du beurre	steer
+run	g2	non, utilise Word	steer
+run	g3	nimm lieber Edge	steer
+run	g3	auch nach Rom	steer
+run	g4	usa fechas en el nombre	steer
+run	g4	no, solo los PDF	steer
+run	g5	استخدم اللون الأحمر أيضا	steer
+run	g5	not the title, the subtitle	steer
+run	g1	then remind me to call mom	queue
+run	g1	once you're done, open YouTube	queue
+run	g2	ensuite, ouvre YouTube	queue
+run	g3	danach spiel Musik ab	queue
+run	g4	luego pon música	queue
+run	g5	بعدها افتح يوتيوب	queue
+run	g2	open YouTube	queue
+run	g1	forget that, play music instead	replace
+run	g2	oublie ça, ouvre YouTube	replace
+run	g3	vergiss es und öffne YouTube	replace
+run	g4	olvídalo, pon música	replace
+run	g1	what time is it now?	side
+run	g1	what are you up to?	side
+run	g2	tu fais quoi ?	side
+run	g3	wie viel Uhr ist es?	side
+run	g4	¿cómo va?	side
+run	g1	how long will it take?	side
+run	g1	who wrote Hamlet?	side
+run	g1	uh huh	noise
+run	g1	right	noise
+run	g2	ok d'accord	noise
+run	g3	gut	noise
+run	g4	bueno	noise
+run	g1	hm	noise
+approval	g1	yep	yes
+approval	g1	go ahead	yes
+approval	g2	ouais	yes
+approval	g3	klar	yes
+approval	g4	sí, adelante	yes
+approval	g5	حسنا	yes
+approval	g1	nah	no
+approval	g1	no way	no
+approval	g2	surtout pas	no
+approval	g3	nein danke	no
+approval	g5	لا تفعل	no
+question	g1	the marketing one	answer
+question	g3	Saturday morning	answer
+question	g2	arrête	stop

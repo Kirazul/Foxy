@@ -1,4 +1,4 @@
-//! Microphone capture with waveIn: 16 kHz mono 16-bit, ~100 ms buffers, on a dedicated thread. A [`Recorder`]
+//! Microphone capture with waveIn: 16 kHz mono 16-bit, 50 ms buffers, on a dedicated thread. A [`Recorder`]
 //! keeps one take; [`stream`] hands every buffer to a callback (the wake word listener).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -15,10 +15,10 @@ use windows::Win32::Media::Audio::{
 
 use crate::{SAMPLE_RATE, wav};
 
-/// Samples per buffer: 100 ms.
-const BUF_SAMPLES: usize = SAMPLE_RATE as usize / 10;
+/// Samples per buffer: 50 ms (the start of speech is noticed within one buffer).
+const BUF_SAMPLES: usize = SAMPLE_RATE as usize / 20;
 /// Buffers queued with the driver at once.
-const BUF_COUNT: usize = 4;
+const BUF_COUNT: usize = 8;
 /// Longest take.
 const MAX_SAMPLES: usize = SAMPLE_RATE as usize * 60;
 
@@ -58,14 +58,14 @@ impl Recorder {
         Ok(Recorder { stop, level, samples, thread: Some(thread) })
     }
 
-    /// RMS of the most recent ~100 ms, 0..1 (speech is typically 0.02–0.3). For a level meter.
+    /// RMS of the most recent 50 ms, 0..1 (speech is typically 0.02–0.3). For a level meter.
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
     /// A view of this take's level that another thread can watch (a level meter, the end-of-speech check).
     pub fn meter(&self) -> Meter {
-        Meter { level: self.level.clone(), stop: self.stop.clone() }
+        Meter { level: self.level.clone(), stop: self.stop.clone(), samples: self.samples.clone() }
     }
 
     /// Stop and return the take as WAV bytes with leading and trailing silence trimmed (200 ms kept).
@@ -99,6 +99,7 @@ impl Drop for Recorder {
 pub struct Meter {
     level: Arc<AtomicU32>,
     stop: Arc<AtomicBool>,
+    samples: Arc<Mutex<Vec<i16>>>,
 }
 
 impl Meter {
@@ -110,6 +111,11 @@ impl Meter {
     /// The take is still being recorded (false once it was stopped or dropped).
     pub fn recording(&self) -> bool {
         !self.stop.load(Ordering::SeqCst)
+    }
+
+    /// The take so far (16 kHz samples), to transcribe it early during a pause.
+    pub fn snapshot(&self) -> Vec<i16> {
+        self.samples.lock().map(|s| s.clone()).unwrap_or_default()
     }
 }
 

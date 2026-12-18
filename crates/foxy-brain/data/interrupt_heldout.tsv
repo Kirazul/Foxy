@@ -1,0 +1,208 @@
+# Held-out blind interrupt evaluation set (hand-written, not derived from repository data)
+# columns: context	goal	text	expected
+# goals: g1 email to Sarah about the meeting; g2 Notepad shopping list; g3 cheap flights to Paris; g4 rename files in Downloads; g5 bold title in Word
+# --- English ---
+run	g1	foxy stop	stop
+run	g3	ok cancel that forget the flights	stop
+run	g4	um no no stop stop dont rename anything	stop
+paused	g2	actually just cancel the whole thing	stop
+question	g5	never mind abort the task	stop
+run	g1	hold on a sec	pause
+run	g4	wait	pause
+run	g3	foxy um hang on hang on	pause
+run	g5	pause for a moment please	pause
+paused	g1	ok go ahead	resume
+paused	g4	carry on	resume
+paused	g3	you can continue now	resume
+paused	g2	alright keep going foxy	resume
+run	g1	make it more formal	steer
+run	g2	oh and add milk and eggs to the list	steer
+run	g3	only direct flights please	steer
+run	g4	use the date in the file names	steer
+paused	g5	and make it underlined too	steer
+run	g1	after that open the calculator	queue
+run	g2	when you're done check the weather for tomorrow	queue
+run	g3	then remind me to call mom at six	queue
+run	g5	um foxy once that's finished can you empty the recycle bin	queue
+run	g1	forget the email just open spotify instead	replace
+run	g3	actually scratch that look for hotels in Rome instead	replace
+run	g4	no leave the files, play some music instead	replace
+run	g2	nah drop it and set an alarm for 7 am instead	replace
+run	g3	what time is it	side
+run	g1	foxy what are you doing right now	side
+run	g4	how much longer is this gonna take	side
+run	g2	whats the capital of australia	side
+run	g1	mm-hmm	noise
+run	g3	ok	noise
+run	g2	thanks	noise
+run	g5	uh	noise
+approval	g1	yes send it	yes
+approval	g4	yeah go for it	yes
+approval	g1	no don't send it	no
+approval	g4	nope deny	no
+question	g1	the sarah from marketing	answer
+question	g3	um next friday returning sunday	answer
+# --- French ---
+run	g1	arrête	stop
+run	g3	foxy annule tout laisse tomber les vols	stop
+run	g4	euh non stop stop ne renomme rien	stop
+paused	g5	bon finalement annule la tâche	stop
+run	g2	attends deux secondes	pause
+run	g1	euh attends attends	pause
+run	g4	mets en pause s'il te plaît	pause
+run	g3	une seconde foxy	pause
+paused	g1	c'est bon tu peux reprendre	resume
+paused	g2	vas-y continue	resume
+paused	g4	ok reprends	resume
+paused	g5	allez on continue	resume
+run	g1	mets un ton plus amical	steer
+run	g2	ajoute du pain et des tomates	steer
+run	g3	plutôt en classe éco et sans escale	steer
+run	g5	et mets-le aussi en rouge	steer
+run	g1	après ça ouvre la calculatrice	queue
+run	g3	quand t'as fini crée-moi un rappel pour le dentiste demain	queue
+run	g2	ensuite ferme toutes les fenêtres	queue
+run	g4	euh foxy une fois que t'as terminé baisse la luminosité de l'écran	queue
+run	g5	ouvre le gestionnaire des tâches	queue
+run	g1	laisse tomber le mail ouvre plutôt youtube	replace
+run	g3	non oublie paris cherche-moi plutôt un resto pour ce soir	replace
+run	g4	arrête ça et range plutôt mon bureau	replace
+run	g2	en fait laisse le bloc-notes et mets-moi de la musique à la place	replace
+run	g3	il est quelle heure	side
+run	g1	tu fais quoi là	side
+run	g4	ça va prendre encore combien de temps	side
+run	g2	on est quel jour aujourd'hui	side
+run	g1	d'accord	noise
+run	g3	hmm	noise
+run	g2	merci	noise
+run	g5	ouais ouais	noise
+approval	g1	oui envoie-le	yes
+approval	g4	vas-y autorise	yes
+approval	g1	non n'envoie pas	no
+approval	g4	refuse	no
+approval	g3	non surtout pas	no
+question	g1	sarah dupont celle de la compta	answer
+question	g4	mets la date au début du nom	answer
+# --- German ---
+run	g1	stopp	stop
+run	g3	foxy hör auf brich das ab	stop
+run	g4	äh nein nein halt nichts umbenennen	stop
+paused	g2	lass es ganz sein abbrechen	stop
+approval	g4	brich die ganze aufgabe ab	stop
+run	g1	warte mal kurz	pause
+run	g5	moment	pause
+run	g3	äh warte warte	pause
+run	g2	pausier bitte kurz	pause
+paused	g1	okay mach weiter	resume
+paused	g4	du kannst weitermachen	resume
+paused	g3	weiter geht's	resume
+run	g1	schreib es etwas lockerer	steer
+run	g2	füg noch butter und käse hinzu	steer
+run	g3	nur flüge ab münchen	steer
+run	g4	nummerier sie einfach durch	steer
+run	g5	und mach die schrift auch größer	steer
+run	g1	danach öffne bitte den rechner	queue
+run	g2	wenn du fertig bist zeig mir das wetter für morgen	queue
+run	g3	und dann schalte den nachtmodus ein	queue
+run	g4	öffne outlook	queue
+run	g1	vergiss die mail und öffne stattdessen netflix	replace
+run	g3	vergiss die flüge reservier mir lieber einen tisch im restaurant	replace
+run	g4	lass die dateien mach stattdessen ein backup von meinen fotos	replace
+run	g5	nein vergiss word öffne lieber excel und mach eine tabelle	replace
+run	g3	wie spät ist es	side
+run	g1	was machst du gerade	side
+run	g4	wie lange dauert das noch	side
+run	g2	wie hoch ist die zugspitze	side
+run	g1	mhm	noise
+run	g3	okay	noise
+run	g5	danke	noise
+approval	g1	ja schick sie ab	yes
+approval	g4	ja erlauben	yes
+approval	g1	jo passt	yes
+approval	g1	nein nicht senden	no
+approval	g4	ablehnen	no
+question	g1	die sarah aus dem vertrieb	answer
+question	g3	vom zwölften bis zum achtzehnten	answer
+question	g5	das dokument heißt bericht final	answer
+# --- Spanish ---
+run	g1	para	stop
+run	g3	foxy cancela todo ya no quiero los vuelos	stop
+run	g4	este no no detente no cambies nada	stop
+question	g2	olvídalo cancela la tarea	stop
+run	g1	espera un momento	pause
+run	g5	espérate tantito	pause
+run	g3	este... aguanta aguanta	pause
+run	g2	pausa por favor	pause
+paused	g1	ya puedes seguir	resume
+paused	g4	dale continúa	resume
+paused	g3	sigue	resume
+paused	g5	vale retoma lo que estabas haciendo	resume
+run	g1	ponlo más corto	steer
+run	g2	agrega también arroz y frijoles	steer
+run	g3	que sean vuelos con equipaje incluido	steer
+run	g5	y ponlo en cursiva también	steer
+run	g1	después abre whatsapp	queue
+run	g2	cuando termines apaga el bluetooth	queue
+run	g3	luego recuérdame comprar los regalos	queue
+run	g4	abre la calculadora	queue
+run	g5	y cuando acabes con eso apaga la computadora	queue
+run	g1	mejor olvida el correo y abre twitch	replace
+run	g3	deja eso y búscame un restaurante cerca	replace
+run	g4	no ya deja los archivos y mejor ponme música	replace
+run	g2	cambio de planes abre el calendario en vez de eso	replace
+run	g3	qué hora es	side
+run	g1	oye qué estás haciendo	side
+run	g4	cuánto falta	side
+run	g2	quién ganó el mundial de 2010	side
+run	g1	ajá	noise
+run	g3	vale	noise
+run	g2	gracias	noise
+run	g5	mmm	noise
+approval	g1	sí mándalo	yes
+approval	g4	dale sí permítelo	yes
+approval	g1	no no lo envíes	no
+approval	g4	no deniégalo	no
+question	g1	la sarah del trabajo la que tiene el correo de gmail	answer
+question	g3	del 3 al 10 de marzo	answer
+question	g2	leche huevos pan y café	answer
+# --- Arabic ---
+run	g1	وقف	stop
+run	g3	فوكسي ألغِ المهمة كلها	stop
+run	g4	لا لا خلاص بطّل ما تبدّلش الأسماء	stop
+paused	g2	يعني خلاص ألغيها نهائياً	stop
+run	g1	استنى شوية	pause
+run	g5	لحظة من فضلك	pause
+run	g3	يعني انتظر انتظر	pause
+run	g4	أوقف مؤقتاً	pause
+paused	g1	كمّل	resume
+paused	g4	تفضل تابع	resume
+paused	g3	يلا كمل شغلك	resume
+run	g1	اكتبها بأسلوب رسمي أكثر	steer
+run	g2	زيد الحليب والخبز للقائمة	steer
+run	g3	رحلات مباشرة فقط	steer
+run	g5	وخلي العنوان في الوسط كمان	steer
+run	g1	بعد ما تخلص افتح الآلة الحاسبة	queue
+run	g2	وبعدين شوف لي حالة الطقس بكرة	queue
+run	g3	ثم ذكرني بموعد الطبيب الساعة الخامسة	queue
+run	g4	افتح برنامج الرسام	queue
+run	g1	انسَ الإيميل وافتح لي واتساب بدلاً من ذلك	replace
+run	g3	خلاص سيبك من الرحلات ودور لي على فندق في دبي	replace
+run	g4	اترك الملفات وشغل لي موسيقى بدلها	replace
+run	g5	لا يعني بدل هذا افتح لي إكسل	replace
+run	g3	كم الساعة	side
+run	g1	شو عم تعمل هلق	side
+run	g4	قديش باقي من الوقت	side
+run	g2	ما هي عاصمة اليابان	side
+run	g1	اممم	noise
+run	g3	طيب	noise
+run	g2	شكراً	noise
+approval	g1	نعم أرسلها	yes
+approval	g4	ايه موافق	yes
+approval	g1	أكيد اسمح	yes
+approval	g1	لا ما ترسلش	no
+approval	g4	ارفض	no
+approval	g3	لا لا تسمح	no
+question	g1	سارة من قسم المبيعات	answer
+question	g3	من عشرة لعشرين يناير	answer
+question	g4	حط التاريخ في أول اسم الملف	answer
+question	g5	الملف اسمه التقرير السنوي	answer

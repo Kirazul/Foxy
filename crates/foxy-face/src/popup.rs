@@ -128,6 +128,12 @@ enum Hot {
     /// Under your last message: send it again, or put it back in the input to change it.
     Retry(u64),
     Edit(u64),
+    /// Over the log while a task is paused, taken over or stopped: "▶ Resume" / "▶ Give back".
+    Resume,
+    /// A queued request (its label), its "Do now" and its ✕.
+    Queued(usize),
+    DoNow(usize),
+    Unqueue(usize),
 }
 
 /// What Foxy is doing, as the header's fox shows it at a glance.
@@ -276,6 +282,8 @@ fn phase(status: Option<&foxy_core::TaskStatus>) -> Option<(bool, bool, Option<S
         S::Looking | S::Retrying { .. } | S::Stalled { .. } => (true, false, Some(status?.line())),
         S::Acting { .. } | S::WaitingForApp { .. } => (false, false, Some(status?.line())),
         S::WaitingForYou { why: UserWait::Talking } => (false, false, None),
+        // Paused or taken over: the line says how to go on.
+        S::WaitingForYou { why: UserWait::Paused | UserWait::TookOver } => (false, false, Some(status?.line())),
         S::WaitingForYou { .. } => (false, true, None),
         S::Finished { .. } => return None,
     })
@@ -453,6 +461,8 @@ struct Popup {
     line: StatusLine,
     /// When the newest status arrived, until it is painted (the status latency measure).
     status_at: Option<Instant>,
+    /// The interruption state: phase, queue, resumable task (see [`set_control`]).
+    control: foxy_core::ControlView,
     /// How the last task ended, and when.
     outcome: Option<(bool, Instant)>,
     /// Steps of the running task, and the latest one's words.
@@ -589,6 +599,7 @@ pub fn init() -> anyhow::Result<()> {
             tracking_leave: false,
             pose: foxy_core::Pose::Peek,
             paused: false,
+            control: foxy_core::ControlView::default(),
             task_status: None,
             target: None,
             phase_since: ("", Instant::now()),
@@ -1144,6 +1155,17 @@ pub fn set_task_status(status: foxy_core::TaskStatus) {
     ui::wake();
 }
 
+/// Where an interruptible task stands (chips above the input: Resume / Give back, the queue).
+pub fn set_control(view: foxy_core::ControlView) {
+    with(|p| {
+        if p.control != view {
+            p.control = view;
+            p.relayout();
+        }
+    });
+    ui::wake();
+}
+
 pub fn set_paused(on: bool) {
     with(|p| {
         p.paused = on;
@@ -1221,6 +1243,20 @@ fn is_ours(hwnd: HWND) -> bool {
         pid
     };
     pid == std::process::id()
+}
+
+/// Tab in the input while a task runs: the request is lined up (true), not sent to the task.
+fn queue_input(edit: HWND) -> bool {
+    let text = edit_text(edit).trim().to_string();
+    if text.is_empty() || !with(|p| p.busy).unwrap_or(false) {
+        return false;
+    }
+    // SAFETY: clearing our own EDIT.
+    unsafe {
+        let _ = SetWindowTextW(edit, PCWSTR(win::wide("").as_ptr()));
+    }
+    ui::emit(FaceEvent::Queue(text));
+    true
 }
 
 fn submit() {
@@ -1748,6 +1784,9 @@ impl Popup {
         if !self.card {
             return None;
         }
+        if let Some((_, hot, _)) = self.control_chips().into_iter().find(|(r, _, _)| inside(Some(*r))) {
+            return Some(hot);
+        }
         if self.log.entries.is_empty() {
             return self.chips.iter().position(|c| inside(Some(*c))).map(Hot::Suggestion);
         }
@@ -1964,6 +2003,44 @@ impl Popup {
     }
 
     /// "↓ New messages", centred over the bottom of the log (client coordinates).
+    /// The interruption chips along the top of the full chat's log (client rects, what a click does, the label):
+    /// Resume or Give back while paused, taken over, or just stopped; each queued request with Do now and ✕.
+    fn control_chips(&self) -> Vec<(RECT, Hot, String)> {
+        use foxy_core::ControlPhase as P;
+        let Some(lr) = self.rects.log.filter(|_| self.card) else { return Vec::new() };
+        let c = &self.control;
+        let mut items: Vec<(Hot, String)> = Vec::new();
+        match c.phase {
+            P::Paused => items.push((Hot::Resume, format!("▶  {}", t(Msg::ResumeTask)))),
+            P::TookOver => items.push((Hot::Resume, format!("▶  {}", t(Msg::GiveBack)))),
+            P::Idle if c.resumable.is_some() => {
+                let goal = foxy_core::clip(c.resumable.as_deref().unwrap_or_default(), 28);
+                items.push((Hot::Resume, format!("▶  {}: {goal}", t(Msg::ResumeTask))));
+            }
+            _ => {}
+        }
+        let n = c.queue.len();
+        for (i, q) in c.queue.iter().enumerate().take(3) {
+            let label = format!("{}: {}", t(Msg::QueueTitle), foxy_core::clip(q, 28));
+            items.push((Hot::Queued(i), if n > 1 { format!("{label} ({})", i + 1) } else { label }));
+            items.push((Hot::DoNow(i), t(Msg::DoNow).to_string()));
+            items.push((Hot::Unqueue(i), "✕".to_string()));
+        }
+        let (h, gap, pad) = (self.px(26.0), self.px(6.0), self.px(10.0));
+        let (mut x, mut y) = (lr.left + self.px(10.0), lr.top + self.px(8.0));
+        let mut out = Vec::new();
+        for (hot, label) in items {
+            let w = self.text_width(|f| &f.label, &label) + 2 * pad;
+            if x + w > lr.right - self.px(10.0) && x > lr.left + self.px(10.0) {
+                x = lr.left + self.px(10.0);
+                y += h + gap;
+            }
+            out.push((RECT { left: x, top: y, right: (x + w).min(lr.right - self.px(10.0)), bottom: y + h }, hot, label));
+            x += w + gap;
+        }
+        out
+    }
+
     fn pill_rect(&self) -> Option<RECT> {
         if !(self.card && self.unseen && self.scroll > 0) {
             return None;
@@ -2650,6 +2727,22 @@ impl Popup {
             gfx::stroke_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, 1.0, t.border, 1.0);
             text::draw_line(log.dc, fonts.label.0, &format!("↓  {}", i18n::t(Msg::NewMessages)), r, t.text, DT_CENTER);
         }
+        // Resume / Give back and the queue, over the top of the log.
+        for (cr, hot, label) in self.control_chips() {
+            let t = self.theme;
+            let r = RECT { left: cr.left - lr.left, top: cr.top - lr.top, right: cr.right - lr.left, bottom: cr.bottom - lr.top };
+            let rf = RectF::new(r.left as f32 + 0.5, r.top as f32 + 0.5, (r.right - r.left) as f32 - 1.0, (r.bottom - r.top) as f32 - 1.0);
+            // The queued request itself is a label, not a button.
+            let label_only = matches!(hot, Hot::Queued(_));
+            let over = !label_only && self.hover == Some(hot);
+            let primary = hot == Hot::Resume;
+            let (bw, bh) = (log.w, log.h);
+            let fill = if over { theme::mix(t.raised, t.border, 0.6) } else { t.raised };
+            gfx::fill_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, fill, 1.0);
+            gfx::stroke_round_rect(log.px(), bw, bh, rf, rf.h / 2.0, 1.0, if primary || over { ACCENT } else { t.border }, 1.0);
+            let color = if label_only { t.secondary } else { t.text };
+            text::draw_line(log.dc, fonts.label.0, &label, r, color, DT_CENTER | DT_END_ELLIPSIS);
+        }
         let img = Image { w: log.w, h: log.h, px: log.px().to_vec() };
         let (w, h) = (dib.w, dib.h);
         gfx::copy(dib.px(), w, h, &img, lr.left, lr.top);
@@ -2904,6 +2997,10 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             if vk == VK_ESCAPE.0 {
                 escape();
+                return LRESULT(0);
+            }
+            // Tab while a task runs: line the request up for after it (Enter tells the task).
+            if vk == 0x09 && !key_down(VK_SHIFT.0) && queue_input(hwnd) {
                 return LRESULT(0);
             }
             if vk == VK_UP.0 && ctrl_only() {
@@ -3256,6 +3353,10 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 }
                 Some(Hot::Mic) => mic_click(),
                 Some(Hot::Stop) => ui::emit(FaceEvent::StopRequested),
+                Some(Hot::Resume) => ui::emit(FaceEvent::Resume),
+                Some(Hot::DoNow(i)) => ui::emit(FaceEvent::DoNow(i)),
+                Some(Hot::Queued(_)) => {}
+                Some(Hot::Unqueue(i)) => ui::emit(FaceEvent::Unqueue(i)),
                 Some(Hot::Settings) => ui::emit(FaceEvent::OpenSettings),
                 Some(Hot::Close) => hide(true),
                 Some(Hot::Suggestion(i)) => {
