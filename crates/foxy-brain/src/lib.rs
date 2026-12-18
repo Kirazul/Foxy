@@ -3,7 +3,7 @@
 mod agent;
 mod clocks;
 pub mod instant;
-mod knowledge;
+pub mod knowledge;
 mod llm;
 mod prompt;
 pub mod router;

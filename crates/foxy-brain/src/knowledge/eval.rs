@@ -1,0 +1,162 @@
+//! Checks of the built-in knowledge: every source parses, ids are unique, the size budget holds, and retrieval
+//! meets its targets on the hand-written query sets (`data/knowledge_eval.tsv`, used while tuning, and
+//! `data/knowledge_blind.tsv`, written after tuning stopped and never used to tune).
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use super::*;
+
+const EVAL: &str = include_str!("../../data/knowledge_eval.tsv");
+const BLIND: &str = include_str!("../../data/knowledge_blind.tsv");
+/// The compressed knowledge may grow to this size inside foxy.exe.
+const SIZE_BUDGET: usize = 1_500_000;
+/// App names an entry may use besides the app and site tips' names.
+const OTHER_APPS: &[&str] = &[
+    "Windows", "Control Panel", "Run dialog", "Firefox", "Device Manager", "Clock", "Sticky Notes", "OneDrive",
+];
+
+/// (accepted ids, language, query); ids "-" = nothing should be suggested.
+fn parse(tsv: &str) -> Vec<(Vec<String>, String, String)> {
+    tsv.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let mut p = l.splitn(3, '\t');
+            let ids = p.next().unwrap().split('|').map(str::to_string).collect();
+            (ids, p.next().unwrap().to_string(), p.next().expect(l).to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn every_source_parses_with_unique_ids_and_known_apps() {
+    let mut ids = HashSet::new();
+    let known: HashSet<&str> = APPS.iter().chain(SITES).map(|a| a.name).chain(OTHER_APPS.iter().copied()).collect();
+    let sources = base::sources();
+    assert!(sources.len() >= 7, "{} files", sources.len());
+    let mut total = 0;
+    for (name, text) in &sources {
+        let entries = base::parse(name, text).unwrap_or_else(|e| panic!("{e}"));
+        for e in entries {
+            assert!(ids.insert(e.id.clone()), "duplicate id {}", e.id);
+            assert!(known.contains(e.app.as_str()), "{}: unknown app \"{}\"", e.id, e.app);
+            assert!(e.source.contains("2026"), "{}: the source needs its check date", e.id);
+            assert!(e.render().chars().count() <= 1200, "{} is too long to send", e.id);
+            total += 1;
+        }
+    }
+    assert_eq!(total, base::entries().len());
+    println!("{total} entries in {} files, {} bytes packed", sources.len(), base::packed_size());
+    assert!(total >= 700, "{total} entries");
+    assert!(base::packed_size() <= SIZE_BUDGET, "{} bytes", base::packed_size());
+    // Every ms-settings: URI of Microsoft's list is in some entry (the list is in the settings file's header).
+    let settings = sources.iter().find(|(n, _)| n == "settings.txt").unwrap();
+    let uris: HashSet<&str> = settings.1.split("ms-settings:").skip(1).map(|r| r.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).next().unwrap_or_default()).collect();
+    assert!(uris.len() >= 170, "{} distinct ms-settings pages", uris.len());
+}
+
+struct Score {
+    n: usize,
+    top1: usize,
+    top3: usize,
+    injected_right: usize,
+    negatives: usize,
+    negatives_injected: usize,
+}
+
+fn score(set: &str, name: &str) -> Score {
+    let entries = base::entries();
+    let all: HashSet<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+    let mut s = Score { n: 0, top1: 0, top3: 0, injected_right: 0, negatives: 0, negatives_injected: 0 };
+    let mut per_lang: HashMap<String, (usize, usize)> = HashMap::new();
+    for (ids, lang, q) in parse(set) {
+        let hits = search_builtin(&q, 3, None);
+        if ids == ["-"] {
+            s.negatives += 1;
+            if hits.first().is_some_and(|h| h.score >= INJECT_MIN) {
+                s.negatives_injected += 1;
+                println!("  {name}: would inject for a request with no entry: {q} -> {} ({:.2})", hits[0].id, hits[0].score);
+            }
+            continue;
+        }
+        for id in &ids {
+            assert!(all.contains(id.as_str()), "{name}: unknown id {id} for {q}");
+        }
+        s.n += 1;
+        let pos = hits.iter().position(|h| ids.contains(&h.id));
+        let l = per_lang.entry(lang.clone()).or_default();
+        l.0 += 1;
+        if pos.is_some() {
+            s.top3 += 1;
+            l.1 += 1;
+        }
+        if pos == Some(0) {
+            s.top1 += 1;
+            if hits[0].score >= INJECT_MIN {
+                s.injected_right += 1;
+            }
+        }
+        if pos.is_none() {
+            let got: Vec<String> = hits.iter().map(|h| format!("{} {:.2}", h.id, h.score)).collect();
+            println!("  {name} miss [{lang}] {q} (want {}) got {got:?}", ids.join("|"));
+        }
+    }
+    let f = |x: usize, n: usize| x as f32 / n.max(1) as f32;
+    let mut langs: Vec<_> = per_lang.into_iter().collect();
+    langs.sort();
+    println!(
+        "{name}: {} queries, top-1 {:.3}, top-3 {:.3}, injected and right {:.3}; {} negatives, injected {:.3}; per language top-3: {}",
+        s.n,
+        f(s.top1, s.n),
+        f(s.top3, s.n),
+        f(s.injected_right, s.n),
+        s.negatives,
+        f(s.negatives_injected, s.negatives),
+        langs.iter().map(|(l, (n, h))| format!("{l} {:.2} ({n})", f(*h, *n))).collect::<Vec<_>>().join(", ")
+    );
+    s
+}
+
+#[test]
+fn retrieval_meets_its_targets() {
+    for (set, name, min_top3) in [(EVAL, "eval", 0.9), (BLIND, "blind", 0.9)] {
+        let s = score(set, name);
+        assert!(s.n >= if name == "eval" { 300 } else { 100 }, "{name}: {} queries", s.n);
+        assert!(s.top3 as f32 / s.n as f32 >= min_top3, "{name}: top-3 {}/{}", s.top3, s.n);
+        assert!(s.negatives >= 20);
+        assert!(s.negatives_injected as f32 / s.negatives as f32 <= 0.1, "{name}: too many suggestions for unrelated requests");
+    }
+}
+
+#[test]
+fn every_language_is_in_the_eval_set() {
+    let set = parse(EVAL);
+    for lang in ["en", "fr", "de", "es", "ar"] {
+        assert!(set.iter().filter(|(ids, l, _)| l == lang && ids != &["-"]).count() >= 45, "{lang}");
+    }
+}
+
+#[test]
+fn queries_take_well_under_five_milliseconds() {
+    let set = parse(EVAL);
+    let _ = search_builtin("warm up", 3, None);
+    let t = Instant::now();
+    for (_, _, q) in &set {
+        std::hint::black_box(search_builtin(q, 3, None));
+    }
+    let per = t.elapsed() / set.len() as u32;
+    println!("{per:?} per query (debug builds are several times slower than release)");
+    assert!(per < Duration::from_millis(5), "{per:?}");
+}
+
+#[test]
+fn first_turn_only_when_relevant() {
+    let msg = first_turn("open bluetooth settings").expect("knowledge for a settings request");
+    assert!(msg.contains("ms-settings:bluetooth"), "{msg}");
+    assert!(msg.lines().count() <= 1 + INJECT_MAX);
+    assert!(first_turn("write a haiku about foxes").is_none());
+    let tool_out = tool(&json!({ "query": "afficher les fichiers cachés" }), "explorer.exe");
+    assert!(tool_out.contains("Hidden items"), "{tool_out}");
+    assert!(tool(&json!({ "query": "" }), "").contains("needs a query"));
+    assert!(tool(&json!({ "query": "x", "web": true }), "").contains("web lookup is off") || web::enabled());
+}

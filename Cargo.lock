@@ -486,6 +486,7 @@ dependencies = [
  "foxy-eyes",
  "foxy-guard",
  "foxy-hands",
+ "miniz_oxide 0.9.1",
  "serde",
  "serde_json",
  "ureq",

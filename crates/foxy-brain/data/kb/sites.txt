@@ -1,0 +1,87 @@
+; Web sites: direct addresses that do a job in one step (launch_app "<url>" or ctrl+l + type_text), and where
+; search, sign-in and settings are. <words> = the search words joined with + (or %20). Sign-in and passwords are
+; always the user's to type.
+@src Each site's own public URL patterns (the same ones the site tips use), checked 2026-12-18
+@set web Web browser
+- https://www.youtube.com/results?search_query=<words> :: YouTube search | search youtube | find a video on youtube | rechercher sur youtube | auf YouTube suchen | buscar en youtube | البحث في يوتيوب
+- https://music.youtube.com/search?q=<words> :: YouTube Music search | rechercher sur youtube music | YouTube Music suchen
+- https://www.google.com/search?q=<words> :: Google search | search the web | look it up online | rechercher sur google | googeln | buscar en google | البحث في جوجل
+- https://www.google.com/search?q=<words>&udm=2 :: Google Images search | find pictures of | images google | Google Bilder | imágenes de google | صور جوجل
+- https://news.google.com/search?q=<words> :: Google News search | latest news about | actualités google | Google News | noticias de google | أخبار جوجل
+- https://www.google.com/maps/search/?api=1&query=<words> :: Google Maps place search | find on the map | where is | chercher sur la carte | auf der Karte suchen | buscar en el mapa | البحث في الخرائط
+- https://www.google.com/maps/dir/?api=1&origin=<from>&destination=<to>&travelmode=driving :: Google Maps directions | route from a to b | how long to drive to | itinéraire | Route berechnen | cómo llegar | الاتجاهات
+- https://translate.google.com/?sl=auto&tl=<lang>&text=<words>&op=translate :: Google Translate | translate text | traduire | übersetzen | traducir | ترجمة
+- https://www.google.com/travel/flights?q=<words> :: Google Flights search | cheap flights to | vols pas chers | Flüge suchen | vuelos baratos | رحلات طيران
+- https://scholar.google.com/scholar?q=<words> :: Google Scholar search | research papers about | articles scientifiques | wissenschaftliche Artikel | artículos académicos
+- https://www.bing.com/search?q=<words> :: Bing search | rechercher sur bing | Bing-Suche | buscar en bing
+- https://duckduckgo.com/?q=<words> :: DuckDuckGo search | private search | recherche duckduckgo | DuckDuckGo-Suche
+- https://www.perplexity.ai/search?q=<words> :: Perplexity answer search | ask perplexity | demander à perplexity
+- https://en.wikipedia.org/w/index.php?search=<words> :: Wikipedia search (en.; fr., de., es., ar. for other languages) | search wikipedia | rechercher sur wikipédia | Wikipedia durchsuchen | buscar en wikipedia | البحث في ويكيبيديا
+- https://www.amazon.com/s?k=<words> :: Amazon search (keep the country domain: amazon.fr, amazon.de, amazon.es) | search amazon | chercher sur amazon | bei Amazon suchen | buscar en amazon | البحث في أمازون
+- https://www.amazon.com/gp/css/order-history :: Amazon orders (your orders) | track my amazon order | mes commandes amazon | meine Bestellungen | mis pedidos | طلباتي
+- https://www.ebay.com/sch/i.html?_nkw=<words> :: eBay search | chercher sur ebay | bei eBay suchen | buscar en ebay
+- https://www.leboncoin.fr/recherche?text=<words> :: Leboncoin search (France) | chercher sur leboncoin
+- https://github.com/search?q=<words>&type=repositories :: GitHub repository search | find a repo | chercher un dépôt github | GitHub durchsuchen | buscar en github
+- https://stackoverflow.com/search?q=<words> :: Stack Overflow search | programming question | question de programmation
+- https://www.reddit.com/search/?q=<words> :: Reddit search | rechercher sur reddit | Reddit durchsuchen | buscar en reddit
+- https://x.com/search?q=<words>&f=live :: X (Twitter) search, latest posts | search twitter | rechercher sur twitter | auf X suchen | buscar en twitter
+- https://www.linkedin.com/jobs/search/?keywords=<words> :: LinkedIn job search | find jobs | chercher un emploi | Jobs suchen | buscar empleo | البحث عن وظيفة
+- https://www.linkedin.com/search/results/people/?keywords=<words> :: LinkedIn people search | trouver une personne sur linkedin | Personen suchen
+- https://www.facebook.com/search/top?q=<words> :: Facebook search | rechercher sur facebook | auf Facebook suchen | buscar en facebook
+- https://www.instagram.com/explore/tags/<tag>/ :: Instagram hashtag page | hashtag instagram
+- https://www.tiktok.com/search?q=<words> :: TikTok search | rechercher sur tiktok | TikTok durchsuchen | buscar en tiktok
+- https://www.pinterest.com/search/pins/?q=<words> :: Pinterest search | ideas on pinterest | idées pinterest | Pinterest Ideen
+- https://www.twitch.tv/search?term=<words> :: Twitch search | find a streamer | chercher un streamer | Streamer suchen
+- https://open.spotify.com/search/<words> :: Spotify web search | écouter sur spotify | auf Spotify suchen | buscar en spotify
+- https://www.deezer.com/search/<words> :: Deezer search | rechercher sur deezer
+- https://soundcloud.com/search?q=<words> :: SoundCloud search | rechercher sur soundcloud
+- https://www.netflix.com/search?q=<words> :: Netflix search | chercher un film sur netflix | auf Netflix suchen | buscar en netflix
+- https://www.imdb.com/find/?q=<words> :: IMDb search (film, actor) | fiche d'un film | Film suchen | buscar película
+- https://www.booking.com/searchresults.html?ss=<place> :: Booking.com hotel search | find a hotel in | chercher un hôtel | Hotel suchen | buscar hotel | البحث عن فندق
+- https://www.airbnb.com/s/<place>/homes :: Airbnb search | location airbnb | Unterkunft | alojamiento
+- https://www.wolframalpha.com/input?i=<words> :: Wolfram|Alpha (maths, units, facts) | solve an equation | résoudre une équation | Gleichung lösen | resolver ecuación
+- https://www.chess.com/play/computer :: Chess.com: play against the computer | play chess against a bot | jouer aux échecs contre l'ordinateur | Schach gegen den Computer | ajedrez contra la computadora | شطرنج ضد الكمبيوتر
+- https://lichess.org/editor :: Lichess board editor and analysis (lichess.org/analysis) | analyse d'échecs | Schachanalyse | análisis de ajedrez
+- https://mail.google.com/mail/?view=cm&fs=1&to=<to>&su=<subject>&body=<body> :: Gmail: compose a new email prefilled | write an email in gmail | écrire un mail gmail | E-Mail in Gmail schreiben | redactar correo en gmail :: sending needs the user's OK
+- https://mail.google.com/mail/u/0/#search/<words> :: Gmail search | find an email | chercher un mail | E-Mail suchen | buscar correo
+- https://mail.google.com/mail/u/0/#settings/general :: Gmail settings | paramètres gmail | Gmail-Einstellungen | configuración de gmail
+- https://outlook.live.com/mail/0/deeplink/compose?to=<to>&subject=<subject>&body=<body> :: Outlook.com: compose a new email (work accounts: outlook.office.com/mail/deeplink/compose) | écrire un mail outlook | E-Mail in Outlook schreiben
+- https://calendar.google.com/calendar/render?action=TEMPLATE&text=<title>&dates=<start>/<end> :: Google Calendar: new event prefilled (dates like 20261218T100000/20261218T110000) | add to google calendar | ajouter un événement | Termin hinzufügen | crear evento
+- https://docs.new :: New Google Doc (sheets.new, slides.new, forms.new) | create a google doc | nouveau document google | neues Google-Dokument | nuevo documento de google
+- https://drive.google.com/drive/search?q=<words> :: Google Drive search | find a file in drive | chercher dans drive | in Drive suchen | buscar en drive
+- https://myaccount.google.com :: Google Account settings | compte google | Google-Konto | cuenta de google
+- https://account.microsoft.com :: Microsoft account page (subscriptions, devices) | compte microsoft | Microsoft-Konto | cuenta microsoft
+- https://web.whatsapp.com/send?phone=<number>&text=<text> :: WhatsApp Web: chat with a number (country code, digits only) | whatsapp message | message whatsapp | WhatsApp-Nachricht | mensaje de whatsapp :: sending needs the user's OK
+- https://web.telegram.org :: Telegram Web | telegram
+- https://chatgpt.com :: ChatGPT new chat | ask chatgpt | demander à chatgpt
+- https://claude.ai/new :: Claude new chat | ask claude
+- https://gemini.google.com/app :: Gemini new chat | ask gemini
+- https://copilot.microsoft.com :: Microsoft Copilot on the web | copilot web
+- https://www.office.com :: Microsoft 365 web home (Word, Excel, PowerPoint online) | office en ligne | Office online
+- https://speed.cloudflare.com :: Internet speed test | test my internet speed | test de débit | Geschwindigkeitstest | prueba de velocidad | اختبار سرعة الإنترنت :: fast.com and speedtest.net work too
+- https://www.google.com/search?q=weather+<place> :: Weather forecast | météo | Wetter | el tiempo | الطقس
+- https://www.google.com/search?q=<amount>+<from>+to+<to> :: Currency or unit conversion | convert dollars to euros | convertir des euros | Währung umrechnen | convertir moneda | تحويل العملات
+- https://time.is/<place> :: Current time in a city | heure à | Uhrzeit in | hora en | الوقت في
+- chrome://settings :: Chrome settings page | paramètres chrome
+- edge://settings :: Edge settings page | paramètres edge
+- about:preferences :: Firefox settings page | paramètres firefox
+
+== Where to sign in, search and change settings on common sites
+id: web-site-layout
+aka: where is the login button | sign in to a website | account settings on a website | find the search box | se connecter au site | anmelden | iniciar sesión | تسجيل الدخول
+app: Web browser
+steps: Search box: usually at the top centre or behind a magnifier icon; "/" focuses it on YouTube, GitHub, Gmail-like sites. Sign in / Se connecter / Anmelden / Iniciar sesión: top right. Account and settings: the profile picture or initials at the top right > Settings (Paramètres / Einstellungen / Configuración). Cookie banners: prefer "Reject all" / "Tout refuser" / "Alle ablehnen" / "Rechazar todo".
+note: Passwords and one-time codes are the user's to type.
+
+== YouTube: settings, history, subscriptions
+id: web-youtube-pages
+aka: youtube history | youtube subscriptions | youtube settings | watch later | historique youtube | abonnements | YouTube-Verlauf | Abos | historial de youtube | suscripciones
+app: Web browser
+steps: youtube.com/feed/history (history), youtube.com/feed/subscriptions, youtube.com/playlist?list=WL (Watch later), youtube.com/account (settings).
+
+== Netflix, Spotify and Amazon account pages
+id: web-account-pages
+aka: cancel subscription | manage subscription | account page | gérer l'abonnement | Abo verwalten | gestionar suscripción | إدارة الاشتراك
+app: Web browser
+steps: netflix.com/account, spotify.com/account/overview, amazon.com/gp/css/order-history (orders), amazon.com/mc (Prime / memberships).
+note: Cancelling or paying is the user's decision; Foxy opens the page and stops before confirming.

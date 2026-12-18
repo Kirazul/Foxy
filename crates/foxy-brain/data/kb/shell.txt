@@ -1,0 +1,181 @@
+; shell: folder names, Control Panel canonical names and Run-dialog commands. Each is a launch_app target.
+; shell: names: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions (Name values) on Windows
+; 11 24H2. Control Panel names: the System.ApplicationName of each ControlPanel\NameSpace class on the same PC.
+@src Windows 11 24H2 registry (FolderDescriptions Name values), read 2026-12-18
+@set folder File Explorer
+- shell:Downloads :: Downloads folder | open downloads | my downloads | téléchargements | dossier téléchargements | Downloads-Ordner | descargas | carpeta de descargas | التنزيلات
+- shell:Personal :: Documents folder | my documents | mes documents | Dokumente | mis documentos | المستندات
+- shell:Desktop :: Desktop folder | files on the desktop | bureau | dossier du bureau | Desktop-Ordner | escritorio | سطح المكتب
+- shell:My Pictures :: Pictures folder | my pictures | photos folder | images | mes images | Bilder | imágenes | الصور
+- shell:My Music :: Music folder | my music | musique | Musik | música | الموسيقى
+- shell:My Video :: Videos folder | my videos | vidéos | Videos | vídeos | الفيديو
+- shell:Screenshots :: Screenshots folder | where are my screenshots | captures d'écran | Screenshots-Ordner | capturas de pantalla | لقطات الشاشة :: win+print screen saves here
+- shell:Camera Roll :: Camera Roll folder | pellicule | Eigene Aufnahmen | álbum de cámara
+- shell:Captures :: Game captures folder | game clips | xbox recordings | captures de jeu | Spielaufnahmen | capturas de juegos
+- shell:Profile :: User profile folder | home folder | c:\users\name | dossier utilisateur | Benutzerordner | carpeta de usuario
+- shell:OneDrive :: OneDrive folder | dossier onedrive | OneDrive-Ordner | carpeta onedrive
+- shell:Startup :: Startup folder (this user) | apps that start at sign-in | dossier démarrage | Autostart-Ordner | carpeta de inicio
+- shell:Common Startup :: Startup folder for all users | démarrage tous les utilisateurs | Autostart alle Benutzer
+- shell:AppsFolder :: All apps folder (every installed app, including Store apps) | applications | toutes les applications | alle Apps | todas las aplicaciones
+- shell:RecycleBinFolder :: Recycle Bin | trash | corbeille | Papierkorb | papelera de reciclaje | سلة المحذوفات
+- shell:MyComputerFolder :: This PC | my computer | drives | ce pc | poste de travail | Dieser PC | este equipo | هذا الكمبيوتر
+- shell:NetworkPlacesFolder :: Network folder | computers on the network | réseau | Netzwerk | red
+- shell:ControlPanelFolder :: Control Panel | panneau de configuration | Systemsteuerung | panel de control | لوحة التحكم
+- shell:PrintersFolder :: Printers folder (classic) | imprimantes | Drucker
+- shell:ConnectionsFolder :: Network Connections | connexions réseau | Netzwerkverbindungen | conexiones de red
+- shell:ChangeRemoveProgramsFolder :: Programs and Features (uninstall programs) | programmes et fonctionnalités | Programme und Features
+- shell:AppUpdatesFolder :: Installed Updates | mises à jour installées | installierte Updates | actualizaciones instaladas
+- shell:Fonts :: Fonts folder | polices | Schriftarten | fuentes
+- shell:SendTo :: Send To menu folder | envoyer vers | Senden an | enviar a
+- shell:Recent :: Recent items | recent files | éléments récents | zuletzt verwendet | elementos recientes
+- shell:AppData :: AppData Roaming folder | %appdata% | données d'application | Anwendungsdaten
+- shell:Local AppData :: AppData Local folder | %localappdata%
+- shell:LocalAppDataLow :: AppData LocalLow folder
+- shell:Common AppData :: ProgramData folder | %programdata%
+- shell:ProgramFiles :: Program Files folder | programmes | Programme | archivos de programa
+- shell:ProgramFilesX86 :: Program Files (x86) folder
+- shell:Windows :: Windows folder | c:\windows
+- shell:System :: System32 folder
+- shell:Start Menu :: Start Menu folder (this user) | menu démarrer | Startmenü
+- shell:Programs :: Start menu Programs folder (this user)
+- shell:Common Programs :: Start menu Programs folder (all users)
+- shell:Templates :: Templates folder | modèles | Vorlagen | plantillas
+- shell:Favorites :: Favorites folder | favoris | Favoriten | favoritos
+- shell:Links :: Links folder | liens
+- shell:SavedGames :: Saved Games folder | jeux enregistrés | gespeicherte Spiele | juegos guardados
+- shell:Searches :: Saved searches folder | recherches
+- shell:Public :: Public folder | public | Öffentlich | acceso público
+- shell:Common Desktop :: Public Desktop folder | bureau public
+- shell:Common Documents :: Public Documents folder | documents publics
+- shell:CommonDownloads :: Public Downloads folder
+- shell:Libraries :: Libraries | bibliothèques | Bibliotheken | bibliotecas
+- shell:User Pinned :: Taskbar pinned items folder | éléments épinglés
+- shell:Quick Launch :: Quick Launch folder
+- shell:History :: Internet history folder
+- shell:Cache :: Internet cache folder (INetCache)
+- shell:Cookies :: Cookies folder
+- shell:CD Burning :: CD burning staging folder
+- shell:Playlists :: Playlists folder | listes de lecture | Wiedergabelisten
+- shell:Ringtones :: Ringtones folder
+- shell:SavedPictures :: Saved Pictures folder | images enregistrées
+- shell:ThisPCDesktopFolder :: Desktop (This PC view)
+- shell:UsersFilesFolder :: User's files folder (profile root)
+- shell:Administrative Tools :: Windows Tools (administrative tools) | outils windows | Windows-Tools | herramientas de windows
+- shell:SyncCenterFolder :: Sync Center | centre de synchronisation
+- shell:AccountPictures :: Account pictures folder
+- shell:CredentialManager :: Credential Manager folder
+
+@src Windows 11 24H2 registry (ControlPanel\NameSpace, System.ApplicationName), read 2026-12-18
+@set control Control Panel
+- control /name Microsoft.ProgramsAndFeatures :: Programs and Features | uninstall a program | programmes et fonctionnalités | Programme und Features | programas y características
+- control /name Microsoft.NetworkAndSharingCenter :: Network and Sharing Center | centre réseau et partage | Netzwerk- und Freigabecenter | centro de redes y recursos compartidos
+- control /name Microsoft.DeviceManager :: Device Manager | gestionnaire de périphériques | Geräte-Manager | administrador de dispositivos
+- control /name Microsoft.DevicesAndPrinters :: Devices and Printers | périphériques et imprimantes | Geräte und Drucker | dispositivos e impresoras
+- control /name Microsoft.PowerOptions :: Power Options | options d'alimentation | Energieoptionen | opciones de energía
+- control /name Microsoft.Sound :: Sound (classic) | son | Sound | sonido
+- control /name Microsoft.System :: System (opens Settings > About) | système | System | sistema
+- control /name Microsoft.UserAccounts :: User Accounts | comptes d'utilisateurs | Benutzerkonten | cuentas de usuario
+- control /name Microsoft.WindowsFirewall :: Windows Defender Firewall | pare-feu windows defender | Windows Defender Firewall | firewall de windows defender :: turning the firewall off needs the user's clear OK
+- control /name Microsoft.AdministrativeTools :: Windows Tools | outils windows | Windows-Tools | herramientas de windows
+- control /name Microsoft.FolderOptions :: File Explorer Options | options de l'explorateur de fichiers | Explorer-Optionen | opciones del explorador de archivos
+- control /name Microsoft.Fonts :: Fonts (classic) | polices | Schriftarten | fuentes
+- control /name Microsoft.Mouse :: Mouse Properties | propriétés de la souris | Eigenschaften von Maus | propiedades del mouse
+- control /name Microsoft.Keyboard :: Keyboard Properties (repeat rate) | propriétés du clavier | Tastatur | teclado
+- control /name Microsoft.RegionAndLanguage :: Region (formats) | région | Region | región
+- control /name Microsoft.DateAndTime :: Date and Time (classic) | date et heure | Datum und Uhrzeit | fecha y hora
+- control /name Microsoft.CredentialManager :: Credential Manager | saved passwords for windows | gestionnaire d'identification | Anmeldeinformationsverwaltung | administrador de credenciales :: holds passwords: look only when asked, never copy them
+- control /name Microsoft.BackupAndRestore :: Backup and Restore (Windows 7) | sauvegarder et restaurer | Sichern und Wiederherstellen | copias de seguridad y restauración
+- control /name Microsoft.FileHistory :: File History | historique des fichiers | Dateiversionsverlauf | historial de archivos
+- control /name Microsoft.Recovery :: Recovery (classic: restore points) | récupération | Wiederherstellung | recuperación
+- control /name Microsoft.Troubleshooting :: Troubleshooting (classic) | dépannage | Problembehandlung | solución de problemas
+- control /name Microsoft.EaseOfAccessCenter :: Ease of Access Center | options d'ergonomie | Center für erleichterte Bedienung | centro de accesibilidad
+- control /name Microsoft.ColorManagement :: Color Management | gestion des couleurs | Farbverwaltung | administración del color
+- control /name Microsoft.DefaultPrograms :: Default Programs | programmes par défaut | Standardprogramme | programas predeterminados
+- control /name Microsoft.AutoPlay :: AutoPlay (classic) | exécution automatique | Automatische Wiedergabe | reproducción automática
+- control /name Microsoft.BitLockerDriveEncryption :: BitLocker Drive Encryption | chiffrement de lecteur bitlocker | BitLocker-Laufwerkverschlüsselung | cifrado de unidad bitlocker
+- control /name Microsoft.IndexingOptions :: Indexing Options | options d'indexation | Indizierungsoptionen | opciones de indización
+- control /name Microsoft.InternetOptions :: Internet Options | options internet | Internetoptionen | opciones de internet
+- control /name Microsoft.ActionCenter :: Security and Maintenance | sécurité et maintenance | Sicherheit und Wartung | seguridad y mantenimiento
+- control /name Microsoft.StorageSpaces :: Storage Spaces | espaces de stockage | Speicherplätze | espacios de almacenamiento
+- control /name Microsoft.SyncCenter :: Sync Center | centre de synchronisation | Synchronisierungscenter | centro de sincronización
+- control /name Microsoft.MobilityCenter :: Windows Mobility Center | centre de mobilité | Mobilitätscenter | centro de movilidad
+- control /name Microsoft.PhoneAndModem :: Phone and Modem | téléphone et modem | Telefon und Modem | teléfono y módem
+- control /name Microsoft.RemoteAppAndDesktopConnections :: RemoteApp and Desktop Connections | connexions remoteapp | RemoteApp- und Desktopverbindungen
+- control /name Microsoft.TextToSpeech :: Speech properties (text to speech) | synthèse vocale | Sprachausgabe | texto a voz
+- control /name Microsoft.PenAndTouch :: Pen and Touch | stylet et fonction tactile | Stift und Touch | lápiz y entrada táctil
+- control /name Microsoft.TabletPCSettings :: Tablet PC Settings | paramètres du tablet pc
+- control /name Microsoft.WorkFolders :: Work Folders | dossiers de travail | Arbeitsordner
+- control /name Microsoft.Personalization :: Personalization (opens Settings) | personnalisation
+- control /name Microsoft.Taskbar :: Taskbar (opens Settings) | barre des tâches
+- control :: Control Panel home | open control panel | panneau de configuration | Systemsteuerung | panel de control | لوحة التحكم
+
+@src Windows 11 24H2 (System32 .cpl, .msc and program names), checked 2026-12-18
+@set run Run dialog
+- appwiz.cpl :: Programs and Features (uninstall programs) | programmes et fonctionnalités
+- ncpa.cpl :: Network Connections (adapters) | connexions réseau | Netzwerkverbindungen
+- mmsys.cpl :: Sound control panel (playback, recording devices) | panneau son | Sound-Systemsteuerung
+- main.cpl :: Mouse Properties | propriétés de la souris | Mauseigenschaften
+- desk.cpl :: Display settings | paramètres d'affichage
+- sysdm.cpl :: System Properties (computer name, advanced, protection, remote) | propriétés système | Systemeigenschaften | propiedades del sistema
+- timedate.cpl :: Date and Time dialog | date et heure | Datum und Uhrzeit
+- intl.cpl :: Region dialog (formats) | région | Region
+- powercfg.cpl :: Power Options | options d'alimentation | Energieoptionen
+- inetcpl.cpl :: Internet Options | options internet | Internetoptionen
+- firewall.cpl :: Windows Defender Firewall | pare-feu | Firewall
+- joy.cpl :: Game controllers (gamepad, joystick test) | contrôleurs de jeu | Gamecontroller | controladores de juegos
+- bthprops.cpl :: Bluetooth devices | périphériques bluetooth
+- wscui.cpl :: Security and Maintenance | sécurité et maintenance
+- hdwwiz.cpl :: Device Manager | gestionnaire de périphériques
+- devmgmt.msc :: Device Manager | gestionnaire de périphériques | Geräte-Manager | administrador de dispositivos
+- diskmgmt.msc :: Disk Management (partitions) | gestion des disques | Datenträgerverwaltung | administración de discos :: partition changes erase data: the guard asks
+- services.msc :: Services | services | Dienste | servicios
+- eventvwr.msc :: Event Viewer | observateur d'événements | Ereignisanzeige | visor de eventos
+- taskschd.msc :: Task Scheduler | planificateur de tâches | Aufgabenplanung | programador de tareas
+- compmgmt.msc :: Computer Management | gestion de l'ordinateur | Computerverwaltung | administración de equipos
+- lusrmgr.msc :: Local Users and Groups | utilisateurs et groupes locaux | lokale Benutzer und Gruppen
+- gpedit.msc :: Local Group Policy Editor (Pro) | éditeur de stratégie de groupe | Gruppenrichtlinien-Editor | editor de directivas de grupo
+- certmgr.msc :: Certificates (this user) | certificats | Zertifikate | certificados
+- wf.msc :: Windows Firewall with Advanced Security | pare-feu avancé
+- perfmon :: Performance Monitor | analyseur de performances | Leistungsüberwachung
+- resmon :: Resource Monitor | moniteur de ressources | Ressourcenmonitor
+- taskmgr :: Task Manager | gestionnaire des tâches | Task-Manager | administrador de tareas
+- msinfo32 :: System Information | informations système | Systeminformationen
+- winver :: About Windows (version) | à propos de windows | Windows-Version
+- dxdiag :: DirectX Diagnostic Tool | outil de diagnostic directx
+- msconfig :: System Configuration (boot options) | configuration du système | Systemkonfiguration
+- regedit :: Registry Editor | éditeur du registre | Registrierungs-Editor | editor del registro :: changes can break Windows: the guard asks
+- cmd :: Command Prompt | invite de commandes | Eingabeaufforderung | símbolo del sistema :: the guard asks
+- powershell :: Windows PowerShell :: the guard asks
+- wt :: Windows Terminal | terminal :: the guard asks
+- control :: Control Panel | panneau de configuration | Systemsteuerung
+- explorer :: File Explorer | explorateur de fichiers | Datei-Explorer | explorador de archivos
+- notepad :: Notepad | bloc-notes | Editor | bloc de notas | المفكرة
+- calc :: Calculator | calculatrice | Rechner | calculadora | الآلة الحاسبة
+- mspaint :: Paint | paint
+- snippingtool :: Snipping Tool | outil capture d'écran | Snipping Tool | recortes
+- osk :: On-Screen Keyboard | clavier visuel | Bildschirmtastatur
+- magnify :: Magnifier | loupe | Bildschirmlupe | lupa
+- narrator :: Narrator | narrateur | Sprachausgabe | narrador
+- charmap :: Character Map | table des caractères | Zeichentabelle | mapa de caracteres
+- mstsc :: Remote Desktop Connection | connexion bureau à distance | Remotedesktopverbindung | conexión a escritorio remoto
+- cleanmgr :: Disk Cleanup | nettoyage de disque | Datenträgerbereinigung
+- dfrgui :: Optimize Drives (defragment) | optimiser les lecteurs | Laufwerke optimieren
+- sndvol :: Volume Mixer (classic) | mélangeur de volume | Lautstärkemixer
+- fsquirt :: Bluetooth File Transfer | transfert de fichiers bluetooth
+- rstrui :: System Restore | restauration du système | Systemwiederherstellung
+- optionalfeatures :: Windows Features (turn on or off) | fonctionnalités de windows | Windows-Features
+- SystemPropertiesAdvanced :: System Properties, Advanced tab (environment variables, performance) | paramètres système avancés
+- SystemPropertiesProtection :: System Protection (restore points) | protection du système | Computerschutz
+- SystemPropertiesRemote :: Remote settings (Remote Assistance and Desktop) | paramètres d'utilisation à distance
+- SystemPropertiesPerformance :: Performance Options | options de performances
+- UserAccountControlSettings :: User Account Control settings | contrôle de compte d'utilisateur
+- quickassist :: Quick Assist | assistance rapide | Remotehilfe
+- %temp% :: Temporary files folder | fichiers temporaires | temporäre Dateien | archivos temporales
+- %appdata% :: AppData Roaming folder
+- ms-settings: :: Settings | paramètres | Einstellungen | configuración
+- ms-availablenetworks: :: Available Wi-Fi networks list | réseaux wi-fi disponibles | verfügbare WLAN-Netzwerke
+- ms-screenclip: :: Screen snip (snipping bar) | capture d'écran
+- ms-clock: :: Clock app (timer, alarm) | horloge | Uhr | reloj
+- ms-photos: :: Photos app | photos | Fotos | fotos
+- ms-windows-store: :: Microsoft Store
+- ms-actioncenter: :: Notification center | centre de notifications

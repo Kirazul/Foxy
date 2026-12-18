@@ -1,0 +1,663 @@
+; Windows 11 procedures: files, display, sound, network, devices, accounts, apps, power, everyday tools.
+; French, German and Spanish labels are the Windows 11 24H2 interface names.
+@src Windows 11 24H2 interface, checked 2026-12-18
+
+; ---------------------------------------------------------------- Files and File Explorer
+== Show hidden files in File Explorer
+id: explorer-hidden-files
+aka: show hidden files | show hidden folders | see hidden files | unhide files | hide hidden files again | afficher les fichiers cachés | éléments masqués | afficher les éléments masqués | versteckte Dateien anzeigen | ausgeblendete Elemente | mostrar archivos ocultos | elementos ocultos | إظهار الملفات المخفية | العناصر المخفية
+app: File Explorer
+steps: In File Explorer: View (Afficher / Anzeigen / Vista) menu in the command bar > Show (Afficher / Anzeigen / Mostrar) > "Hidden items" (Éléments masqués / Ausgeblendete Elemente / Elementos ocultos): click it to tick or untick.
+note: The menu items are menu items with a check mark; one click toggles. To hide them again, click the same item. Alternative: Folder Options (launch_app "control folders") > View tab > "Show hidden files, folders, and drives".
+
+== Show file name extensions
+id: explorer-file-extensions
+aka: show file extensions | show .txt extension | file name extensions | hide extensions | afficher les extensions de fichiers | extensions de noms de fichiers | Dateinamenerweiterungen anzeigen | mostrar extensiones de archivo | extensiones de nombre de archivo | إظهار امتدادات الملفات
+app: File Explorer
+steps: File Explorer: View > Show > "File name extensions" (Extensions de noms de fichiers / Dateinamenerweiterungen / Extensiones de nombre de archivo).
+note: Also in Settings > System > For developers > File Explorer.
+
+== Folder Options (classic): hidden files, extensions, open each folder in its own window
+id: explorer-folder-options
+aka: folder options | file explorer options | options des dossiers | options de l'explorateur de fichiers | Ordneroptionen | Explorer-Optionen | opciones de carpeta | opciones del explorador de archivos | خيارات المجلد
+app: File Explorer
+do: control folders
+steps: Tabs General, View (Affichage / Ansicht / Ver), Search. View tab: "Hidden files and folders", "Hide extensions for known file types", then OK.
+note: Also File Explorer > "..." (See more) > Options.
+
+== Create a new folder
+id: explorer-new-folder
+aka: create a folder | make a new folder | new folder | créer un dossier | nouveau dossier | neuen Ordner erstellen | Neuer Ordner | crear una carpeta | nueva carpeta | إنشاء مجلد جديد | مجلد جديد
+app: File Explorer
+do: ctrl+shift+n
+steps: In the folder in front: ctrl+shift+n creates "New folder" (Nouveau dossier / Neuer Ordner / Nueva carpeta) with its name selected: type_text the name and \n.
+note: The files_* tools create folders directly without the GUI.
+
+== Rename a file or folder
+id: explorer-rename
+aka: rename file | rename folder | change file name | renommer un fichier | renommer | Datei umbenennen | umbenennen | cambiar nombre de archivo | renombrar | إعادة تسمية ملف
+app: File Explorer
+do: f2
+steps: Select the item, press f2, type_text the new name and \n. Keep the extension unless asked.
+
+== Compress files into a zip
+id: explorer-zip
+aka: zip files | compress folder | create zip | make a zip archive | compresser en zip | dossier compressé | créer un zip | ZIP-Datei erstellen | komprimieren | comprimir en zip | crear zip | carpeta comprimida | ضغط الملفات | إنشاء ملف مضغوط
+app: File Explorer
+steps: Select the files, right-click > "Compress to..." (Compresser vers… / Komprimieren in… / Comprimir en…) > ZIP File (Fichier ZIP).
+note: Older builds: right-click > "Compress to ZIP file" (Compresser dans un fichier ZIP). 7z and TAR are offered too in 24H2.
+
+== Extract a zip file
+id: explorer-unzip
+aka: unzip | extract zip | extract all | open zip archive | decompress | extraire un zip | extraire tout | décompresser | ZIP entpacken | Alle extrahieren | extraer zip | extraer todo | descomprimir | فك الضغط | استخراج الكل
+app: File Explorer
+steps: Right-click the .zip > "Extract All..." (Extraire tout… / Alle extrahieren… / Extraer todo…), choose the folder, Extract (Extraire / Extrahieren / Extraer).
+note: Windows 11 also extracts .rar and .7z this way.
+
+== Search for files on the PC
+id: explorer-search-files
+aka: find a file | search files | search my documents | where is my file | file search | rechercher un fichier | trouver un fichier | Datei suchen | Dateien finden | buscar un archivo | encontrar archivo | البحث عن ملف
+app: File Explorer
+steps: In File Explorer, ctrl+f (or ctrl+e) focuses the search box (top right) of the folder in front; type_text the name and \n. Searching from "This PC" covers all drives (slower).
+note: Recently used files: File Explorer Home. The Start search (win then type) also finds files.
+
+== Restore a deleted file from the Recycle Bin
+id: explorer-recycle-restore
+aka: restore deleted file | recover file from recycle bin | undo delete | restaurer un fichier supprimé | corbeille | restaurer | gelöschte Datei wiederherstellen | Papierkorb | wiederherstellen | restaurar archivo eliminado | papelera de reciclaje | استعادة ملف محذوف | سلة المحذوفات
+app: File Explorer
+do: shell:RecycleBinFolder
+steps: Open the Recycle Bin (Corbeille / Papierkorb / Papelera de reciclaje), select the file, "Restore the selected items" (Restaurer les éléments sélectionnés) in the command bar or right-click > Restore.
+note: Right after deleting, ctrl+z in the same folder undoes the delete.
+
+== Empty the Recycle Bin
+id: explorer-recycle-empty
+aka: empty recycle bin | empty trash | clear recycle bin | vider la corbeille | Papierkorb leeren | vaciar la papelera | إفراغ سلة المحذوفات
+app: File Explorer
+do: shell:RecycleBinFolder
+steps: In the Recycle Bin: "Empty Recycle Bin" (Vider la Corbeille / Papierkorb leeren / Vaciar Papelera de reciclaje) in the command bar, confirm.
+note: Permanent deletion: only when clearly asked (the guard asks).
+
+== Change the view of a folder: large icons, details, sort
+id: explorer-view
+aka: change folder view | large icons | details view | list view | sort by date | sort by size | group by | affichage | grandes icônes | détails | trier par date | Ansicht | große Symbole | Details | sortieren nach | vista | iconos grandes | detalles | ordenar por | عرض المجلد | ترتيب حسب
+app: File Explorer
+steps: Command bar: View (Afficher) > Extra large / Large / Medium icons, List, Details (Détails), Tiles, Content; Sort (Trier / Sortieren / Ordenar) > Name, Date modified, Type, Size; Ascending/Descending.
+note: ctrl+shift+1…8 switch views (1 extra large icons, 6 details).
+
+== Show the preview pane or details pane
+id: explorer-preview-pane
+aka: preview pane | details pane | preview files | volet de visualisation | volet des détails | Vorschaufenster | Detailbereich | panel de vista previa | panel de detalles | جزء المعاينة
+app: File Explorer
+do: alt+p
+steps: alt+p toggles the preview pane; alt+shift+p the details pane. Also View > Show > Preview pane.
+
+== Open file properties (size, location, dates)
+id: explorer-properties
+aka: file properties | file size | folder size | properties | propriétés | taille du fichier | Eigenschaften | Dateigröße | propiedades | tamaño del archivo | خصائص الملف
+app: File Explorer
+do: alt+enter
+steps: Select the item, alt+enter (or right-click > Properties / Propriétés / Eigenschaften / Propiedades).
+
+== Copy a file's full path
+id: explorer-copy-path
+aka: copy path | copy as path | full path of file | copier le chemin d'accès | copier en tant que chemin | Als Pfad kopieren | copiar como ruta | نسخ المسار
+app: File Explorer
+do: ctrl+shift+c
+steps: Select the file, ctrl+shift+c copies its full path in quotes (or right-click > "Copy as path").
+
+== Go to a folder by typing its path
+id: explorer-address-bar
+aka: type a path | go to folder path | address bar | barre d'adresse | aller au dossier | Adressleiste | Pfad eingeben | barra de direcciones | escribir ruta | شريط العنوان
+app: File Explorer
+do: ctrl+l
+steps: ctrl+l (or alt+d) selects the address bar; type_text the path (C:\Users, %APPDATA%, shell:downloads) and \n.
+note: launch_app with a folder path opens it in a new window directly.
+
+== Open a folder in the terminal
+id: explorer-open-in-terminal
+aka: open in terminal | open command prompt here | powershell here | ouvrir dans le terminal | Im Terminal öffnen | abrir en terminal | فتح في الطرفية
+app: File Explorer
+steps: Right-click empty space in the folder > "Open in Terminal" (Ouvrir dans le Terminal / Im Terminal öffnen / Abrir en Terminal).
+note: Terminals run commands: the guard asks first.
+
+== Map a network drive
+id: explorer-map-drive
+aka: map network drive | connect network share | lecteur réseau | connecter un lecteur réseau | Netzlaufwerk verbinden | conectar unidad de red | تعيين محرك أقراص شبكة
+app: File Explorer
+steps: This PC (Ce PC) > "..." (See more) > "Map network drive" (Connecter un lecteur réseau), choose a letter, Folder \\server\share, Finish.
+
+== Pin a folder to Quick access / Home
+id: explorer-pin-quick-access
+aka: pin to quick access | pin folder | favorites in explorer | épingler à accès rapide | An Schnellzugriff anheften | anclar a acceso rápido | تثبيت في الوصول السريع
+app: File Explorer
+steps: Right-click the folder > "Pin to Quick access" (Épingler à Accès rapide / An Schnellzugriff anheften / Anclar a Acceso rápido).
+
+== Open File Explorer tabs
+id: explorer-tabs
+aka: new tab in explorer | explorer tabs | open folder in new tab | nouvel onglet explorateur | neue Registerkarte im Explorer | nueva pestaña del explorador
+app: File Explorer
+do: ctrl+t
+steps: ctrl+t new tab, ctrl+w close tab, ctrl+tab next tab; middle-click a folder opens it in a new tab.
+
+== Clear File Explorer history (recent files)
+id: explorer-clear-history
+aka: clear recent files | clear quick access history | hide recent files | effacer l'historique de l'explorateur | fichiers récents | Explorer-Verlauf löschen | borrar historial del explorador | مسح الملفات الأخيرة
+app: File Explorer
+do: control folders
+steps: Folder Options > General: Privacy > "Clear File Explorer history" > Clear (Effacer / Löschen / Borrar); untick "Show recently used files".
+
+== Change which folder File Explorer opens to
+id: explorer-open-to
+aka: open file explorer to this pc | explorer start folder | ouvrir l'explorateur sur ce pc | Explorer öffnen für Dieser PC | abrir el explorador en este equipo
+app: File Explorer
+do: control folders
+steps: Folder Options > General > "Open File Explorer to" (Ouvrir l'Explorateur de fichiers dans / Datei-Explorer öffnen für / Abrir el Explorador de archivos en): Home or This PC.
+
+== Move or copy files with the mouse or keyboard
+id: explorer-copy-move
+aka: copy files | move files | cut and paste files | copier des fichiers | déplacer des fichiers | Dateien kopieren | Dateien verschieben | copiar archivos | mover archivos | نسخ الملفات | نقل الملفات
+app: File Explorer
+steps: Select, ctrl+c (copy) or ctrl+x (cut), open the target folder, ctrl+v. Dragging to another drive copies, on the same drive moves.
+note: The files_copy / files_move tools do it directly and verify; prefer them.
+
+== Take ownership or change permissions of a file
+id: explorer-permissions
+aka: file permissions | access denied folder | security tab | autorisations | accès refusé | Berechtigungen | Zugriff verweigert | permisos | acceso denegado | أذونات الملف
+app: File Explorer
+steps: Right-click > Properties > Security (Sécurité / Sicherheit / Seguridad) > Edit / Advanced.
+note: Permission changes are security changes: only when clearly asked (the guard asks).
+
+== Default folders: Downloads, Documents, Desktop, Pictures
+id: explorer-known-folders
+aka: open downloads folder | open documents | open desktop folder | open pictures folder | open music folder | open videos folder | where are my downloads | ouvrir le dossier téléchargements | ouvrir mes documents | Downloads-Ordner öffnen | Dokumente öffnen | abrir la carpeta descargas | abrir documentos | فتح مجلد التنزيلات | فتح المستندات
+app: File Explorer
+do: shell:Downloads
+steps: launch_app "shell:Downloads" (or "%USERPROFILE%\Downloads"). Others: shell:Personal (Documents), shell:Desktop, shell:My Pictures, shell:My Music, shell:My Video.
+note: Names in French: Téléchargements, Documents, Bureau, Images, Musique, Vidéos; German: Downloads, Dokumente, Desktop, Bilder, Musik, Videos; Spanish: Descargas, Documentos, Escritorio, Imágenes, Música, Vídeos. With OneDrive backup, Documents/Desktop/Pictures may live under %OneDrive%; shell: names always find the right one.
+
+; ---------------------------------------------------------------- Screenshots, clipboard, emoji
+== Take a screenshot of part of the screen
+id: windows-snip
+aka: screenshot | screen capture | snip | capture part of the screen | print screen | capture d'écran | outil capture | Bildschirmfoto | Screenshot | Ausschnitt | captura de pantalla | recorte | لقطة شاشة | التقاط الشاشة
+app: Windows
+do: win+shift+s
+steps: win+shift+s opens the snipping bar: Rectangle, Window, Full screen, Freeform. The snip goes to the clipboard and Snipping Tool shows a notification to edit or save.
+note: print screen alone does the same on Windows 11 (opens the snipping bar). win+print screen saves the full screen to Pictures\Screenshots (shell:Screenshots).
+
+== Record the screen (video)
+id: windows-screen-record
+aka: record screen | screen recording | screen video | enregistrer l'écran | enregistrement d'écran | Bildschirm aufnehmen | grabar pantalla | تسجيل الشاشة
+app: Snipping Tool
+do: win+shift+r
+steps: win+shift+r starts Snipping Tool's video mode: drag the area, Start (Démarrer), Stop; then Save.
+note: Games: win+alt+r (Game Bar) records the active game window.
+
+== Clipboard history
+id: windows-clipboard-history
+aka: clipboard history | paste earlier copied item | win v | historique du presse-papiers | Zwischenablageverlauf | historial del portapapeles | سجل الحافظة
+app: Windows
+do: win+v
+steps: win+v shows the history; click an item to paste it. The first time it offers "Turn on" (Activer / Aktivieren / Activar).
+note: Settings: ms-settings:clipboard.
+
+== Emoji and symbols panel
+id: windows-emoji
+aka: emoji | insert emoji | symbols | special characters | kaomoji | gif | émoji | insérer un emoji | caractères spéciaux | Emoji einfügen | Sonderzeichen | insertar emoji | caracteres especiales | إيموجي | رموز تعبيرية
+app: Windows
+do: win+.
+steps: win+. (or win+;) opens the panel at the cursor; type to search, enter inserts.
+note: For a character table: launch_app "charmap". In typed text, type_text can send the emoji itself.
+
+== Voice typing (dictation)
+id: windows-voice-typing
+aka: voice typing | dictate | speech to text | saisie vocale | dictée | Spracheingabe | Diktieren | dictado | escritura por voz | الكتابة بالصوت
+app: Windows
+do: win+h
+steps: Put the cursor in a text field, win+h, speak; win+h again stops.
+
+; ---------------------------------------------------------------- Windows and desktops
+== Virtual desktops: create, switch, close
+id: windows-virtual-desktops
+aka: virtual desktop | new desktop | switch desktop | multiple desktops | task view | bureau virtuel | nouveau bureau | changer de bureau | virtueller Desktop | neuer Desktop | Desktop wechseln | escritorio virtual | nuevo escritorio | cambiar de escritorio | سطح مكتب افتراضي
+app: Windows
+do: win+ctrl+d
+steps: win+ctrl+d new desktop; win+ctrl+left / win+ctrl+right switch; win+ctrl+f4 closes the current one (its windows move to the next); win+tab shows all desktops (Task view).
+
+== Snap windows side by side
+id: windows-snap
+aka: snap window | split screen | side by side | two windows side by side | snap layouts | ancrer une fenêtre | écran partagé | côte à côte | Fenster andocken | geteilter Bildschirm | nebeneinander | ajustar ventana | pantalla dividida | lado a lado | تقسيم الشاشة
+app: Windows
+do: win+left
+steps: win+left / win+right snaps the window to half the screen; win+up maximizes, win+down restores or minimizes; win+z opens Snap layouts.
+
+== Show the desktop / minimize all windows
+id: windows-show-desktop
+aka: show desktop | minimize all | hide all windows | afficher le bureau | réduire tout | Desktop anzeigen | alle minimieren | mostrar escritorio | minimizar todo | إظهار سطح المكتب
+app: Windows
+do: win+d
+steps: win+d shows the desktop, again restores. win+m minimizes all, win+shift+m restores.
+
+== Move a window to another monitor
+id: windows-move-monitor
+aka: move window to other screen | second monitor | déplacer la fenêtre vers l'autre écran | Fenster auf anderen Bildschirm | mover ventana a otra pantalla | نقل النافذة للشاشة الأخرى
+app: Windows
+do: win+shift+right
+steps: win+shift+left / win+shift+right moves the window in front to the other monitor.
+
+== Project to a second screen: duplicate, extend, second screen only
+id: windows-project
+aka: duplicate screen | extend display | second screen only | connect projector | hdmi tv | dupliquer l'écran | étendre | projeter | Bildschirm duplizieren | erweitern | duplicar pantalla | extender | proyectar | تكرار الشاشة | توسيع العرض
+app: Windows
+do: win+p
+steps: win+p: PC screen only, Duplicate (Dupliquer / Duplizieren / Duplicar), Extend (Étendre / Erweitern / Extender), Second screen only.
+note: Wireless display or TV: win+k (Cast). Monitor arrangement: ms-settings:display.
+
+== Task Manager: end a frozen app, see CPU and memory
+id: windows-task-manager
+aka: task manager | end task | kill frozen app | app not responding | cpu usage | memory usage | what is using my ram | gestionnaire des tâches | fin de tâche | application ne répond pas | Task-Manager | Task beenden | administrador de tareas | finalizar tarea | مدير المهام | إنهاء المهمة
+app: Task Manager
+do: ctrl+shift+esc
+steps: ctrl+shift+esc. Processes (Processus / Prozesse / Procesos): select the app, "End task" (Fin de tâche / Task beenden / Finalizar tarea). Performance tab for CPU, memory, disk, GPU.
+note: Ending a task loses its unsaved work: the guard asks.
+
+== Lock, sign out, restart or shut down
+id: windows-power-actions
+aka: shut down | restart | sign out | log off | lock the pc | sleep | arrêter | redémarrer | se déconnecter | verrouiller | mettre en veille | herunterfahren | neu starten | abmelden | sperren | apagar | reiniciar | cerrar sesión | bloquear | suspender | إيقاف التشغيل | إعادة التشغيل | تسجيل الخروج
+app: Windows
+steps: Start > Power button (Marche/Arrêt / Ein/Aus / Inicio/Apagado): Sleep, Shut down, Restart. Sign out: Start > the user's picture > Sign out. win+x then u opens the shut-down submenu.
+note: Foxy does not lock, sign out, restart or shut down on its own: these end the session. Tell the user how, or ask first.
+
+== Quick settings: Wi-Fi, Bluetooth, volume, brightness, focus
+id: windows-quick-settings
+aka: quick settings | action center | quick toggles | paramètres rapides | centre de notifications | Schnelleinstellungen | configuración rápida | الإعدادات السريعة
+app: Windows
+do: win+a
+steps: win+a opens quick settings: buttons for Wi-Fi, Bluetooth, Airplane mode, Energy saver, Night light, Accessibility; sliders for brightness and volume. win+n opens notifications and the calendar.
+
+== Change the volume of the PC or mute it
+id: windows-volume
+aka: volume up | volume down | mute | unmute | louder | quieter | turn up the volume | monter le son | baisser le son | couper le son | lauter | leiser | stumm | subir volumen | bajar volumen | silenciar | رفع الصوت | خفض الصوت | كتم الصوت
+app: Windows
+do: volumeup
+steps: press_keys "volumeup" / "volumedown" (2 % per press) or "volumemute". For an exact level, quick settings (win+a) volume slider with set_value.
+note: Per-app volume: ms-settings:apps-volume.
+
+== Change screen brightness
+id: windows-brightness
+aka: brightness | dim the screen | brighter screen | luminosité | baisser la luminosité | Helligkeit | brillo | bajar brillo | سطوع | تخفيف الإضاءة
+app: Windows
+do: win+a
+steps: win+a, set_value on the Brightness slider (Luminosité / Helligkeit / Brillo) 0-100. Also ms-settings:display.
+note: External monitors usually have no software brightness: their own buttons do it.
+
+== Open the Run dialog
+id: windows-run
+aka: run dialog | run command | exécuter | ausführen | ejecutar | تشغيل
+app: Windows
+do: win+r
+steps: win+r, type_text the command and \n.
+note: launch_app runs the same names directly (e.g. "control", "msinfo32", "shell:startup") without the dialog.
+
+== Power user menu (win+x)
+id: windows-winx
+aka: power user menu | right-click start | win x menu | menu démarrer clic droit | Win+X-Menü | menú de usuario avanzado
+app: Windows
+do: win+x
+steps: win+x lists Installed apps, Power Options, Event Viewer, System, Device Manager, Network Connections, Disk Management, Computer Management, Terminal, Task Manager, Settings, File Explorer, Search, Run, Shut down or sign out, Desktop.
+
+; ---------------------------------------------------------------- Sound and devices (classic panels)
+== Classic Sound control panel: playback and recording devices
+id: windows-sound-cpl
+aka: sound control panel | playback devices | recording devices | set default device | sound properties | panneau de configuration son | périphériques de lecture | périphériques d'enregistrement | Wiedergabegeräte | Aufnahmegeräte | dispositivos de reproducción | dispositivos de grabación | أجهزة التشغيل
+app: Control Panel
+do: mmsys.cpl
+steps: Tabs Playback (Lecture / Wiedergabe / Reproducción), Recording (Enregistrement / Aufnahme / Grabación), Sounds, Communications. Select a device > "Set Default" (Par défaut / Als Standard / Predeterminar).
+
+== Change the default speakers or headphones
+id: windows-default-output
+aka: switch audio output | change speakers | use headphones | default playback device | sound comes out of wrong device | changer la sortie audio | utiliser le casque | Ausgabegerät wechseln | cambiar salida de audio | تغيير جهاز الصوت
+app: Settings
+do: ms-settings:sound
+steps: System > Sound > Output: "Choose where to play sound" (Choisissez l'emplacement de lecture du son), pick the device. Or quick settings (win+a) > the arrow next to the volume slider.
+
+== Choose the microphone and test it
+id: windows-microphone-choose
+aka: change microphone | which microphone | microphone not working | test mic | changer de micro | le micro ne marche pas | Mikrofon wechseln | Mikrofon funktioniert nicht | cambiar micrófono | el micrófono no funciona | تغيير الميكروفون
+app: Settings
+do: ms-settings:sound
+steps: System > Sound > Input (Entrée / Eingabe / Entrada): "Choose a device for speaking or recording", then its properties: Input volume and "Start test".
+note: If no app hears it: ms-settings:privacy-microphone ("Microphone access" must be on).
+
+== Send or receive a file over Bluetooth
+id: windows-bluetooth-file
+aka: send file via bluetooth | receive bluetooth file | bluetooth file transfer | envoyer un fichier par bluetooth | Datei über Bluetooth senden | enviar archivo por bluetooth | إرسال ملف عبر البلوتوث
+app: Windows
+do: fsquirt
+steps: launch_app "fsquirt" opens the Bluetooth File Transfer wizard: Send files or Receive files.
+
+== Device Manager: drivers and hardware
+id: windows-device-manager
+aka: device manager | update driver | driver problem | uninstall driver | hardware list | gestionnaire de périphériques | mettre à jour le pilote | Geräte-Manager | Treiber aktualisieren | administrador de dispositivos | actualizar controlador | مدير الأجهزة | تحديث التعريف
+app: Device Manager
+do: devmgmt.msc
+steps: Expand a category, right-click the device > Update driver (Mettre à jour le pilote / Treiber aktualisieren / Actualizar controlador), Disable, Uninstall device.
+note: Disabling or uninstalling drivers needs the user's OK.
+
+== Print a test page / see the print queue
+id: windows-print-queue
+aka: print queue | cancel print job | stuck print job | print test page | file d'attente d'impression | annuler l'impression | Druckwarteschlange | Druckauftrag abbrechen | cola de impresión | cancelar impresión | قائمة انتظار الطباعة
+app: Settings
+do: ms-settings:printers
+steps: Printers & scanners > the printer > "Open print queue" (Ouvrir la file d'attente); right-click a job > Cancel. "Print test page" is on the printer's page.
+
+== Print the document in front
+id: windows-print
+aka: print | print this | print document | print page | imprimer | drucken | imprimir | طباعة
+app: Windows
+do: ctrl+p
+steps: ctrl+p opens the print dialog of almost every app: choose the printer, copies, pages; Print (Imprimer / Drucken / Imprimir).
+note: "Microsoft Print to PDF" as the printer saves a PDF instead.
+
+== Save as PDF from any app
+id: windows-print-to-pdf
+aka: save as pdf | print to pdf | convert to pdf | enregistrer en pdf | imprimer en pdf | als PDF speichern | guardar como pdf | imprimir a pdf | حفظ بصيغة pdf
+app: Windows
+do: ctrl+p
+steps: ctrl+p, printer "Microsoft Print to PDF", Print, then a Save dialog: type_text the full path in "File name" and \n.
+note: Office apps also have File > Export > Create PDF/XPS; browsers have "Save as PDF" as a destination.
+
+; ---------------------------------------------------------------- Network
+== Turn Wi-Fi on or off quickly
+id: windows-wifi-toggle
+aka: wifi on | wifi off | enable wireless | disable wifi | activer le wi-fi | désactiver le wi-fi | WLAN an | WLAN aus | activar wifi | desactivar wifi | تشغيل الواي فاي | إيقاف الواي فاي
+app: Windows
+do: win+a
+steps: win+a, the Wi-Fi button (toggle). Or ms-settings:network-wifi and its switch.
+
+== Connect to a Wi-Fi network
+id: windows-wifi-connect
+aka: connect to wifi network | join wifi | wifi password | se connecter à un réseau wi-fi | mit WLAN verbinden | conectarse a una red wifi | الاتصال بشبكة واي فاي
+app: Windows
+do: ms-availablenetworks:
+steps: launch_app "ms-availablenetworks:" opens the list of networks; click the network > Connect (Se connecter / Verbinden / Conectar). The password is the user's to type.
+
+== See this PC's IP address
+id: windows-ip-address
+aka: ip address | my ip | local ip | mac address | adresse ip | IP-Adresse | dirección ip | عنوان ip
+app: Settings
+do: ms-settings:network-status
+steps: Network & internet > Properties (of Wi-Fi or Ethernet): IPv4 address, Physical (MAC) address.
+note: The public IP: search "what is my ip" in the browser.
+
+== Network Connections (classic adapter list)
+id: windows-ncpa
+aka: network connections | network adapters | adapter settings | connexions réseau | Netzwerkverbindungen | conexiones de red | اتصالات الشبكة
+app: Control Panel
+do: ncpa.cpl
+note: Disabling an adapter cuts the connection: ask first.
+
+== Flush DNS / fix internet
+id: windows-flush-dns
+aka: flush dns | internet not working | no internet | reset winsock | vider le cache dns | pas d'internet | DNS-Cache leeren | kein Internet | vaciar caché dns | sin internet | لا يوجد إنترنت
+app: Windows
+steps: First: Settings > System > Troubleshoot > Other troubleshooters > Network and Internet. Command: "ipconfig /flushdns" in a terminal.
+note: Terminal commands need the user's OK (the guard asks).
+
+; ---------------------------------------------------------------- Accounts and security
+== Change the account password
+id: windows-change-password
+aka: change my password | change windows password | changer mon mot de passe | Kennwort ändern | cambiar mi contraseña | تغيير كلمة المرور
+app: Settings
+do: ms-settings:signinoptions
+steps: Accounts > Sign-in options > Password > Change; or ctrl+alt+del > Change a password.
+note: Foxy never types passwords: open the page and let the user type. ctrl+alt+del cannot be sent by apps.
+
+== Switch user or add an account
+id: windows-switch-user
+aka: switch user | changer d'utilisateur | Benutzer wechseln | cambiar de usuario | تبديل المستخدم
+app: Windows
+steps: Start > the user's picture > another account. Adding one: ms-settings:otherusers.
+
+== Run an app as administrator
+id: windows-run-as-admin
+aka: run as administrator | admin rights | elevated | exécuter en tant qu'administrateur | Als Administrator ausführen | ejecutar como administrador | تشغيل كمسؤول
+app: Windows
+steps: Right-click the app (Start or a shortcut) > "Run as administrator" (Exécuter en tant qu'administrateur / Als Administrator ausführen / Ejecutar como administrador); ctrl+shift+enter in Start search does the same.
+note: The UAC prompt is on the secure desktop: Foxy cannot click it; the user confirms.
+
+== User Account Control level
+id: windows-uac
+aka: uac | user account control | stop asking for permission | contrôle de compte d'utilisateur | Benutzerkontensteuerung | control de cuentas de usuario | التحكم في حساب المستخدم
+app: Control Panel
+do: UserAccountControlSettings
+note: Lowering UAC weakens security: only when the user clearly asks, and say what it exposes.
+
+; ---------------------------------------------------------------- Apps
+== Install an app with winget (Windows Package Manager)
+id: windows-winget-install
+aka: install an app | install program | download and install | winget install | install vlc | install chrome | installer une application | installer un logiciel | App installieren | Programm installieren | instalar una aplicación | instalar programa | تثبيت برنامج | تثبيت تطبيق
+app: Windows
+do: winget install --id <Id> -e
+steps: Find the id: "winget search <name>" (columns Name, Id, Version, Source). Install: "winget install --id <Id> -e --accept-source-agreements" (e.g. Mozilla.Firefox, VideoLAN.VLC, 7zip.7zip, Google.Chrome, Microsoft.VisualStudioCode, Spotify.Spotify, Discord.Discord). Upgrade all: "winget upgrade --all". Remove: "winget uninstall --id <Id>". List installed: "winget list".
+note: Installing runs code and needs the user's OK (the guard asks). Microsoft Store apps: ms-windows-store:search?query=<name> or the Store's Get button. Prefer the official source; never installers from unknown sites.
+
+== Microsoft Store: search and install an app
+id: windows-store
+aka: microsoft store | store app | get app from store | windows store | microsoft store rechercher | Microsoft Store | tienda de microsoft | متجر مايكروسوفت
+app: Microsoft Store
+do: ms-windows-store:search?query=<name>
+steps: launch_app "ms-windows-store://search/?query=<name>" or open the Store and use its search box; the app page has Get / Install (Obtenir / Installieren / Obtener).
+note: Library and updates: ms-windows-store://downloadsandupdates. Installing needs the user's OK.
+
+== Uninstall a program (classic Programs and Features)
+id: windows-appwiz
+aka: programs and features | add or remove programs | uninstall program control panel | programmes et fonctionnalités | ajout/suppression de programmes | Programme und Features | programas y características | البرامج والميزات
+app: Control Panel
+do: appwiz.cpl
+steps: Select the program > Uninstall (Désinstaller / Deinstallieren / Desinstalar). "Turn Windows features on or off" on the left.
+note: Uninstalling needs the user's OK.
+
+== Pin an app to the taskbar or Start
+id: windows-pin-app
+aka: pin to taskbar | pin to start | unpin | épingler à la barre des tâches | épingler au menu démarrer | An Taskleiste anheften | An Start anheften | anclar a la barra de tareas | anclar a inicio | تثبيت على شريط المهام
+app: Windows
+steps: Start > search the app > right-click > "Pin to taskbar" (Épingler à la barre des tâches / An Taskleiste anheften / Anclar a la barra de tareas) or "Pin to Start". Unpin: right-click the taskbar icon > Unpin.
+
+== Open an app or file from Start search
+id: windows-start-search
+aka: search start menu | open app by name | find app | rechercher dans démarrer | ouvrir une application | Startmenü durchsuchen | App öffnen | buscar en inicio | abrir aplicación | البحث في قائمة ابدأ
+app: Windows
+steps: launch_app "<app name>" does it in one step (it searches Start if needed). By hand: win, type the name, \n.
+
+== Open an app at Windows startup (Startup folder)
+id: windows-startup-folder
+aka: startup folder | run at startup | launch app when windows starts | dossier démarrage | lancer au démarrage | Autostart-Ordner | carpeta de inicio | مجلد بدء التشغيل
+app: File Explorer
+do: shell:startup
+steps: Put a shortcut to the app in shell:startup (this user) or shell:common startup (all users).
+note: Adding startup entries needs the user's OK. Turning apps off: ms-settings:startupapps.
+
+; ---------------------------------------------------------------- Power and system tools
+== Power plans and what the power button / lid does
+id: windows-power-options
+aka: power plan | high performance plan | power button action | close the lid do nothing | hibernate option | mode de gestion de l'alimentation | action du bouton d'alimentation | fermeture du capot | Energiesparplan | Netzschalterverhalten | Zuklappen | plan de energía | botón de encendido | cerrar la tapa | خطة الطاقة | زر الطاقة
+app: Control Panel
+do: powercfg.cpl
+steps: Power Options (Options d'alimentation / Energieoptionen / Opciones de energía): choose a plan; left "Choose what the power buttons do" / "Choose what closing the lid does", Save changes.
+
+== System information (full details)
+id: windows-msinfo
+aka: system information | msinfo32 | bios version | motherboard model | informations système | Systeminformationen | información del sistema | معلومات النظام
+app: Windows
+do: msinfo32
+
+== Windows version (winver)
+id: windows-winver
+aka: windows version | which windows do i have | build number | winver | version de windows | Windows-Version | versión de windows | إصدار ويندوز
+app: Windows
+do: winver
+note: Settings > System > About shows the same plus edition.
+
+== DirectX diagnostic: graphics card and drivers
+id: windows-dxdiag
+aka: dxdiag | directx | graphics card model | gpu model | carte graphique | Grafikkarte | tarjeta gráfica | كرت الشاشة
+app: Windows
+do: dxdiag
+steps: Tabs System, Display (Affichage / Anzeige / Pantalla): the GPU name and driver.
+
+== Disk Cleanup (classic)
+id: windows-cleanmgr
+aka: disk cleanup | cleanmgr | delete temporary files | nettoyage de disque | Datenträgerbereinigung | liberador de espacio en disco | تنظيف القرص
+app: Windows
+do: cleanmgr
+note: Deleting needs the user's OK. Modern equivalent: ms-settings:storagesense.
+
+== Defragment and optimize drives
+id: windows-defrag
+aka: defragment | optimize drives | trim ssd | défragmenter | optimiser les lecteurs | defragmentieren | Laufwerke optimieren | desfragmentar | optimizar unidades | إلغاء التجزئة
+app: Windows
+do: dfrgui
+
+== Resource Monitor and Performance Monitor
+id: windows-resmon
+aka: resource monitor | which process uses disk | network usage per app | moniteur de ressources | Ressourcenmonitor | monitor de recursos | مراقب الموارد
+app: Windows
+do: resmon
+note: perfmon opens Performance Monitor.
+
+== Event Viewer: error logs
+id: windows-event-viewer
+aka: event viewer | error logs | crash logs | why did my pc restart | observateur d'événements | Ereignisanzeige | visor de eventos | عارض الأحداث
+app: Windows
+do: eventvwr.msc
+steps: Windows Logs > Application / System; filter by Error.
+
+== Services
+id: windows-services
+aka: services | start a service | stop a service | services.msc | Dienste | servicios | الخدمات
+app: Windows
+do: services.msc
+note: Stopping or disabling services needs the user's OK.
+
+== System Restore and restore points
+id: windows-system-restore
+aka: system restore | restore point | create restore point | roll back windows | restauration du système | point de restauration | Systemwiederherstellung | Wiederherstellungspunkt | restaurar sistema | punto de restauración | استعادة النظام | نقطة استعادة
+app: Windows
+do: SystemPropertiesProtection
+steps: System Properties > System Protection (Protection du système / Computerschutz / Protección del sistema): Create… (a new point), System Restore… (go back).
+note: Restoring changes the system and restarts: only with the user's OK. rstrui starts the restore wizard.
+
+== Environment variables
+id: windows-env-vars
+aka: environment variables | path variable | edit path | variables d'environnement | Umgebungsvariablen | variables de entorno | متغيرات البيئة
+app: Windows
+do: SystemPropertiesAdvanced
+steps: System Properties > Advanced > "Environment Variables…" (Variables d'environnement… / Umgebungsvariablen… / Variables de entorno…).
+note: Editing PATH can break programs: only when asked.
+
+== Performance options: visual effects for speed
+id: windows-performance-options
+aka: adjust for best performance | visual effects performance | virtual memory | paging file | options de performances | Leistungsoptionen | opciones de rendimiento | خيارات الأداء
+app: Windows
+do: SystemPropertiesPerformance
+
+== Remote Assistance and Quick Assist
+id: windows-quick-assist
+aka: quick assist | remote help | let someone control my pc | assistance rapide | Remotehilfe | asistencia rápida | المساعدة السريعة
+app: Windows
+do: quickassist
+note: Giving someone control of the PC is the user's decision; never share the code for them.
+
+== Character Map
+id: windows-charmap
+aka: character map | special symbol | table des caractères | Zeichentabelle | mapa de caracteres | خريطة الأحرف
+app: Windows
+do: charmap
+
+== On-screen keyboard
+id: windows-osk
+aka: on-screen keyboard | virtual keyboard | clavier visuel | Bildschirmtastatur | teclado en pantalla | لوحة المفاتيح على الشاشة
+app: Windows
+do: osk
+note: win+ctrl+o toggles it.
+
+== ClearType text tuner
+id: windows-cleartype
+aka: cleartype | blurry text | text looks fuzzy | ajuster le texte cleartype | ClearType-Text anpassen | ajustar texto cleartype
+app: Windows
+do: cttune
+
+== Display colour calibration
+id: windows-color-calibration
+aka: calibrate display color | color calibration | étalonner les couleurs | Bildschirmfarbe kalibrieren | calibrar color de pantalla
+app: Windows
+do: dccw
+
+== Memory diagnostic
+id: windows-mdsched
+aka: memory test | ram test | diagnostic mémoire | Speicherdiagnose | diagnóstico de memoria
+app: Windows
+do: mdsched
+note: It restarts the PC to test: ask first.
+
+== Check a disk for errors
+id: windows-check-disk
+aka: check disk | scan drive for errors | chkdsk | vérifier le disque | Laufwerk prüfen | comprobar disco | فحص القرص
+app: File Explorer
+steps: This PC > right-click the drive > Properties > Tools (Outils / Tools / Herramientas) > Check (Vérifier / Prüfen / Comprobar).
+
+== Rename the PC
+id: windows-rename-pc
+aka: rename computer | change pc name | computer name | renommer l'ordinateur | PC umbenennen | cambiar nombre del equipo | إعادة تسمية الكمبيوتر
+app: Settings
+do: ms-settings:about
+steps: System > About > "Rename this PC" (Renommer ce PC / Diesen PC umbenennen / Cambiar el nombre de este equipo); restart to apply.
+note: The restart needs the user's OK.
+
+== Copilot and widgets
+id: windows-copilot-widgets
+aka: copilot | open copilot | widgets | news and weather panel | widgets panel | ouvrir copilot | Widgets | widgets | ويدجت
+app: Windows
+do: win+w
+steps: win+w opens Widgets. Copilot: launch_app "Copilot" (or the Copilot key / win+c on PCs where it is mapped).
+
+== Live captions
+id: windows-live-captions
+aka: live captions | subtitles for any audio | sous-titres en direct | Liveuntertitel | subtítulos en directo | التسميات التوضيحية المباشرة
+app: Windows
+do: win+ctrl+l
+
+== Magnifier quick keys
+id: windows-magnifier-keys
+aka: zoom in on screen | magnify | loupe | Lupe | lupa | تكبير الشاشة
+app: Windows
+do: win+plus
+steps: win+plus starts Magnifier and zooms in, win+minus zooms out, win+esc closes it.
+
+== Narrator quick key
+id: windows-narrator-key
+aka: start narrator | screen reader on | narrateur | Sprachausgabe starten | narrador | الراوي
+app: Windows
+do: win+ctrl+enter
+
+== Calculator: modes and history
+id: windows-calculator
+aka: calculator | scientific calculator | programmer mode | unit converter | currency converter | calculatrice | calculatrice scientifique | convertisseur | Rechner | wissenschaftlicher Rechner | calculadora | calculadora científica | conversor | الآلة الحاسبة
+app: Calculator
+do: calc
+steps: type_text the whole expression and "=" (e.g. "12*7="). Modes: alt+1 Standard, alt+2 Scientific, alt+3 Graphing, alt+4 Programmer, alt+5 Date calculation; Converters (Currency, Volume, Length…) are in the menu (Navigation, ☰).
+note: ctrl+h shows History; esc clears.
+
+== Clock: timer, alarm, stopwatch
+id: windows-clock
+aka: timer | set a timer | alarm | stopwatch | focus timer | minuteur | alarme | chronomètre | Timer | Wecker | Stoppuhr | temporizador | alarma | cronómetro | مؤقت | منبه | ساعة إيقاف
+app: Clock
+do: ms-clock:
+steps: Clock app tabs: Focus sessions, Timer (Minuteur / Timer / Temporizador), Alarm (Alarme / Wecker / Alarma), Stopwatch (Chronomètre / Stoppuhr / Cronómetro), World clock.
+
+== Sticky Notes
+id: windows-sticky-notes
+aka: sticky notes | post-it | quick note | pense-bêtes | Kurznotizen | notas rápidas | ملاحظات لاصقة
+app: Sticky Notes
+do: Sticky Notes
+note: In OneNote's new versions win+alt+s opens a sticky note.
