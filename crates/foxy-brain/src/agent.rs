@@ -202,7 +202,7 @@ fn auto_shots_from_env() -> AutoShots {
 /// Tools that change something on the PC. In read-only mode (`FOXY_READ_ONLY=1`) they are refused.
 const ACTING_TOOLS: &[&str] = &[
     "click", "type_text", "press_keys", "scroll", "launch_app", "focus_window", "set_value", "drag", "draw", "hover", "clipboard", "window",
-    "navigate", "upload",
+    "navigate", "upload", "find_text",
 ];
 
 fn read_only_from_env() -> bool {
@@ -275,7 +275,7 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
         fresh: false,
         acted_at: None,
         pause_given_up: std::cell::Cell::new(false),
-        web: web::Web::new(web::choose(goal, std::env::var("FOXY_BROWSER").ok().as_deref()) == web::Choice::Foxy),
+        web: web::Web::for_task(goal),
         shots: 0,
     };
     let auto_shots = auto_shots_from_env();
@@ -377,6 +377,8 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
     let mut messages = vec![json!({ "role": "system", "content": prompt::SYSTEM }), task, context_message(language, detected, screen_first)];
     if run.web.on {
         messages.push(json!({ "role": "user", "content": web::NOTE }));
+    } else if let Some(b) = run.web.user.as_ref().filter(|_| web::is_web_task(goal)) {
+        messages.push(json!({ "role": "user", "content": web::user_note(b) }));
     }
     // The screen as last read, before OCR lines were added to it: what "did anything change" compares against.
     let mut plain: Option<u64> = None;
@@ -1490,6 +1492,9 @@ impl Run<'_> {
             bail!("this exact action already ran twice on this same screen without effect; try a different approach");
         }
         self.last_calls.push(key);
+        let google = self.google_search(call);
+        let call = google.as_ref().unwrap_or(call);
+        let a = &call.arguments;
         if let Some(r) = self.web_execute(call) {
             return r;
         }
@@ -1660,6 +1665,8 @@ impl Run<'_> {
                 let name = a["name"].as_str().ok_or_else(|| anyhow!("launch_app needs a name"))?;
                 self.check(foxy_guard::classify_launch(name), &format!("open {name}"))?;
                 self.start_driving(Pose::Type, &format!("Opening {name}"));
+                let target = self.web.launch_target(name);
+                let name = target.as_str();
                 if self.shared() {
                     return self.shared_launch(name);
                 }

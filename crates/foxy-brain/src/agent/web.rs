@@ -1,5 +1,7 @@
-//! Foxy's own browser in the agent loop (see `foxy-web`): for web tasks that don't need the user's accounts,
-//! pages open in an Edge window Foxy starts with its own profile and drives through DevTools. Its page replaces
+//! Browsers in the agent loop. Web tasks use the user's own browser (the one they actually use, see
+//! `foxy_web::user`: here Zen, though Windows' default is Edge) through the usual UI Automation routes, unless
+//! the task is plain research that needs none of their accounts: then pages open in Foxy's own browser, an Edge
+//! window Foxy starts with its own profile and drives through DevTools (see `foxy-web`). Its page replaces
 //! the UI Automation table with an exact one (every frame, elements out of view included), and click / type /
 //! set_value / scroll / hover / keys / wait / read_text on its ids go through the page itself, each checked there.
 //! Everything else (and any window that isn't Foxy's browser) keeps the usual routes.
@@ -34,18 +36,17 @@ const PERSONAL: &[&str] = &[
     "connecte", "connexion", "cette page", "cet onglet",
 ];
 
-/// Words of web work that a fresh, signed-out browser does as well: searching, reading, looking up, filling a
-/// public form.
-const WEB: &[&str] = &[
-    "http://", "https://", "www.", ".com", ".org", ".net", ".fr", ".io", "website", "web site", "web page", "webpage",
-    "search the web", "search online", "google", "bing", "duckduckgo", "wikipedia", "look up", "find out",
-    "research", "news about", "latest news", "weather", "price of", "compare", "read the article", "article",
-    "open the page", "go to", "browse", "online", "site", "localhost", "127.0.0.1", "recherche", "cherche sur",
-    "site web", "page web", "actualité",
+/// Research that a fresh, signed-out browser does as well, in the background, without taking over the user's
+/// browser: looking things up and comparing. Opening a given address or site is not on this list (it goes to the
+/// user's browser).
+const RESEARCH: &[&str] = &[
+    "search the web", "search online", "look up", "find out", "research", "news about", "latest news", "weather",
+    "price of", "compare prices", "compare the price", "what is the", "who is", "when did", "how much does",
+    "recherche sur le web", "cherche sur internet", "renseigne-toi", "actualité",
 ];
 
-/// The browser for a task: `FOXY_BROWSER` = `own` (never Foxy's), `foxy` (always for web pages), or `auto`
-/// (the default): Foxy's own for web work that needs no account of the user's, else the user's.
+/// The browser for a task: `FOXY_BROWSER` = `own` (always the user's), `foxy` (always Foxy's for web pages), or
+/// `auto` (the default): the user's, except research that needs none of their accounts and names no browser.
 pub(super) fn choose(goal: &str, setting: Option<&str>) -> Choice {
     match setting.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("own" | "user" | "off" | "0") => return Choice::Own,
@@ -53,10 +54,39 @@ pub(super) fn choose(goal: &str, setting: Option<&str>) -> Choice {
         _ => {}
     }
     let g = format!(" {} ", goal.to_lowercase());
-    if PERSONAL.iter().any(|w| g.contains(w)) {
+    if PERSONAL.iter().any(|w| g.contains(w)) || foxy_web::user::named_in(goal).is_some() || g.contains("http") || g.contains("www.") {
         return Choice::Own;
     }
-    if WEB.iter().any(|w| g.contains(w)) { Choice::Foxy } else { Choice::Own }
+    if RESEARCH.iter().any(|w| g.contains(w)) { Choice::Foxy } else { Choice::Own }
+}
+
+/// The user's browser now: named in the task, set, or the one they use most (counted when a task starts).
+pub(super) fn user_browser(goal: &str) -> Option<foxy_web::user::UserBrowser> {
+    let windows = foxy_eyes::list_windows();
+    let mut open = std::collections::HashMap::new();
+    for w in &windows {
+        if foxy_web::user::is_browser(&w.process) {
+            *open.entry(w.process.to_ascii_lowercase()).or_insert(0u32) += 1;
+        }
+    }
+    if let Some(front) = foxy_eyes::target_window() {
+        foxy_web::user::note_in_front(&front.process);
+    }
+    foxy_web::user::user_browser(goal, &open)
+}
+
+/// A task about web pages (the user's browser is then named to the model).
+pub(super) fn is_web_task(goal: &str) -> bool {
+    let g = goal.to_lowercase();
+    ["http", "www.", ".com", ".org", ".net", ".fr", "website", "site", "web", "page", "browser", "navigateur", "search", "google", "youtube", "wikipedia", "online", "internet", "link", "url", "tab", "onglet"]
+        .iter()
+        .any(|w| g.contains(w))
+}
+
+/// Names of browsers' address bars (Chromium: \"Address and search bar\"; Firefox, Zen: \"Search or enter address\").
+fn is_address_bar(e: &Element) -> bool {
+    let n = e.name.to_lowercase();
+    matches!(e.role.as_str(), "edit" | "combobox") && ["address", "adresse", "url", "location bar", "omnibox"].iter().any(|w| n.contains(w))
 }
 
 /// True for what launch_app should open as a web page.
@@ -69,6 +99,10 @@ fn is_web_address(name: &str) -> bool {
 pub(super) struct Web {
     /// Foxy's own browser is used for this task's web pages.
     pub(super) on: bool,
+    /// The user's browser (for their pages, and addresses opened when Foxy's browser is not used).
+    pub(super) user: Option<foxy_web::user::UserBrowser>,
+    /// Web searches go to Google (false when the task names another engine).
+    google: bool,
     browser: Option<Browser>,
     page: Option<Page>,
     /// The browser window showing the page.
@@ -80,12 +114,51 @@ pub(super) struct Web {
 /// Told to the model once, when Foxy's browser is used.
 pub(super) const NOTE: &str = "\n\n(Foxy's note, not part of the request: web pages for this task open in Foxy's own \
 browser, a separate Edge window that is not signed in to the user's accounts: open them with launch_app \"https://…\" \
-or navigate. Its page is read exactly, as a table with ids, including elements scrolled out of view (marked offscreen: \
-act on them by id directly, no need to scroll). To read an article or a long page use read_text.)";
+or navigate (words given to navigate are searched on Google). Its page is read exactly, as a table with ids, including elements scrolled out of view (marked offscreen: \
+act on them by id directly, no need to scroll). To read an article or a long page use read_text; to reach something not loaded yet (a long feed, a virtualized list, \"load more\") use find_text. Cookie banners are declined for you. CAPTCHAs and sign-in forms are the user's: ask them.)";
+
+/// Told to the model when web pages go to the user's browser.
+pub(super) fn user_note(b: &foxy_web::user::UserBrowser) -> String {
+    format!(
+        "\n\n(Foxy's note, not part of the request: the user's browser is {} ({}; {}). Web pages open there:          launch_app \"https://…\" opens a new tab in it. Search the web with Google: launch_app \
+         \"https://www.google.com/search?q=…\" (words typed in its address bar are sent to Google too), unless the user \
+         names another engine. Work in its window; it holds the user's sessions.)",
+        b.name,
+        match b.engine {
+            foxy_web::user::Engine::Gecko => "Firefox engine",
+            foxy_web::user::Engine::Chromium => "Chromium engine",
+        },
+        b.why
+    )
+}
 
 impl Web {
     pub(super) fn new(on: bool) -> Web {
-        Web { on, browser: None, page: None, window: None, active: false }
+        Web { on, user: None, google: true, browser: None, page: None, window: None, active: false }
+    }
+
+    /// For a task: which browser, and the user's.
+    pub(super) fn for_task(goal: &str) -> Web {
+        let mut w = Web::new(choose(goal, std::env::var("FOXY_BROWSER").ok().as_deref()) == Choice::Foxy);
+        w.user = user_browser(goal);
+        let g = goal.to_lowercase();
+        w.google = !["bing", "duckduckgo", "yahoo", "ecosia", "qwant", "brave search", "startpage", "yandex", "baidu"].iter().any(|e| g.contains(e));
+        w
+    }
+
+    /// What launch_app should start for `name`: an address goes to the user's browser (its exe and the address)
+    /// rather than Windows' default handler, which may not be the browser they use.
+    pub(super) fn launch_target(&self, name: &str) -> String {
+        match (&self.user, is_web_address(name)) {
+            (Some(b), true) if !self.on => match &b.exe {
+                Some(exe) => {
+                    let url = if name.trim().to_ascii_lowercase().starts_with("www.") { format!("https://{}", name.trim()) } else { name.trim().to_string() };
+                    format!("\"{}\" \"{url}\"", exe.display())
+                }
+                None => name.to_string(),
+            },
+            _ => name.to_string(),
+        }
     }
 
     /// The tools only this route has, for the task's tool list.
@@ -97,10 +170,18 @@ impl Web {
         vec![
             tool(
                 "navigate",
-                "Open an address in the page Foxy works in (Foxy's own browser), or go \"back\", \"forward\" or \"reload\". \
-                 Returns once the page is ready, with its title.",
-                json!({ "to": { "type": "string", "description": "https://… address, back, forward or reload" } }),
+                "Open an address in the page Foxy works in (Foxy's own browser), search Google for words, or go \"back\", \
+                 \"forward\" or \"reload\". Returns once the page is ready, with its title.",
+                json!({ "to": { "type": "string", "description": "https://… address, words to search on Google, back, forward or reload" } }),
                 &["to"],
+            ),
+            tool(
+                "find_text",
+                "Find text in the web page even where it isn't loaded or drawn yet: scrolls long feeds (infinite \
+                 scroll), virtualized lists and grids and scrollable boxes step by step, presses \"load more\", stops \
+                 at the end. Returns the id of the element showing it, scrolled into view.",
+                json!({ "text": { "type": "string" } }),
+                &["text"],
             ),
             tool(
                 "upload",
@@ -113,6 +194,26 @@ impl Web {
 }
 
 impl Run<'_> {
+    /// Web searches go to Google unless the user asks for another engine: words typed into a browser's address
+    /// bar become a Google results address (the bar's own engine may be Bing). None: the call as it is.
+    pub(super) fn google_search(&self, call: &ToolCall) -> Option<ToolCall> {
+        if call.name != "type_text" || !foxy_web::user::is_browser(&self.scene.process) {
+            return None;
+        }
+        let el = self.scene.element(call.arguments["id"].as_u64()? as u32)?;
+        let raw = call.arguments["text"].as_str()?;
+        let body = raw.trim_end_matches(['\n', '\r']);
+        if !is_address_bar(el) || body.trim().is_empty() || !foxy_web::address(body).starts_with("https://www.google.com/search") {
+            return None;
+        }
+        if !self.web.google {
+            return None;
+        }
+        let mut c = call.clone();
+        c.arguments["text"] = json!(format!("{}{}", foxy_web::google(body), &raw[body.len()..]));
+        Some(c)
+    }
+
     /// Reads Foxy's browser page when it is the window Foxy works in. None: not this route (read as usual).
     pub(super) fn web_look(&mut self) -> Option<Result<()>> {
         if !self.web.on || self.web.page.is_none() {
@@ -170,6 +271,7 @@ impl Run<'_> {
             omitted: 0,
             above: snap.above,
             below: snap.below,
+            page_notes: snap.notes.iter().map(|n| clip(&n.replace(['<', '>'], ""), 220)).collect(),
         };
         self.fresh = true;
         self.looked = true;
@@ -249,7 +351,7 @@ impl Run<'_> {
                     return Some(Err(anyhow!("navigate needs to: an address, back, forward or reload")));
                 }
                 if !matches!(to.as_str(), "back" | "forward" | "reload") {
-                    let url = if to.contains("://") { to.clone() } else { format!("https://{to}") };
+                    let url = foxy_web::address(&to);
                     if let Err(e) = self.check(foxy_guard::classify_launch(&url), &format!("open {url}")) {
                         return Some(Err(e));
                     }
@@ -315,6 +417,26 @@ impl Run<'_> {
                 })
             }
             "upload" => self.web_upload(a),
+            "find_text" => {
+                let text = a["text"].as_str().unwrap_or("").trim().to_string();
+                if text.is_empty() {
+                    return Some(Err(anyhow!("find_text needs the text to find")));
+                }
+                self.host.say(&format!("Looking for \"{}\"", clip(&text, 40)));
+                self.host.pose(Pose::Curious);
+                self.web_page().and_then(|p| p.find_text(&text, SCENE_ELEMENTS))
+            }
+            "drag" if a["from"].as_u64().is_some_and(|i| i > 0) && a["to"].as_u64().is_some_and(|i| i > 0) => {
+                let (from, to) = (a["from"].as_u64().unwrap_or(0) as u32, a["to"].as_u64().unwrap_or(0) as u32);
+                let (Some(f), Some(t)) = (self.scene.element(from).cloned(), self.scene.element(to).cloned()) else {
+                    return Some(Err(anyhow!("drag: #{from} or #{to} is not on the current page")));
+                };
+                if let Err(e) = self.check(foxy_guard::classify_drag(Some(&f), Some(&t), &self.scene), &format!("drag {} onto {}", super::label(&f), super::label(&t))) {
+                    return Some(Err(e));
+                }
+                self.host.say(&format!("Dragging {}", super::label(&f)));
+                self.web_page().and_then(|p| p.drag(from, to, SCENE_ELEMENTS))
+            }
             _ => return None,
         };
         Some(result)
@@ -324,8 +446,19 @@ impl Run<'_> {
         self.web.page.as_mut().ok_or_else(|| anyhow!("Foxy's browser is not open"))
     }
 
+    /// CAPTCHAs are the user's to solve: Foxy never clicks or types into one.
+    fn not_a_captcha(&self, el: &Element) -> Result<()> {
+        let captcha = self.scene.page_notes.iter().any(|n| n.contains("CAPTCHA"));
+        let words = format!("{} {}", el.name, el.value.as_deref().unwrap_or("")).to_lowercase();
+        if captcha && ["robot", "captcha", "human", "verify", "challenge", "puzzle", "humain"].iter().any(|w| words.contains(w)) {
+            bail!("this is a CAPTCHA: Foxy never solves them. Ask the user to complete it (ask_user), then go on");
+        }
+        Ok(())
+    }
+
     fn web_click(&mut self, a: &Value) -> Result<String> {
         let el = self.element(a)?.ok_or_else(|| anyhow!("click needs an id"))?;
+        self.not_a_captcha(&el)?;
         self.check(foxy_guard::classify_click(Some(&el), &self.scene), &format!("click {}", super::label(&el)))?;
         let button = match a["button"].as_str() {
             Some("right") => "right",
@@ -347,6 +480,9 @@ impl Run<'_> {
         let raw = a["text"].as_str().ok_or_else(|| anyhow!("type_text needs text"))?;
         let (body, submit, unescaped) = shared::split_submit(raw, a["submit"].as_bool() == Some(true));
         let el = self.element(a)?;
+        if let Some(e) = &el {
+            self.not_a_captcha(e)?;
+        }
         self.check(foxy_guard::classify_type(&body, el.as_ref(), &self.scene), &format!("type \"{}\"", clip(&body, 60)))?;
         if submit {
             self.check(foxy_guard::classify_keys("enter", &self.scene), "press Enter after typing")?;
@@ -396,15 +532,15 @@ mod tests {
 
     #[test]
     fn web_work_goes_to_foxys_browser_and_accounts_stay_in_the_users() {
-        for g in [
-            "search wikipedia for red fox and tell me the first sentence",
-            "go to https://example.com and read the title",
-            "find out the weather in Tunis",
-            "compare the price of the iPhone 17 on two sites",
-        ] {
+        assert!(is_address_bar(&Element { role: "edit".into(), name: "Search or enter address".into(), ..Default::default() }));
+        assert!(is_address_bar(&Element { role: "edit".into(), name: "Address and search bar".into(), ..Default::default() }));
+        assert!(!is_address_bar(&Element { role: "edit".into(), name: "Search Wikipedia".into(), ..Default::default() }));
+        for g in ["find out the weather in Tunis", "look up who won the 2026 world cup", "research the best rust web frameworks"] {
             assert_eq!(choose(g, None), Choice::Foxy, "{g}");
         }
         for g in [
+            "go to https://example.com and read the title",
+            "find out the weather in Tunis using Firefox",
             "check my inbox on gmail",
             "add the book to my cart on amazon",
             "open notepad and write hello",

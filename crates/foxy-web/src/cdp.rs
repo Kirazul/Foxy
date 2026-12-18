@@ -1,7 +1,7 @@
 //! The DevTools protocol over one long-lived WebSocket: pipelined calls (send many, then wait for each), flat
 //! sessions for tabs and frames, and events kept in a short ring that waits can read without polling.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
@@ -29,9 +29,13 @@ struct Events {
     ring: VecDeque<Event>,
     seq: u64,
     /// Requests in flight per session, and when the network of that session last did something.
-    inflight: HashMap<String, HashSet<String>>,
+    /// (request id → when it was sent), until its response arrives.
+    inflight: HashMap<String, HashMap<String, Instant>>,
     net_at: HashMap<String, Instant>,
 }
+
+/// A request in flight longer than this is a long poll or a beacon, not a load the page waits for.
+const BACKGROUND: Duration = Duration::from_secs(5);
 
 /// A connection to one browser.
 pub struct Cdp {
@@ -127,11 +131,13 @@ impl Cdp {
         match method {
             "Network.requestWillBeSent" => {
                 if let Some(r) = params["requestId"].as_str() {
-                    ev.inflight.entry(key.clone()).or_default().insert(r.to_string());
+                    ev.inflight.entry(key.clone()).or_default().insert(r.to_string(), Instant::now());
                 }
                 ev.net_at.insert(key, Instant::now());
             }
-            "Network.loadingFinished" | "Network.loadingFailed" => {
+            "Network.loadingFinished" | "Network.loadingFailed" | "Network.responseReceived" => {
+                // Once its response has come the page can use it (an unread body, a stream or a long poll would
+                // otherwise look busy until it is collected).
                 if let (Some(r), Some(set)) = (params["requestId"].as_str(), ev.inflight.get_mut(&key)) {
                     set.remove(r);
                 }
@@ -144,7 +150,7 @@ impl Cdp {
         }
         // Network chatter is counted above; of the rest only what waits read is kept (page, target and script
         // context events), not the DOM's or the accessibility tree's own (large and many).
-        if method.starts_with("Page.") || method.starts_with("Target.") || method.starts_with("Runtime.") || method.starts_with("Inspector.") {
+        if method.starts_with("Page.") || method.starts_with("Target.") || method.starts_with("Runtime.") || method.starts_with("Inspector.") || method == "Input.dragIntercepted" {
             ev.seq += 1;
             let seq = ev.seq;
             ev.ring.push_back(Event { seq, method: method.to_string(), params: v["params"].clone(), session });
@@ -208,23 +214,27 @@ impl Cdp {
     pub fn wait_network_idle(&self, session: &str, quiet: Duration, deadline: Instant) -> bool {
         let mut ev = self.events.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            let busy = ev.inflight.get(session).is_some_and(|s| !s.is_empty());
+            // Requests waiting longer than BACKGROUND are long polls or beacons: not what the page waits for.
+            let busy = ev.inflight.get(session).and_then(|s| s.values().map(Instant::elapsed).filter(|a| *a < BACKGROUND).min());
             let since = ev.net_at.get(session).map_or(quiet, |t| t.elapsed());
             let now = Instant::now();
-            if !busy && since >= quiet {
+            if busy.is_none() && since >= quiet {
                 return true;
             }
             if now >= deadline || !self.alive() {
                 return false;
             }
-            let wake = if busy { deadline - now } else { (quiet - since).min(deadline - now) };
+            let wake = match busy {
+                Some(age) => (BACKGROUND - age).min(deadline - now),
+                None => (quiet - since).min(deadline - now),
+            };
             ev = self.signal.wait_timeout(ev, wake).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
 
     /// Requests in flight in `session` now.
     pub fn inflight(&self, session: &str) -> usize {
-        self.events.lock().unwrap_or_else(|e| e.into_inner()).inflight.get(session).map_or(0, HashSet::len)
+        self.events.lock().unwrap_or_else(|e| e.into_inner()).inflight.get(session).map_or(0, |s| s.values().filter(|t| t.elapsed() < BACKGROUND).count())
     }
 
     /// Events after `since` (for diffs of what happened during an action).

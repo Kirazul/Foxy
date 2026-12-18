@@ -576,6 +576,7 @@ dependencies = [
  "anyhow",
  "foxy-core",
  "serde_json",
+ "windows",
 ]
 
 [[package]]

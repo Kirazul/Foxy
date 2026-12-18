@@ -23,7 +23,11 @@ const KEYS_MAX: usize = 300;
 /// started are waited for on top of that (see `effect`).
 const QUIET_MS: u64 = 60;
 const SETTLE_MAX_MS: u64 = 2500;
+/// How long an action waits at most for spinners, skeletons and aria-busy regions to go.
+const BUSY_MAX_MS: u64 = 8000;
 const LOAD_MAX: Duration = Duration::from_secs(20);
+/// How long find_text searches at most.
+const FIND_MAX: Duration = Duration::from_secs(30);
 
 /// The page as the model sees it.
 #[derive(Clone, Debug, Default)]
@@ -46,6 +50,10 @@ pub struct Snapshot {
     pub bytes: u64,
     /// Every node before the budget (for waits that look for text anywhere).
     pub all_text: String,
+    /// What kind of page this is and what to do about it (framework, virtualized list, loading, canvas, CAPTCHA,
+    /// sign-in form, cookie banner), for the model; and the same as flags for Foxy.
+    pub notes: Vec<String>,
+    pub flags: Value,
 }
 
 impl Snapshot {
@@ -279,7 +287,7 @@ impl Page {
         let dom_main = cdp.send("DOMSnapshot.captureSnapshot", json!({ "computedStyles": ["cursor", "visibility"] }), sess)?;
         let metrics = cdp.send("Page.getLayoutMetrics", json!({}), sess)?;
         let tree = cdp.send("Page.getFrameTree", json!({}), sess)?;
-        let stamp = self.eval_send(&s, &self.main_frame.clone(), "return F.n;");
+        let stamp = self.eval_send(&s, &self.main_frame.clone(), "return [F.n, F.traits()];");
         let ax_main = if small { Some(cdp.send("Accessibility.getFullAXTree", json!({}), sess)?) } else { None };
         let mut child_ax: Vec<(String, crate::cdp::Pending)> = Vec::new();
         if small {
@@ -297,7 +305,10 @@ impl Page {
         let dom_main = dom_main.wait(CALL)?;
         let metrics = metrics.wait(CALL)?;
         let tree = tree.wait(CALL)?;
-        let stamp = stamp.ok().and_then(|p| p.wait(CALL).ok()).and_then(|v| v["result"]["value"].as_f64());
+        let traits = stamp.ok().and_then(|p| p.wait(CALL).ok()).map(|v| v["result"]["value"].clone()).unwrap_or_default();
+        let stamp = traits[0].as_f64();
+        let notes: Vec<String> = traits[1]["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect();
+        let flags = traits[1]["flags"].clone();
         let trace = std::env::var_os("FOXY_WEB_TRACE").is_some();
         let t_wait = started.elapsed();
         let size = crate::dom::size(&dom_main);
@@ -461,6 +472,8 @@ impl Page {
             view,
             scale,
             stamp,
+            notes,
+            flags,
             frames: where_,
             ms: started.elapsed().as_millis(),
             bytes: self.cdp.received.load(std::sync::atomic::Ordering::Relaxed) - bytes0,
@@ -569,8 +582,14 @@ impl Page {
 
     /// Where to press for an element, in CSS pixels of the top viewport, after scrolling it into view.
     fn point(&mut self, id: u32) -> Result<Option<(f64, f64)>> {
-        let (s, f, backend, _) = self.locate(id)?;
+        let (s, _, backend, _) = self.locate(id)?;
         let _ = self.cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend }), Some(&s));
+        self.point_now(id)
+    }
+
+    /// The element's centre in the tab's viewport, where it is now.
+    fn point_now(&mut self, id: u32) -> Result<Option<(f64, f64)>> {
+        let (s, f, backend, _) = self.locate(id)?;
         // The centre as the element's own frame sees it, then shifted by each frame above it.
         let local = self.call_on(id, "return F.where(el);", json!([]))?;
         let (Some(mut x), Some(mut y)) = (local[0].as_f64(), local[1].as_f64()) else { return Ok(None) };
@@ -614,7 +633,7 @@ impl Page {
     fn effect(&mut self, (mark, n0): (u64, f64), budget: usize) -> Result<Effect> {
         let planned = self.last.clone();
         let (s, main) = (self.session.clone(), self.main_frame.clone());
-        let settle = |p: &mut Page| p.eval_in(&s, &main, &format!("return F.quiet({n0}, {QUIET_MS}, {SETTLE_MAX_MS});"), Duration::from_millis(SETTLE_MAX_MS + 3000));
+        let settle = |p: &mut Page| p.eval_in(&s, &main, &format!("return F.quiet({n0}, {QUIET_MS}, {SETTLE_MAX_MS}, {BUSY_MAX_MS});"), Duration::from_millis(BUSY_MAX_MS + 3000));
         let mut quiet = settle(self);
         // The action started requests (a search, an add-to-cart call): their answers, then stillness again.
         if quiet.is_ok() && self.cdp.inflight(&s) > 0 {
@@ -622,12 +641,19 @@ impl Page {
             quiet = settle(self);
         }
         let mut navigated = None;
-        let started_loading = self.cdp.events_since(mark).iter().any(|e| {
-            e.session.as_deref() == Some(&self.session)
-                && (e.method == "Page.frameStartedLoading" || e.method == "Page.frameRequestedNavigation")
-                && e.params["frameId"] == self.main_frame.as_str()
-        });
-        if quiet.is_err() || started_loading {
+        let mine = |e: &crate::cdp::Event| e.session.as_deref() == Some(&self.session) && (e.params["frameId"] == self.main_frame.as_str() || e.params["frame"]["id"] == self.main_frame.as_str());
+        let events = self.cdp.events_since(mark);
+        let new_document = events.iter().any(|e| mine(e) && e.method == "Page.frameNavigated");
+        let within = events.iter().rev().find(|e| mine(e) && e.method == "Page.navigatedWithinDocument").map(|e| e.params["url"].as_str().unwrap_or("").to_string());
+        let started_loading = events.iter().any(|e| mine(e) && (e.method == "Page.frameStartedLoading" || e.method == "Page.frameRequestedNavigation"));
+        let mut spa = false;
+        if let Some(url) = within.filter(|_| !new_document && quiet.is_ok()) {
+            // A single-page app changed its route: wait for its data (requests, then stillness and loaders gone).
+            self.cdp.wait_network_idle(&s, Duration::from_millis(100), Instant::now() + Duration::from_millis(SETTLE_MAX_MS));
+            let _ = settle(self);
+            navigated = Some(format!("{} (the app changed its page without reloading)", clip(&url, 90)));
+            spa = true;
+        } else if quiet.is_err() || started_loading || new_document {
             navigated = Some(self.wait_loaded(mark)?);
         }
         let new_tab = self
@@ -638,7 +664,7 @@ impl Page {
             .and_then(|e| e.params["targetInfo"]["targetId"].as_str().map(str::to_string));
         let changes = quiet.ok().and_then(|q| q["changes"].as_f64()).unwrap_or(0.0);
         let now = self.snapshot(budget)?;
-        let diff = planned.as_ref().filter(|_| navigated.is_none()).map(|p| now.diff(p, 10)).unwrap_or_default();
+        let diff = planned.as_ref().filter(|_| navigated.is_none() || spa).map(|p| now.diff(p, 10)).unwrap_or_default();
         Ok(Effect { changes, navigated, new_tab, diff })
     }
 
@@ -648,20 +674,31 @@ impl Page {
         let s = self.session.clone();
         let loaded = self.cdp.wait_event(mark, deadline, |e| {
             e.session.as_deref() == Some(&s)
-                && (e.method == "Page.loadEventFired" || (e.method == "Page.lifecycleEvent" && e.params["name"] == "DOMContentLoaded" && e.params["frameId"].as_str() == Some(self.main_frame.as_str())))
+                && (e.method == "Page.loadEventFired"
+                    || (e.method == "Page.frameStoppedLoading" && e.params["frameId"].as_str() == Some(self.main_frame.as_str()))
+                    || (e.method == "Page.lifecycleEvent" && e.params["name"] == "DOMContentLoaded" && e.params["frameId"].as_str() == Some(self.main_frame.as_str())))
         });
         self.track_frames();
         if loaded.is_some() {
             self.cdp.wait_network_idle(&s, Duration::from_millis(150), Instant::now() + Duration::from_millis(2500));
+            // Skeletons and spinners of pages that load their content after the page itself.
+            let main = self.main_frame.clone();
+            let _ = self.eval_in(&s, &main, &format!("return F.quiet(F.n, {QUIET_MS}, 400, {BUSY_MAX_MS});"), Duration::from_millis(BUSY_MAX_MS + 3000));
         }
+        let cookies = self.decline_cookies();
         let r = self.cdp.call("Target.getTargetInfo", json!({ "targetId": self.target }), None)?;
         let info = &r["targetInfo"];
-        Ok(format!("\"{}\" ({})", clip(info["title"].as_str().unwrap_or(""), 60), clip(info["url"].as_str().unwrap_or(""), 90)))
+        Ok(format!("\"{}\" ({}){cookies}", clip(info["title"].as_str().unwrap_or(""), 60), clip(info["url"].as_str().unwrap_or(""), 90)))
     }
 
     fn describe(&self, done: String, e: &Effect) -> String {
         if let Some(t) = &e.new_tab {
             return format!("{done}; verified: it opened a new tab ({t}), Foxy now works in it");
+        }
+        if let Some(n) = &e.navigated
+            && !e.diff.is_empty()
+        {
+            return format!("{done}; verified: the page is now {n}; it changed:\n{}", e.diff.join("\n"));
         }
         if let Some(n) = &e.navigated {
             return format!("{done}; verified: the page is now {n}");
@@ -681,9 +718,16 @@ impl Page {
         let (_, _, _, n) = self.locate(id)?;
         let what = format!("{} \"{}\"", n.role, clip(&n.name, 40));
         let mark = self.before();
-        let point = self.point(id)?;
-        let cover = self.call_on(id, "return F.hit(el);", json!([]))?;
-        let cover = cover.as_str().unwrap_or("").to_string();
+        let mut point = self.point(id)?;
+        let mut cover = self.call_on(id, "return F.hit(el);", json!([]))?.as_str().unwrap_or("").to_string();
+        if cover.starts_with("covered") || cover == "outside" {
+            // A sticky header or a fixed bar over it: centred in the view instead; a cookie banner: declined.
+            cover = self.call_on(id, "return F.clear(el);", json!([]))?.as_str().unwrap_or("").to_string();
+            if cover.starts_with("covered") && !self.decline_cookies().is_empty() {
+                cover = self.call_on(id, "return F.hit(el);", json!([]))?.as_str().unwrap_or("").to_string();
+            }
+            point = self.point_now(id)?;
+        }
         let how = match (point, cover.as_str()) {
             (Some((x, y)), "") => {
                 let mut p = vec![self.cdp.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": mods }), Some(&self.session))?];
@@ -890,7 +934,7 @@ impl Page {
                 self.cdp.call("Page.reload", json!({}), Some(&self.session))?;
             }
             url => {
-                let url = if url.contains("://") || url.starts_with("about:") { url.to_string() } else { format!("https://{url}") };
+                let url = crate::address(url);
                 let r = self.cdp.call("Page.navigate", json!({ "url": url }), Some(&self.session))?;
                 if let Some(e) = r["errorText"].as_str().filter(|e| !e.is_empty()) {
                     bail!("the page could not be opened: {e}");
@@ -913,7 +957,10 @@ impl Page {
         if n.password || n.secret {
             bail!("Foxy never fills passwords, card numbers or codes: ask the user to type it themselves");
         }
-        let kind = self.call_on(id, "return el.tagName === 'SELECT' ? 'select' : (el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type)) ? 'toggle' : (el.tagName === 'INPUT' && /^(range|date|time|datetime-local|month|week|color)$/i.test(el.type)) ? 'native' : F.editable(el) ? 'text' : '';", json!([]))?;
+        let kind = self.call_on(id, "return el.tagName === 'SELECT' ? 'select' : (el.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(el.type)) ? 'toggle' : (el.tagName === 'INPUT' && /^(range|date|time|datetime-local|month|week|color)$/i.test(el.type)) ? 'native' : F.editable(el) ? 'text' : (/^(combobox|listbox|button)$/.test(el.getAttribute('role') || '') || /^(listbox|menu|true)$/.test(el.getAttribute('aria-haspopup') || '')) ? 'custom' : '';", json!([]))?;
+        if kind.as_str() == Some("custom") {
+            return self.choose_custom(id, value, budget);
+        }
         let mark = self.before();
         let done = match kind.as_str().unwrap_or("") {
             "select" => {
@@ -974,6 +1021,35 @@ impl Page {
         Ok(if e.diff.is_empty() { done } else { format!("{done}\n{}", e.diff.join("\n")) })
     }
 
+    /// A custom drop-down (a div combobox, a menu button, a date or country picker): opened with a real click,
+    /// then the option with that text clicked, then checked.
+    fn choose_custom(&mut self, id: u32, value: &str, budget: usize) -> Result<String> {
+        let (_, _, _, n) = self.locate(id)?;
+        if !n.expanded {
+            self.click(id, "left", 1, 0, budget)?;
+        }
+        let snap = self.look(budget)?;
+        let w = value.trim().to_lowercase();
+        let opts: Vec<(u32, String)> = snap.nodes.iter().filter(|(_, o)| matches!(o.role, "listitem" | "menuitem" | "radio" | "treeitem" | "button" | "link") && *o != n).map(|(i, o)| (*i, o.name.clone())).collect();
+        let pick = opts
+            .iter()
+            .find(|(_, o)| o.trim().to_lowercase() == w)
+            .or_else(|| opts.iter().find(|(_, o)| o.trim().to_lowercase().starts_with(&w)))
+            .or_else(|| opts.iter().find(|(_, o)| o.to_lowercase().contains(&w)));
+        let Some((oid, oname)) = pick.cloned() else {
+            let names: Vec<&str> = opts.iter().map(|(_, o)| o.as_str()).take(30).collect();
+            bail!("opened {} \"{}\" but no option \"{value}\" showed up; options in view: {}", n.role, clip(&n.name, 40), clip(&names.join(", "), 300));
+        };
+        self.click(oid, "left", 1, 0, budget)?;
+        let now = self.call_on(id, "return (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();", json!([]))?;
+        let shows = now.as_str().unwrap_or("").to_string();
+        Ok(if shows.to_lowercase().contains(&w) || shows.to_lowercase().contains(&oname.to_lowercase()) {
+            format!("chose \"{}\" in {} \"{}\"; verified: it now shows \"{}\"", clip(&oname, 40), n.role, clip(&n.name, 40), clip(&shows, 60))
+        } else {
+            format!("clicked option \"{}\" of {} \"{}\"; it shows \"{}\" (check it)", clip(&oname, 40), n.role, clip(&n.name, 40), clip(&shows, 60))
+        })
+    }
+
     /// Scrolls an element into view, or the page by `notches` (wheel turns, + down) with the real wheel.
     pub fn scroll(&mut self, id: Option<u32>, notches: i32, budget: usize) -> Result<String> {
         let mark = self.before();
@@ -1020,15 +1096,133 @@ impl Page {
         }
     }
 
-    /// Waits for the network to be idle (no request for 500 ms), at most `max`.
+    /// Waits until the page is ready: no network for 0.5 s, no DOM change for a moment and nothing loading in
+    /// view (spinners, skeletons, aria-busy), at most `max` in all. Event-driven, no fixed sleep.
     pub fn wait_idle(&mut self, max: Duration) -> String {
         let started = Instant::now();
-        let idle = self.cdp.wait_network_idle(&self.session.clone(), Duration::from_millis(500), Instant::now() + max);
-        if idle {
-            format!("the page is idle (no network for 0.5 s, after {:.1} s)", started.elapsed().as_secs_f64())
+        let deadline = started + max;
+        let idle = self.cdp.wait_network_idle(&self.session.clone(), Duration::from_millis(500), deadline);
+        let left = deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
+        let n0 = self.eval(&self.main_frame.clone(), "return F.n;").ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let q = self.eval_in(&self.session.clone(), &self.main_frame.clone(), &format!("return F.quiet({n0}, 150, {left}, {left});"), Duration::from_millis(left + 3000)).unwrap_or_default();
+        let busy = q["busy"].as_str().unwrap_or("").to_string();
+        let secs = started.elapsed().as_secs_f64();
+        if idle && busy.is_empty() {
+            format!("the page is ready (network idle, nothing loading, still; after {secs:.1} s)")
+        } else if !busy.is_empty() {
+            format!("the page still shows something loading ({}) after {secs:.1} s", clip(&busy, 40))
         } else {
-            format!("the page was still loading after {:.1} s ({} requests in flight)", max.as_secs_f64(), self.cdp.inflight(&self.session))
+            format!("the page was still loading after {secs:.1} s ({} requests in flight)", self.cdp.inflight(&self.session))
         }
+    }
+
+    /// Declines non-essential cookies when the page shows a consent banner that offers it. Returns a note for
+    /// the result ('' when there was nothing to do).
+    pub fn decline_cookies(&mut self) -> String {
+        match self.eval(&self.main_frame.clone(), "return F.declineCookies();") {
+            Ok(Value::String(b)) if b == "banner" => "; a cookie banner without a decline button is open (left for the user)".into(),
+            Ok(Value::String(b)) => {
+                let n0 = self.eval(&self.main_frame.clone(), "return F.n;").ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let _ = self.eval_in(&self.session.clone(), &self.main_frame.clone(), &format!("return F.quiet({n0}, {QUIET_MS}, 1500);"), Duration::from_millis(4000));
+                format!("; declined non-essential cookies (\"{}\")", clip(&b, 40))
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Finds `text` in the page, also where it isn't drawn yet: scrolls virtualized lists, infinite feeds and
+    /// scrollable boxes step by step (waiting for each load on page events), presses "load more", stops at the
+    /// end. Returns the id of the element showing it.
+    pub fn find_text(&mut self, text: &str, budget: usize) -> Result<String> {
+        let started = Instant::now();
+        let (s, main) = (self.session.clone(), self.main_frame.clone());
+        let needle = serde_json::to_string(text.trim())?;
+        let (mut steps, mut more) = (0, 0);
+        let mut found = false;
+        'boxes: for i in 0..5 {
+            let mut stuck = 0;
+            while started.elapsed() < FIND_MAX && steps < 200 {
+                steps += 1;
+                let r = self.eval(&main, &format!("return F.step({needle}, {i});"))?;
+                if r["found"] == json!(true) {
+                    found = true;
+                    break 'boxes;
+                }
+                if r["done"] == json!(true) {
+                    break 'boxes;
+                }
+                let n0 = r["n"].as_f64().unwrap_or(0.0);
+                if r["moved"] != json!(true) {
+                    // At the end of this box: a "load more" button, else maybe a feed still loading.
+                    let pressed = self.eval(&main, "return F.pressMore();")?;
+                    if pressed.as_str().is_some_and(|p| !p.is_empty()) {
+                        more += 1;
+                    } else {
+                        stuck += 1;
+                        if stuck > 1 {
+                            continue 'boxes;
+                        }
+                    }
+                } else {
+                    stuck = 0;
+                }
+                // Whatever the scroll asked for: its requests, then stillness (loaders gone).
+                self.cdp.wait_network_idle(&s, Duration::from_millis(80), Instant::now() + Duration::from_millis(2000));
+                let _ = self.eval_in(&s, &main, &format!("return F.quiet({n0}, 60, 1200, 3000);"), Duration::from_millis(6000));
+            }
+        }
+        let snap = self.snapshot(budget)?;
+        let how = format!("{steps} scroll step(s){}, {:.1} s", if more > 0 { format!(", pressed \"load more\" {more} time(s)") } else { String::new() }, started.elapsed().as_secs_f64());
+        if !found {
+            bail!("\"{}\" is not in the page (searched to the end: {how})", clip(text, 60));
+        }
+        let w = text.trim().to_lowercase();
+        let hit = snap.nodes.iter().filter(|(_, n)| n.name.to_lowercase().contains(&w) || n.value.as_deref().is_some_and(|v| v.to_lowercase().contains(&w))).min_by_key(|(_, n)| (n.kind != snap::Kind::Control, n.name.len()));
+        match hit {
+            Some((id, n)) => Ok(format!("found \"{}\": #{id} {} \"{}\", now in view ({how})", clip(text, 60), n.role, clip(&n.name, 60))),
+            None => Ok(format!("found \"{}\" and scrolled it into view ({how}); it is part of a longer text: look at the page", clip(text, 60))),
+        }
+    }
+
+    /// Drags one element onto another with real mouse events in small steps (pointer-event libraries follow the
+    /// moves); native HTML drag and drop is completed through the browser's own drag events.
+    pub fn drag(&mut self, from: u32, to: u32, budget: usize) -> Result<String> {
+        let mark = self.before();
+        let (fx, fy) = self.point(from)?.ok_or_else(|| anyhow!("#{from} has no box on screen"))?;
+        let (tx, ty) = self.point_now(to)?.ok_or_else(|| anyhow!("#{to} has no box on screen"))?;
+        let draggable = self.call_on(from, "for (let e = el; e; e = e.parentElement) if (e.draggable || e.getAttribute('draggable') === 'true') return true; return false;", json!([]))?.as_bool().unwrap_or(false);
+        let session = self.session.clone();
+        let _ = self.cdp.call("Input.setInterceptDrags", json!({ "enabled": draggable }), Some(&session));
+        let drag_mark = self.cdp.mark();
+        self.mouse("mouseMoved", fx, fy, "none", 0)?.wait(CALL)?;
+        self.cdp.call("Input.dispatchMouseEvent", json!({ "type": "mousePressed", "x": fx, "y": fy, "button": "left", "buttons": 1, "clickCount": 1 }), Some(&session))?;
+        let steps = 12;
+        let mut p = Vec::new();
+        for k in 1..=steps {
+            let t = k as f64 / steps as f64;
+            p.push(self.cdp.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": fx + (tx - fx) * t, "y": fy + (ty - fy) * t, "button": "left", "buttons": 1 }), Some(&session))?);
+        }
+        for x in p {
+            x.wait(CALL)?;
+        }
+        // A native (HTML) drag shows up as an intercepted drag, sent a moment after the moves.
+        let native = if draggable {
+            self.cdp.wait_event(drag_mark, Instant::now() + Duration::from_millis(600), |e| e.method == "Input.dragIntercepted").map(|e| e.params["data"].clone())
+        } else {
+            None
+        };
+        let how = if let Some(data) = native {
+            for kind in ["dragEnter", "dragOver", "drop"] {
+                self.cdp.call("Input.dispatchDragEvent", json!({ "type": kind, "x": tx, "y": ty, "data": data }), Some(&session))?;
+            }
+            "native drag and drop"
+        } else {
+            "real mouse moves"
+        };
+        self.cdp.call("Input.dispatchMouseEvent", json!({ "type": "mouseReleased", "x": tx, "y": ty, "button": "left", "buttons": 0, "clickCount": 1 }), Some(&session))?;
+        let _ = self.cdp.call("Input.setInterceptDrags", json!({ "enabled": false }), Some(&session));
+        let e = self.effect(mark, budget)?;
+        Ok(self.describe(format!("dragged #{from} onto #{to} ({how})"), &e))
     }
 
     /// The readable text of the page (the article if there is one), with its title and address.

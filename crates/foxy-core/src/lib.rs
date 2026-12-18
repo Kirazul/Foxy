@@ -153,6 +153,10 @@ pub struct Scene {
     /// Elements scrolled out of view above and below the window (web pages, long lists): scrolling shows them.
     pub above: usize,
     pub below: usize,
+    /// About the web page in front, when Foxy reads it through the browser: what it is made with and what to do
+    /// differently (a virtualized list, still loading, a canvas app, a CAPTCHA or sign-in to hand to the user…).
+    #[serde(default)]
+    pub page_notes: Vec<String>,
 }
 
 impl Scene {
@@ -178,6 +182,9 @@ impl Scene {
             self.screen.w, self.screen.h, self.cursor.0, self.cursor.1, clip(&self.window_title, 120), self.process,
             self.window_rect.x, self.window_rect.y, self.window_rect.w, self.window_rect.h
         ));
+        if !self.page_notes.is_empty() {
+            s.push_str(&format!("page: {}\n", self.page_notes.join("; ")));
+        }
         let page = self.page_url().map(origin);
         for e in &self.elements {
             s.push_str(&format!("#{} {}", e.id, e.role));
