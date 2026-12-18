@@ -36,9 +36,9 @@ const PERSONAL: &[&str] = &[
     "connecte", "connexion", "cette page", "cet onglet",
 ];
 
-/// Research that a fresh, signed-out browser does as well, in the background, without taking over the user's
-/// browser: looking things up and comparing. Opening a given address or site is not on this list (it goes to the
-/// user's browser).
+/// Research that a fresh, signed-out browser could do as well: looking things up and comparing. It goes to Foxy's
+/// own browser only when the user's browser is unknown: Google answers a fresh Edge profile with its "unusual
+/// traffic" check (seen on this PC, with and without DevTools), while the user's browser gets results.
 const RESEARCH: &[&str] = &[
     "search the web", "search online", "look up", "find out", "research", "news about", "latest news", "weather",
     "price of", "compare prices", "compare the price", "what is the", "who is", "when did", "how much does",
@@ -46,12 +46,16 @@ const RESEARCH: &[&str] = &[
 ];
 
 /// The browser for a task: `FOXY_BROWSER` = `own` (always the user's), `foxy` (always Foxy's for web pages), or
-/// `auto` (the default): the user's, except research that needs none of their accounts and names no browser.
-pub(super) fn choose(goal: &str, setting: Option<&str>) -> Choice {
+/// `auto` (the default): the user's; Foxy's only for research that needs none of their accounts when the user's
+/// browser is unknown (`user_known` false).
+pub(super) fn choose(goal: &str, setting: Option<&str>, user_known: bool) -> Choice {
     match setting.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("own" | "user" | "off" | "0") => return Choice::Own,
         Some("foxy" | "always" | "1") => return Choice::Foxy,
         _ => {}
+    }
+    if user_known {
+        return Choice::Own;
     }
     let g = format!(" {} ", goal.to_lowercase());
     if PERSONAL.iter().any(|w| g.contains(w)) || foxy_web::user::named_in(goal).is_some() || g.contains("http") || g.contains("www.") {
@@ -109,13 +113,17 @@ pub(super) struct Web {
     window: Option<isize>,
     /// The current screen is that page.
     pub(super) active: bool,
+    /// Foxy works in its browser until it opens or switches to another window, even while the user's own
+    /// window is in front (without a desk of his own, Foxy otherwise follows the window in front).
+    pinned: bool,
 }
 
 /// Told to the model once, when Foxy's browser is used.
 pub(super) const NOTE: &str = "\n\n(Foxy's note, not part of the request: web pages for this task open in Foxy's own \
 browser, a separate Edge window that is not signed in to the user's accounts: open them with launch_app \"https://…\" \
 or navigate (words given to navigate are searched on Google). Its page is read exactly, as a table with ids, including elements scrolled out of view (marked offscreen: \
-act on them by id directly, no need to scroll). To read an article or a long page use read_text; to reach something not loaded yet (a long feed, a virtualized list, \"load more\") use find_text. Cookie banners are declined for you. CAPTCHAs and sign-in forms are the user's: ask them.)";
+act on them by id directly, no need to scroll). To read an article or a long page use read_text; to reach something not loaded yet (a long feed, a virtualized list, \"load more\") use find_text. Cookie banners are declined for you. CAPTCHAs and sign-in forms are the user's: ask them. If Google answers with its robot check (google.com/sorry), \
+open the site you need directly instead.)";
 
 /// Told to the model when web pages go to the user's browser.
 pub(super) fn user_note(b: &foxy_web::user::UserBrowser) -> String {
@@ -134,13 +142,14 @@ pub(super) fn user_note(b: &foxy_web::user::UserBrowser) -> String {
 
 impl Web {
     pub(super) fn new(on: bool) -> Web {
-        Web { on, user: None, google: true, browser: None, page: None, window: None, active: false }
+        Web { on, user: None, google: true, browser: None, page: None, window: None, active: false, pinned: false }
     }
 
     /// For a task: which browser, and the user's.
     pub(super) fn for_task(goal: &str) -> Web {
-        let mut w = Web::new(choose(goal, std::env::var("FOXY_BROWSER").ok().as_deref()) == Choice::Foxy);
-        w.user = user_browser(goal);
+        let user = user_browser(goal);
+        let mut w = Web::new(choose(goal, std::env::var("FOXY_BROWSER").ok().as_deref(), user.is_some()) == Choice::Foxy);
+        w.user = user;
         let g = goal.to_lowercase();
         w.google = !["bing", "duckduckgo", "yahoo", "ecosia", "qwant", "brave search", "startpage", "yandex", "baidu"].iter().any(|e| g.contains(e));
         w
@@ -230,7 +239,7 @@ impl Run<'_> {
             Some(d) => d.current(),
             None => foxy_eyes::target_window().map(|w| w.hwnd),
         };
-        if current != Some(window) {
+        if current != Some(window) && !(self.desk.is_none() && self.web.pinned) {
             self.web.active = false;
             return None;
         }
@@ -301,6 +310,7 @@ impl Run<'_> {
         let _ = b.cdp.call("Target.activateTarget", json!({ "targetId": target }), None);
         let window = self.web_window()?;
         self.web.window = Some(window);
+        self.web.pinned = true;
         if let Some(d) = self.desk.as_mut() {
             d.switch(window);
         }
@@ -337,6 +347,14 @@ impl Run<'_> {
     /// Runs a tool through Foxy's browser when it applies; None leaves it to the usual routes.
     pub(super) fn web_execute(&mut self, call: &ToolCall) -> Option<Result<String>> {
         let a = &call.arguments;
+        // Another app, or another window: Foxy leaves its browser (until a page is opened there again).
+        let to_page = |t: &str| self.web.page.as_ref().and_then(|p| p.last.as_ref()).is_some_and(|s| !t.is_empty() && s.title.to_lowercase().contains(&t.to_lowercase()));
+        match call.name.as_str() {
+            "launch_app" if !a["name"].as_str().is_some_and(is_web_address) => self.web.pinned = false,
+            "focus_window" if !to_page(a["title"].as_str().unwrap_or("")) => self.web.pinned = false,
+            "focus_window" if self.web.window.is_some() => self.web.pinned = true,
+            _ => {}
+        }
         match call.name.as_str() {
             "launch_app" if self.web.on && a["name"].as_str().is_some_and(is_web_address) => {
                 let url = a["name"].as_str().unwrap_or_default().trim().to_string();
@@ -531,12 +549,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn web_work_goes_to_foxys_browser_and_accounts_stay_in_the_users() {
+    fn web_work_goes_to_the_users_browser_unless_set_otherwise() {
         assert!(is_address_bar(&Element { role: "edit".into(), name: "Search or enter address".into(), ..Default::default() }));
         assert!(is_address_bar(&Element { role: "edit".into(), name: "Address and search bar".into(), ..Default::default() }));
         assert!(!is_address_bar(&Element { role: "edit".into(), name: "Search Wikipedia".into(), ..Default::default() }));
         for g in ["find out the weather in Tunis", "look up who won the 2026 world cup", "research the best rust web frameworks"] {
-            assert_eq!(choose(g, None), Choice::Foxy, "{g}");
+            assert_eq!(choose(g, None, false), Choice::Foxy, "{g}");
         }
         for g in [
             "go to https://example.com and read the title",
@@ -547,10 +565,11 @@ mod tests {
             "post this on linkedin",
             "what is on this page?",
         ] {
-            assert_eq!(choose(g, None), Choice::Own, "{g}");
+            assert_eq!(choose(g, None, false), Choice::Own, "{g}");
         }
-        assert_eq!(choose("open notepad", Some("foxy")), Choice::Foxy);
-        assert_eq!(choose("search wikipedia", Some("own")), Choice::Own);
+        assert_eq!(choose("look up the weather in Tunis", None, true), Choice::Own);
+        assert_eq!(choose("open notepad", Some("foxy"), true), Choice::Foxy);
+        assert_eq!(choose("search wikipedia", Some("own"), false), Choice::Own);
         assert!(is_web_address("https://x.org") && is_web_address("www.x.org") && !is_web_address("notepad"));
     }
 }

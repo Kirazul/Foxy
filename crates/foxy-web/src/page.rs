@@ -1177,7 +1177,7 @@ impl Page {
             bail!("\"{}\" is not in the page (searched to the end: {how})", clip(text, 60));
         }
         let w = text.trim().to_lowercase();
-        let hit = snap.nodes.iter().filter(|(_, n)| n.name.to_lowercase().contains(&w) || n.value.as_deref().is_some_and(|v| v.to_lowercase().contains(&w))).min_by_key(|(_, n)| (n.kind != snap::Kind::Control, n.name.len()));
+        let hit = snap.nodes.iter().filter(|(_, n)| n.name.to_lowercase().contains(&w) || (n.role != "link" && n.value.as_deref().is_some_and(|v| v.to_lowercase().contains(&w)))).min_by_key(|(_, n)| (n.kind != snap::Kind::Control, n.name.len()));
         match hit {
             Some((id, n)) => Ok(format!("found \"{}\": #{id} {} \"{}\", now in view ({how})", clip(text, 60), n.role, clip(&n.name, 60))),
             None => Ok(format!("found \"{}\" and scrolled it into view ({how}); it is part of a longer text: look at the page", clip(text, 60))),

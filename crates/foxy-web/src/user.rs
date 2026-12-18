@@ -267,6 +267,41 @@ pub fn user_browser(goal: &str, open_windows: &HashMap<String, u32>) -> Option<U
     }
 }
 
+/// What a page in the user's browser is, read from its UI Automation table (no script runs there): a CAPTCHA or
+/// bot check, a sign-in form, a canvas app. The same words as the DevTools route's notes, for the model.
+pub fn page_notes(scene: &foxy_core::Scene) -> Vec<String> {
+    let mut notes = Vec::new();
+    if !is_browser(&scene.process) {
+        return notes;
+    }
+    let title = scene.window_title.to_lowercase();
+    let names: Vec<String> = scene.elements.iter().map(|e| e.name.to_lowercase()).collect();
+    const BOT: &[&str] = &["i'm not a robot", "i am not a robot", "je ne suis pas un robot", "recaptcha", "hcaptcha", "captcha", "verify you are human", "are you a robot", "cloudflare turnstile", "security check", "vérifiez que vous êtes humain"];
+    if ["just a moment", "attention required", "un instant", "verify you are human"].iter().any(|t| title.starts_with(t)) || names.iter().any(|n| BOT.iter().any(|b| n.contains(b))) {
+        notes.push("a CAPTCHA / bot check: Foxy never solves these; ask the user to do it, then go on".into());
+    }
+    if scene.elements.iter().any(|e| e.password) {
+        notes.push("a sign-in form: the user signs in themselves (Foxy never types passwords); ask them".into());
+    }
+    // A canvas app: one drawn box over most of the page (or nothing at all: browsers don't list an unnamed
+    // canvas), little else to read; or a known canvas app by its title.
+    if let Some(doc) = scene.elements.iter().find(|e| e.role == "document") {
+        let area = |r: foxy_core::Rect| (r.w.max(0) as i64) * (r.h.max(0) as i64);
+        let page = area(doc.rect).max(1);
+        let inside = |r: foxy_core::Rect| r.x >= doc.rect.x && r.y >= doc.rect.y && r.x + r.w <= doc.rect.x + doc.rect.w && r.y + r.h <= doc.rect.y + doc.rect.h;
+        let content: Vec<_> = scene.elements.iter().filter(|e| e.role != "document" && inside(e.rect)).collect();
+        let big = content.iter().any(|e| matches!(e.role.as_str(), "image" | "canvas" | "graphic") && area(e.rect) * 10 > page * 4);
+        let words = content.iter().filter(|e| !e.name.is_empty()).count();
+        let known = ["google docs", "google sheets", "google slides", "figma", "excalidraw", "miro", "canva", "tldraw", "photopea"].iter().any(|a| title.contains(a));
+        if known || (big && words < 12) {
+            notes.push("drawn on a canvas: its content is not in this table; use the app's keyboard shortcuts, its accessibility mode (Google Docs: ctrl+alt+z), or see_screen".into());
+        } else if content.len() < 6 && doc.rect.w > 300 && doc.rect.h > 300 {
+            notes.push("almost nothing readable in this page's table: it may be drawn on a canvas or still loading; wait, or see_screen to look at it".into());
+        }
+    }
+    notes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +337,24 @@ mod tests {
             assert!(p.ends_with(".exe"));
         }
         let _ = launch_counts();
+    }
+
+    #[test]
+    fn pages_in_the_users_browser_say_what_they_are() {
+        use foxy_core::{Element, Rect, Scene};
+        let el = |role: &str, name: &str, rect: Rect| Element { role: role.into(), name: name.into(), rect, ..Default::default() };
+        let doc = el("document", "Just a moment...", Rect::new(0, 100, 1200, 700));
+        let scene = Scene { process: "zen.exe".into(), window_title: "Just a moment... — Zen".into(), elements: vec![doc.clone()], ..Default::default() };
+        let notes = page_notes(&scene);
+        assert!(notes.iter().any(|n| n.contains("CAPTCHA")) && notes.iter().any(|n| n.contains("canvas")), "{notes:?}");
+        let mut pw = el("edit", "Password", Rect::new(10, 200, 200, 30));
+        pw.password = true;
+        let words: Vec<Element> = (0..20).map(|i| el("text", &format!("Line {i}"), Rect::new(10, 120 + i * 20, 300, 18))).collect();
+        let mut elements = vec![el("document", "Sign in", doc.rect), pw];
+        elements.extend(words);
+        let notes = page_notes(&Scene { process: "chrome.exe".into(), window_title: "Sign in".into(), elements, ..Default::default() });
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("sign-in"));
+        assert!(page_notes(&Scene { process: "notepad.exe".into(), ..scene }).is_empty());
     }
 }

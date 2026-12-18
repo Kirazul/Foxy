@@ -1245,10 +1245,12 @@ impl Run<'_> {
             && let Ok(scene) = self.eyes.snapshot_window(w, &opts)
         {
             self.scene = scene;
+            self.scene.page_notes = foxy_web::user::page_notes(&self.scene);
             foxy_eyes::set_capture_window(w);
             return Ok(());
         }
         self.scene = self.eyes.snapshot(&opts)?;
+        self.scene.page_notes = foxy_web::user::page_notes(&self.scene);
         foxy_eyes::set_capture_window(self.eyes.window());
         self.shared_looked();
         Ok(())
