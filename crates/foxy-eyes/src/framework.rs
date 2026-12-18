@@ -391,6 +391,10 @@ pub fn classify(f: &Facts) -> AppTech {
     } else if class.starts_with("Avalonia") || has(&f.files, "avalonia.dll") || has(&f.files, "avalonia.base.dll") {
         ev.push(format!("class {class}"));
         Tech::Avalonia
+    } else if matches!(class, "CabinetWClass" | "ExploreWClass" | "Progman" | "WorkerW") {
+        // Explorer: its file views are DirectUI even though its command bar loads WinUI.
+        ev.push(format!("class {class} (Explorer)"));
+        Tech::DirectUi
     } else if class == "WinUIDesktopWin32WindowClass" || has(&f.files, "microsoft.ui.xaml.dll") || has(&f.modules, "microsoft.ui.xaml.dll") {
         if has(&f.files, "microsoft.maui.dll") {
             detail = ".NET MAUI".into();
@@ -717,6 +721,7 @@ mod tests {
             (Facts { sibling_classes: set(&["TApplication"]), ..facts("compil32.exe", "TCompileForm") }, Tech::Vcl),
             (facts("winrar.exe", "Afx:00400000:8"), Tech::Mfc),
             (Facts { framework_ids: set(&["DirectUI", "Win32"]), ..facts("explorer.exe", "CabinetWClass") }, Tech::DirectUi),
+            (Facts { modules: set(&["microsoft.ui.xaml.dll"]), ..facts("explorer.exe", "CabinetWClass") }, Tech::DirectUi),
             (facts("x.exe", ""), Tech::Unknown),
         ];
         for (f, want) in cases {

@@ -18,6 +18,10 @@ pub fn schema() -> Value {
     if let Some(list) = tools.as_array_mut() {
         // Typed app APIs (Office, files): only for the apps installed on this PC.
         list.extend(foxy_apps::describe_available().into_iter().map(|t| t.schema));
+        // Reaching items of virtualized lists comes with awareness (off with FOXY_AWARE=0, to compare).
+        if !crate::environment::enabled() {
+            list.retain(|t| t["function"]["name"] != "find_item");
+        }
         // Foxy's knowledge (built-in, the PC itself, the user's guides, the web) unless turned off.
         if crate::knowledge::enabled() {
             list.push(crate::knowledge::tool_schema());

@@ -420,6 +420,7 @@ impl Run<'_> {
                 break;
             }
         }
+        self.host.debug(&format!("effect: changed {changed} after {} ms ({})", start.elapsed().as_millis(), if before.bus.is_some() { "events" } else { "polling" }));
         let window = (window_key(&self.scene) != before.window).then(|| self.scene.window_title.clone());
         let focus = self.scene.elements.iter().find(|e| e.focused).map(label).filter(|f| Some(f) != before.focus.as_ref());
         describe_effect(changed, window.as_deref(), focus.as_deref(), path)

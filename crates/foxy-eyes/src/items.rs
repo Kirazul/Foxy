@@ -23,17 +23,21 @@ const MAX_WALK: usize = 20_000;
 /// Time for the walk.
 const WALK_BUDGET: Duration = Duration::from_millis(2500);
 
-/// How a wanted name matches an item's name: exact (ignoring case) wins over a prefix, a prefix over containing.
+/// How a wanted name matches an item's name: exact (ignoring case) wins over the same name without its extension
+/// (Explorer hides known extensions: "notepad.exe" shows as "notepad"), that over a prefix, a prefix over containing.
 pub(crate) fn match_rank(wanted: &str, name: &str) -> Option<u8> {
     let (w, n) = (wanted.trim().to_lowercase(), name.trim().to_lowercase());
+    let stem = w.rsplit_once('.').map(|(s, ext)| (s, ext.len())).filter(|(s, len)| !s.is_empty() && (1..=5).contains(len)).map(|(s, _)| s);
     if w.is_empty() || n.is_empty() {
         None
     } else if w == n {
         Some(0)
-    } else if n.starts_with(&w) {
+    } else if stem == Some(n.as_str()) {
         Some(1)
-    } else if n.contains(&w) {
+    } else if n.starts_with(&w) {
         Some(2)
+    } else if n.contains(&w) {
+        Some(3)
     } else {
         None
     }
@@ -66,6 +70,12 @@ impl Eyes {
             // Exact name first: the list searches itself, in its own process, in one call.
             let exact = VARIANT::from(BSTR::from(name));
             let mut found = items.FindItemByProperty(None, UIA_NamePropertyId, &exact).ok();
+            // The name without its extension, as Explorer shows files when extensions are hidden.
+            if found.is_none()
+                && let Some((stem, _)) = name.trim().rsplit_once('.').filter(|(s, e)| !s.is_empty() && (1..=5).contains(&e.len()))
+            {
+                found = items.FindItemByProperty(None, UIA_NamePropertyId, &VARIANT::from(BSTR::from(stem))).ok();
+            }
             let mut walked = 0usize;
             if found.is_none() {
                 // Else walk every item (property 0 = any), keeping the best partial match.
@@ -121,8 +131,10 @@ mod tests {
     #[test]
     fn exact_beats_prefix_beats_contains() {
         assert_eq!(match_rank("notepad.exe", "Notepad.exe"), Some(0));
-        assert_eq!(match_rank("note", "notepad.exe"), Some(1));
-        assert_eq!(match_rank("pad", "notepad.exe"), Some(2));
+        assert_eq!(match_rank("notepad.exe", "notepad"), Some(1), "extensions hidden");
+        assert_eq!(match_rank("note", "notepad.exe"), Some(2));
+        assert_eq!(match_rank("pad", "notepad.exe"), Some(3));
+        assert_eq!(match_rank("v1.2", "v1"), Some(1));
         assert_eq!(match_rank("calc", "notepad.exe"), None);
         assert_eq!(match_rank("", "x"), None);
     }

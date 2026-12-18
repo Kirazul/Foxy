@@ -82,13 +82,16 @@ static TARGET_RECT: Mutex<Rect> = Mutex::new(Rect { x: 0, y: 0, w: 0, h: 0 });
 /// Monitors being duplicated right now.
 static DXGI_LIVE: AtomicU32 = AtomicU32::new(0);
 
-/// `OBJID_CURSOR`: the mouse pointer moving (the user's hand): not a change of any app.
+/// `OBJID_CURSOR`: the mouse pointer moving (the user's hand), and `OBJID_CARET`: the text caret blinking (shown
+/// and hidden twice a second): neither is a change of the app.
 const OBJID_CURSOR: i32 = -9;
+const OBJID_CARET: i32 = -8;
 const OBJID_WINDOW: i32 = 0;
 const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 const EVENT_OBJECT_LOCATIONCHANGE: u32 = 0x800B;
-/// WinEvent ranges listened to: foreground; object create..value change; UIA events and properties.
-const RANGES: &[(u32, u32)] = &[(0x0003, 0x0003), (0x8000, 0x800E), (0x4E00, 0x4EFF), (0x7500, 0x75FF)];
+/// WinEvent ranges listened to: foreground; object create..value change, text selection, content scrolled and
+/// text edits; UIA events and properties.
+const RANGES: &[(u32, u32)] = &[(0x0003, 0x0003), (0x8000, 0x8020), (0x4E00, 0x4EFF), (0x7500, 0x75FF)];
 
 fn enabled() -> bool {
     !matches!(std::env::var("FOXY_BUS").unwrap_or_default().trim(), "0" | "off" | "false" | "no")
@@ -259,7 +262,7 @@ pub fn health() -> (u32, bool) {
 // ---------------------------------------------------------------- WinEvents
 
 unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _child: i32, _thread: u32, _time: u32) {
-    if object == OBJID_CURSOR {
+    if object == OBJID_CURSOR || object == OBJID_CARET {
         return;
     }
     let now = Instant::now();
@@ -516,5 +519,98 @@ mod tests {
         let _ = wait_change(before, Instant::now() + Duration::from_millis(50), false);
         stop();
         assert!(!running());
+    }
+
+    fn qpc() -> i64 {
+        let mut t = 0i64;
+        // SAFETY: a plain out value.
+        unsafe {
+            let _ = windows::Win32::System::Performance::QueryPerformanceCounter(&mut t);
+        }
+        t
+    }
+
+    fn freq() -> f64 {
+        let mut f = 0i64;
+        // SAFETY: a plain out value.
+        unsafe {
+            let _ = windows::Win32::System::Performance::QueryPerformanceFrequency(&mut f);
+        }
+        f as f64
+    }
+
+    fn pct(v: &mut [f64], p: f64) -> f64 {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v[((v.len() - 1) as f64 * p).round() as usize]
+    }
+
+    /// Live probe (`cargo test -p foxy-eyes probe_ -- --ignored --nocapture`): a console window of its own changes
+    /// its title 20 times; how fast the bus hears each change (UI events, then pixels), and what the bus costs.
+    #[test]
+    #[ignore]
+    fn probe_latency_and_cost() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("foxy-bus-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("set.txt");
+        let script = format!(
+            "Start-Sleep -Milliseconds 1500; for ($i = 1; $i -le 20; $i++) {{ Start-Sleep -Milliseconds (Get-Random -Minimum 250 -Maximum 450); \
+             $t = [Diagnostics.Stopwatch]::GetTimestamp(); $host.UI.RawUI.WindowTitle = \"FOXYPROBE $i\"; Add-Content -Path '{}' -Value $t }}; Start-Sleep -Milliseconds 800",
+            log.display()
+        );
+        let conhost = std::env::var("WINDIR").unwrap_or("C:\\Windows".into()) + "\\System32\\conhost.exe";
+        let mut child = std::process::Command::new(conhost).args(["powershell.exe", "-NoProfile", "-Command", &script]).spawn().unwrap();
+        // Its window, by title.
+        let began = Instant::now();
+        let mut window = 0isize;
+        while window == 0 && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+            window = crate::win::list_windows().into_iter().find(|w| w.class == "ConsoleWindowClass" && w.process.eq_ignore_ascii_case("powershell.exe")).map_or(0, |w| w.hwnd);
+        }
+        assert!(window != 0, "probe console not found: {:?}", crate::win::list_windows().iter().map(|w| (&w.process, &w.class, &w.title)).collect::<Vec<_>>());
+        assert!(start(), "bus didn't start");
+        target(window);
+        let f = freq();
+        let mut heard_ui = Vec::new();
+        let mut mark = mark();
+        let until = Instant::now() + Duration::from_secs(14);
+        let cpu_before = cpu_ms();
+        let t0 = Instant::now();
+        while heard_ui.len() < 20 && Instant::now() < until {
+            if wait_change(mark, until, false).is_some() {
+                heard_ui.push(qpc());
+                // The title change and what follows it: one burst per change.
+                wait_quiet(Duration::from_millis(40), until, false);
+            }
+            mark = self::mark();
+        }
+        let cpu = (cpu_ms() - cpu_before) / t0.elapsed().as_secs_f64() / 10.0;
+        let (ui, px) = counts();
+        let (monitors, _) = health();
+        stop();
+        let _ = child.wait();
+        let mut text = String::new();
+        std::fs::File::open(&log).unwrap().read_to_string(&mut text).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let set: Vec<i64> = text.lines().filter_map(|l| l.trim().parse().ok()).collect();
+        let mut lat: Vec<f64> = set.iter().filter_map(|&s| heard_ui.iter().find(|&&h| h >= s).map(|&h| (h - s) as f64 * 1000.0 / f)).collect();
+        println!("changes {} heard {} ui events {ui} pixel changes {px} monitors duplicated {monitors}", set.len(), heard_ui.len());
+        if !lat.is_empty() {
+            println!("bus latency: p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms", pct(&mut lat, 0.5), pct(&mut lat, 0.95), pct(&mut lat, 1.0));
+        }
+        println!("bus CPU while running: {cpu:.2}% of one core");
+    }
+
+    /// CPU time of this process so far, in ms.
+    fn cpu_ms() -> f64 {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        // SAFETY: plain out values for the current process.
+        unsafe {
+            let _ = GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u);
+        }
+        let v = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64 / 10_000.0;
+        v(k) + v(u)
     }
 }

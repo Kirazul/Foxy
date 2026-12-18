@@ -140,11 +140,13 @@ impl Run<'_> {
     }
 
     /// Settles with the bus: quiet, one read, and a wait for the first change only when the screen still looks as
-    /// before right after an action. False when the bus isn't running (the caller polls instead).
-    pub(super) fn settle_events(&mut self, before: Option<u64>) -> Result<bool> {
+    /// before right after an action. The number of screen reads, or None when the bus isn't running (the caller
+    /// polls instead).
+    pub(super) fn settle_events(&mut self, before: Option<u64>) -> Result<Option<u32>> {
         if !bus::running() {
-            return Ok(false);
+            return Ok(None);
         }
+        let mut reads = 0;
         let start = Instant::now();
         let acted = self.acted_at.take().unwrap_or(start);
         let cap = start + SETTLE_MAX;
@@ -157,6 +159,7 @@ impl Run<'_> {
         if !fresh {
             mark = bus::mark();
             self.look()?;
+            reads += 1;
         }
         // Nothing visible yet right after acting: the app gets the grace to react, woken by its first change.
         if before == Some(self.scene.fingerprint())
@@ -166,18 +169,25 @@ impl Run<'_> {
             bus::wait_quiet(QUIET, cap, px);
             mark = bus::mark();
             self.look()?;
+            reads += 1;
         }
-        // The app changed again while it was being read: read the final state (bounded).
+        // Events while the screen was read: the app changed again, or the read itself stirred it (conhost and
+        // some toolkits raise events when they are read). Read again until two reads agree (bounded).
         for _ in 0..3 {
             if Instant::now() >= cap || bus::wait_change(mark, Instant::now(), px).is_none() {
                 break;
             }
+            let last = self.scene.fingerprint();
             bus::wait_quiet(QUIET, cap, px);
             mark = bus::mark();
             self.look()?;
+            reads += 1;
+            if self.scene.fingerprint() == last {
+                break;
+            }
         }
         self.wait_if_busy()?;
-        Ok(true)
+        Ok(Some(reads))
     }
 
     /// Waits (bounded) while the app shows it is busy, then reads it again; what stays busy is noted for the model.
@@ -235,8 +245,10 @@ impl Run<'_> {
                     return Ok(self.scene.fingerprint() != print);
                 }
                 bus::wait_quiet(QUIET, until.max(Instant::now() + QUIET), px);
-                mark = bus::mark();
                 self.look()?;
+                // Events raised by the read itself don't count; a real change missed meanwhile is caught by the
+                // read at the end of the wait.
+                mark = bus::mark();
                 if self.scene.fingerprint() != print {
                     return Ok(true);
                 }

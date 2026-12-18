@@ -1357,10 +1357,11 @@ impl Run<'_> {
         }
         self.pulse.set(TaskStatus::Looking);
         // Event-driven when the change bus runs (see `aware`); the polling below is the fallback.
-        if self.settle_events(before)? {
+        let start = Instant::now();
+        if let Some(reads) = self.settle_events(before)? {
+            self.host.debug(&format!("settle: {} ms (events), changed {}, {reads} reads", start.elapsed().as_millis(), before != Some(self.scene.fingerprint())));
             return Ok(());
         }
-        let start = Instant::now();
         // The grace for a slow app runs from the last action, so time spent checking it already counts.
         let acted = self.acted_at.take().unwrap_or(start);
         if !std::mem::take(&mut self.fresh) {
@@ -1378,6 +1379,7 @@ impl Run<'_> {
             }
             last = now;
         }
+        self.host.debug(&format!("settle: {} ms (polling), changed {}", start.elapsed().as_millis(), before != Some(self.scene.fingerprint())));
         Ok(())
     }
 
