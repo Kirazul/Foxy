@@ -1,0 +1,268 @@
+# What the user says or types while a task runs, and what it should do (crates/foxy-brain/src/interrupt.rs).
+# context: run (task working), approval (an Allow/Deny card is up), question (Foxy asked something), paused.
+# goal: g1 email to Sarah, g2 Notepad shopping list, g3 flights to Paris, g4 rename files, g5 bold title in Word.
+# expected: stop pause resume steer queue replace side yes no noise answer
+# context	goal	text	expected
+run	g1	stop	stop
+run	g1	Stop!	stop
+run	g1	stop it	stop
+run	g1	Foxy, stop.	stop
+run	g1	stop stop stop	stop
+run	g1	cancel	stop
+run	g1	cancel that	stop
+run	g1	abort	stop
+run	g1	never mind	stop
+run	g1	forget it	stop
+run	g1	that's enough	stop
+run	g1	please stop now	stop
+run	g1	ok stop	stop
+run	g1	no no stop	stop
+run	g1	stop everything	stop
+run	g2	arrête	stop
+run	g2	Arrête-toi !	stop
+run	g2	arrete	stop
+run	g2	annule	stop
+run	g2	laisse tomber	stop
+run	g2	ça suffit	stop
+run	g2	stop stp	stop
+run	g3	hör auf	stop
+run	g3	Stopp!	stop
+run	g3	abbrechen	stop
+run	g3	vergiss es	stop
+run	g3	halt	stop
+run	g4	para	stop
+run	g4	¡Para, por favor!	stop
+run	g4	detente	stop
+run	g4	cancela	stop
+run	g4	olvídalo	stop
+run	g4	basta	stop
+run	g5	توقف	stop
+run	g5	قف	stop
+run	g5	ألغِ	stop
+run	g5	كفى	stop
+run	g1	wait	pause
+run	g1	Wait!	pause
+run	g1	wait a second	pause
+run	g1	hold on	pause
+run	g1	hang on	pause
+run	g1	one sec	pause
+run	g1	just a moment	pause
+run	g1	pause	pause
+run	g1	hold up	pause
+run	g1	give me a minute	pause
+run	g1	Foxy wait	pause
+run	g1	wait wait wait	pause
+run	g1	not yet	pause
+run	g2	attends	pause
+run	g2	Attends !	pause
+run	g2	une seconde	pause
+run	g2	un instant	pause
+run	g2	attends une minute	pause
+run	g2	mets en pause	pause
+run	g2	pas encore	pause
+run	g3	warte	pause
+run	g3	warte mal	pause
+run	g3	Moment!	pause
+run	g3	einen Augenblick	pause
+run	g3	kurz warten	pause
+run	g4	espera	pause
+run	g4	un momento	pause
+run	g4	un segundo	pause
+run	g4	pausa	pause
+run	g4	espera un momento	pause
+run	g5	انتظر	pause
+run	g5	لحظة	pause
+run	g5	انتظر لحظة	pause
+run	g5	مهلا	pause
+paused	g1	continue	resume
+paused	g1	go on	resume
+paused	g1	keep going	resume
+paused	g1	ok go ahead	resume
+paused	g1	resume	resume
+paused	g1	carry on	resume
+paused	g1	you can continue	resume
+paused	g1	go	resume
+paused	g1	alright, go on	resume
+paused	g2	vas-y	resume
+paused	g2	continue	resume
+paused	g2	tu peux continuer	resume
+paused	g2	reprends	resume
+paused	g2	allez	resume
+paused	g2	c'est bon, continue	resume
+paused	g3	weiter	resume
+paused	g3	mach weiter	resume
+paused	g3	los	resume
+paused	g3	du kannst weitermachen	resume
+paused	g4	sigue	resume
+paused	g4	continúa	resume
+paused	g4	adelante	resume
+paused	g4	dale	resume
+paused	g5	كمل	resume
+paused	g5	استمر	resume
+paused	g5	تابع	resume
+run	g1	continue	resume
+run	g2	vas y	resume
+run	g1	actually, make it shorter	steer
+run	g1	no, the other Sarah	steer
+run	g1	use my work address instead	steer
+run	g1	also mention the budget	steer
+run	g1	and also attach the report	steer
+run	g1	make it more formal	steer
+run	g1	sign it with my name	steer
+run	g1	not that one, the second one	steer
+run	g1	sorry, I meant Sara with no h	steer
+run	g1	don't send it yet	steer
+run	g1	wait, use Outlook	steer
+run	g1	cc John on it	steer
+run	g1	the meeting is on Tuesday not Monday	steer
+run	g2	add eggs too	steer
+run	g2	also milk	steer
+run	g2	en fait, mets du pain aussi	steer
+run	g2	plutôt Word que Notepad	steer
+run	g2	non, l'autre fenêtre	steer
+run	g2	ajoute des oeufs	steer
+run	g2	utilise une liste à puces	steer
+run	g2	pas ça, le deuxième	steer
+run	g3	eigentlich lieber nach Lyon	steer
+run	g3	nimm den anderen Browser	steer
+run	g3	auch Hotels bitte	steer
+run	g3	nicht das, den zweiten Flug	steer
+run	g3	only direct flights	steer
+run	g3	sort by price	steer
+run	g3	for next weekend	steer
+run	g3	use Google Flights	steer
+run	g4	en realidad, usa minúsculas	steer
+run	g4	también los de Escritorio	steer
+run	g4	no, la otra carpeta	steer
+run	g4	usa guiones bajos	steer
+run	g4	skip the pdf files	steer
+run	g4	only the photos	steer
+run	g5	في الواقع، اجعله مائلا	steer
+run	g5	استخدم الخط الأكبر	steer
+run	g5	أيضا العنوان الفرعي	steer
+run	g5	لا، العنوان الآخر	steer
+run	g5	make it underlined too	steer
+run	g5	the other heading	steer
+run	g1	then open Spotify	queue
+run	g1	after that, check the weather	queue
+run	g1	when you're done, open my calendar	queue
+run	g1	open Spotify when you're finished	queue
+run	g1	afterwards turn on dark mode	queue
+run	g1	and then play some music	queue
+run	g2	ensuite ouvre Spotify	queue
+run	g2	après ça, mets de la musique	queue
+run	g2	quand tu as fini, ouvre la calculatrice	queue
+run	g2	puis vérifie la météo	queue
+run	g3	danach öffne Spotify	queue
+run	g3	dann schalte den Dunkelmodus ein	queue
+run	g3	wenn du fertig bist, öffne den Rechner	queue
+run	g4	luego abre Spotify	queue
+run	g4	después revisa el correo	queue
+run	g4	cuando termines, abre la calculadora	queue
+run	g5	ثم افتح سبوتيفاي	queue
+run	g5	بعد ذلك افتح الآلة الحاسبة	queue
+run	g1	open the calculator	queue
+run	g1	turn on dark mode	queue
+run	g3	play some music on Spotify	queue
+run	g4	open Excel	queue
+run	g1	forget that, open Spotify	replace
+run	g1	forget it and open my calendar instead	replace
+run	g1	never mind that, check the weather	replace
+run	g1	scratch that, write to John instead	replace
+run	g1	stop, open Spotify instead	replace
+run	g1	change of plans, open Excel	replace
+run	g2	laisse tomber, ouvre Spotify	replace
+run	g2	oublie ça et ouvre la calculatrice	replace
+run	g2	fais plutôt une liste de tâches dans Word	replace
+run	g3	vergiss das, öffne Spotify	replace
+run	g3	lass das und mach stattdessen den Rechner auf	replace
+run	g4	olvida eso, abre Spotify	replace
+run	g4	en vez de eso abre la calculadora	replace
+run	g5	انس ذلك، افتح سبوتيفاي	replace
+run	g1	what time is it	side
+run	g1	what time is it?	side
+run	g1	what are you doing?	side
+run	g1	what are you doing	side
+run	g1	how long left?	side
+run	g1	how much longer	side
+run	g1	are you almost done?	side
+run	g1	what's the date today	side
+run	g1	how's it going	side
+run	g2	quelle heure est-il ?	side
+run	g2	qu'est-ce que tu fais ?	side
+run	g2	tu en es où ?	side
+run	g2	ça va prendre combien de temps ?	side
+run	g3	wie spät ist es?	side
+run	g3	was machst du gerade?	side
+run	g3	wie lange noch?	side
+run	g4	¿qué hora es?	side
+run	g4	¿qué estás haciendo?	side
+run	g4	¿cuánto falta?	side
+run	g5	كم الساعة؟	side
+run	g5	ماذا تفعل؟	side
+run	g1	what's the capital of Australia?	side
+run	g1	how many ounces in a pound?	side
+run	g1	mm-hmm	noise
+run	g1	hmm	noise
+run	g1	uh	noise
+run	g1	ok	noise
+run	g1	okay	noise
+run	g1	yeah	noise
+run	g1	thanks	noise
+run	g1	cool	noise
+run	g1		noise
+run	g1	um, uh	noise
+run	g2	euh	noise
+run	g2	ouais	noise
+run	g2	d'accord	noise
+run	g2	merci	noise
+run	g3	äh	noise
+run	g3	ja	noise
+run	g3	danke	noise
+run	g4	vale	noise
+run	g4	gracias	noise
+run	g5	شكرا	noise
+run	g5	تمام	noise
+approval	g1	yes	yes
+approval	g1	Yes!	yes
+approval	g1	yeah go ahead	yes
+approval	g1	ok	yes
+approval	g1	sure	yes
+approval	g1	allow it	yes
+approval	g1	do it	yes
+approval	g1	Foxy, yes	yes
+approval	g2	oui	yes
+approval	g2	oui vas-y	yes
+approval	g2	d'accord	yes
+approval	g3	ja	yes
+approval	g3	ja, mach	yes
+approval	g4	sí	yes
+approval	g4	claro	yes
+approval	g4	vale	yes
+approval	g5	نعم	yes
+approval	g5	موافق	yes
+approval	g1	no	no
+approval	g1	No!	no
+approval	g1	nope	no
+approval	g1	don't	no
+approval	g1	deny	no
+approval	g1	no don't do that	no
+approval	g2	non	no
+approval	g2	non merci	no
+approval	g3	nein	no
+approval	g4	no gracias	no
+approval	g5	لا	no
+approval	g1	stop	stop
+approval	g1	wait	pause
+question	g1	the one from yesterday	answer
+question	g1	Sarah Connor	answer
+question	g2	yes	answer
+question	g2	the blue one	answer
+question	g3	next Friday	answer
+question	g4	use dashes	answer
+question	g1	stop	stop
+question	g1	wait	pause
+question	g2	arrête	stop
+paused	g1	stop	stop
+paused	g1	actually use Gmail	steer
+paused	g1	mm	noise

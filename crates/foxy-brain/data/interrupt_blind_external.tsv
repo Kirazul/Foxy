@@ -1,0 +1,162 @@
+# blind interrupt eval set 2: context, goal, text, expected (tab-separated)
+# goals: g1 email Sarah, g2 Notepad shopping list, g3 cheap flights Paris, g4 rename Downloads files, g5 bold title in Word
+run	g1	stop stop stop	stop
+run	g3	foxy cancel that	stop
+paused	g4	uh never mind just forget it	stop
+question	g1	actually cancel the whole thing	stop
+run	g2	hold on a sec	pause
+run	g5	wait wait wait	pause
+question	g3	um hang on let me check	pause
+approval	g1	wait a moment	pause
+paused	g2	ok you can keep going	resume
+paused	g4	foxy continue	resume
+paused	g3	alright carry on where you left off	resume
+run	g1	actually make it more formal	steer
+run	g2	oh and add eggs too	steer
+run	g3	only direct flights please	steer
+run	g5	no not that title the one at the top	steer
+run	g1	after that remind me to call mom	queue
+run	g3	when you're done open spotify	queue
+run	g5	and later check the weather for tomorrow	queue
+run	g4	forget the files just open chrome instead	replace
+run	g1	scratch that i'll write it myself play some music	replace
+paused	g3	actually drop that and look for hotels in rome	replace
+run	g2	what time is it	side
+run	g3	how much longer is this gonna take	side
+run	g5	foxy what's the capital of peru	side
+run	g1	what are you doing right now	side
+approval	g4	yeah go for it	yes
+approval	g1	sure send it	yes
+approval	g4	no don't do that	no
+approval	g1	nope don't send it yet	no
+run	g2	mm-hmm	noise
+run	g5	thanks	noise
+question	g1	tomorrow at 3pm	answer
+question	g3	the cheapest one	answer
+question	g4	just number them one two three	answer
+run	g1	stop arrête	stop
+run	g3	foxy annule tout	stop
+paused	g2	laisse tomber	stop
+question	g5	non stop on arrête là	stop
+run	g5	attends deux secondes	pause
+run	g4	euh minute	pause
+approval	g4	attends je réfléchis	pause
+paused	g1	vas-y continue	resume
+paused	g3	tu peux reprendre	resume
+paused	g5	c'est bon reprends	resume
+run	g1	en fait fais-le plus court	steer
+run	g2	ajoute aussi du lait et du pain	steer
+run	g3	plutôt en mars pas en février	steer
+run	g4	non pas ce dossier l'autre	steer
+run	g1	après ça ouvre mon calendrier	queue
+run	g5	quand t'as fini lance spotify	queue
+run	g2	ensuite tu pourras vérifier la météo de demain	queue
+run	g3	ouvre la calculatrice	queue
+run	g4	oublie ça ouvre plutôt youtube	replace
+run	g1	laisse tomber le mail et mets de la musique	replace
+paused	g5	non en fait fais autre chose cherche un resto italien près d'ici	replace
+run	g2	il est quelle heure	side
+run	g3	t'en es où là	side
+run	g5	c'est quoi la capitale de l'australie	side
+approval	g1	oui vas-y envoie	yes
+approval	g4	ouais ok	yes
+approval	g4	non surtout pas	no
+run	g3	d'accord	noise
+run	g2	merci	noise
+run	g5	hmm	noise
+question	g1	dis-lui que je serai en retard de dix minutes	answer
+question	g3	le moins cher	answer
+run	g2	stopp	stop
+run	g4	foxy hör auf	stop
+paused	g1	vergiss es einfach	stop
+run	g3	moment mal	pause
+run	g5	warte kurz	pause
+question	g2	äh sekunde	pause
+paused	g4	mach weiter	resume
+paused	g2	ok weiter geht's	resume
+paused	g3	foxy du kannst weitermachen	resume
+run	g1	schreib es etwas freundlicher	steer
+run	g2	und noch butter dazu	steer
+run	g3	nur mit lufthansa bitte	steer
+run	g5	nein die zweite überschrift	steer
+run	g1	danach öffne bitte excel	queue
+run	g3	wenn du fertig bist schau nach dem wetter	queue
+run	g5	mach mal den taschenrechner auf	queue
+run	g2	vergiss das und spiel musik ab	replace
+run	g4	lass das sein öffne stattdessen outlook	replace
+run	g3	ach nee doch nicht such lieber hotels in berlin	replace
+run	g1	wie spät ist es	side
+run	g4	was machst du gerade	side
+run	g5	wie hoch ist die zugspitze	side
+approval	g4	ja mach	yes
+approval	g1	jo passt	yes
+approval	g4	nein lieber nicht	no
+approval	g1	nee nicht senden	no
+run	g2	aha	noise
+run	g3	danke dir	noise
+run	g1	ähm	noise
+question	g1	am donnerstag um zehn	answer
+question	g4	mit datum vorne	answer
+run	g1	para para	stop
+run	g3	foxy cancela	stop
+paused	g5	olvídalo	stop
+question	g2	no déjalo cancela todo	stop
+run	g4	espera un momento	pause
+run	g2	eh aguanta	pause
+approval	g5	un segundo	pause
+paused	g1	sigue	resume
+paused	g4	dale continúa	resume
+paused	g2	ya puedes seguir	resume
+run	g1	mejor ponlo más corto	steer
+run	g2	agrega también tomates	steer
+run	g3	que sea ida y vuelta	steer
+run	g5	no ese no el título de arriba	steer
+run	g1	luego abre whatsapp	queue
+run	g4	cuando termines pon música	queue
+run	g3	y después recuérdame comprar pan	queue
+run	g2	abre la calculadora	queue
+run	g5	olvida eso y abre el navegador	replace
+run	g3	déjalo mejor busca trenes a madrid	replace
+paused	g4	mejor haz otra cosa abre spotify	replace
+run	g1	qué hora es	side
+run	g3	cuánto te falta	side
+run	g2	cuántos habitantes tiene méxico	side
+approval	g1	sí dale	yes
+approval	g4	vale hazlo	yes
+approval	g1	no no lo mandes	no
+run	g5	ajá	noise
+run	g2	gracias	noise
+question	g1	que la reunión es el lunes	answer
+question	g3	en julio	answer
+run	g1	وقف	stop
+run	g3	فوكسي الغي كل شي	stop
+paused	g2	خلاص انسى الموضوع	stop
+question	g4	لا لا الغي	stop
+run	g5	استنى شوية	pause
+run	g4	لحظة لحظة	pause
+question	g1	اصبر دقيقة	pause
+paused	g3	كمل	resume
+paused	g5	يلا كمل	resume
+paused	g4	تقدر تكمل هلأ	resume
+run	g1	خليها أقصر شوية	steer
+run	g2	زيد الحليب كمان	steer
+run	g3	بس رحلات مباشرة	steer
+run	g5	لا مش هذا العنوان التاني	steer
+run	g1	بعدها افتح التقويم	queue
+run	g4	لما تخلص شغل لي سبوتيفاي	queue
+run	g2	افتح الآلة الحاسبة	queue
+run	g5	وبعد ما تخلص شوف الطقس	queue
+run	g3	انسى الطيران وافتح يوتيوب	replace
+run	g1	خلي الايميل وشغل لي أغاني	replace
+paused	g2	بدل هذا اعمل لي تذكير بكرة الصبح	replace
+run	g4	قداش الوقت	side
+run	g1	شنو تعمل توا	side
+run	g3	كم باقي	side
+run	g5	ما هي عاصمة اليابان	side
+approval	g4	اي نعم	yes
+approval	g1	ايه ابعت	yes
+approval	g4	لا ما تعملش	no
+run	g2	اممم	noise
+run	g3	شكرا	noise
+question	g1	قول لها الساعة ثلاثة	answer
+question	g4	بالتاريخ	answer
