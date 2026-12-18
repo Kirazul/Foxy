@@ -60,8 +60,23 @@ pub(crate) fn ensure_foreground(expected: Option<HWND>) -> Result<()> {
     // SAFETY: valid buffer; any handle value is accepted.
     let n = unsafe { GetWindowTextW(now, &mut buf) }.max(0) as usize;
     let title = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
-    bail!("stopped: the window in front changed (now \"{title}\"), so no more keys were sent")
+    Err(FocusLost { now: title }.into())
 }
+
+/// Another window came to the front while Foxy was sending keys to his: he stopped before the next key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FocusLost {
+    /// The title of the window in front now.
+    pub now: String,
+}
+
+impl std::fmt::Display for FocusLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "stopped: the window in front changed (now \"{}\"), so no more keys were sent", self.now)
+    }
+}
+
+impl std::error::Error for FocusLost {}
 
 /// Sends events in one batch. Every event carries `INPUT_TAG`.
 pub(crate) fn send(events: &[INPUT]) -> Result<()> {

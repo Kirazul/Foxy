@@ -210,7 +210,7 @@ fn mask_of_record() -> ink::Mask {
 fn save_png(path: &std::path::Path) {
     let px = with(|r| r.px.clone());
     if let Some(mut pm) = resvg::tiny_skia::Pixmap::new(W as u32, H as u32) {
-        for (i, c) in pm.data_mut().chunks_exact_mut(4).enumerate() {
+        for (i, c) in pm.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             c.copy_from_slice(&[px[i * 4 + 2], px[i * 4 + 1], px[i * 4], 255]);
         }
         let _ = pm.save_png(path);

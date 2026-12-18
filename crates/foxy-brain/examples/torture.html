@@ -37,6 +37,10 @@
 <label for="ctrl">Controlled</label>
 <input id="ctrl" aria-label="Controlled">
 
+<label>What the editors really hold (their innerText, what a chat app would send)</label>
+<textarea id="richText" aria-label="Rich editor text" readonly></textarea>
+<textarea id="chatText" aria-label="Chat box text" readonly></textarea>
+
 <label>Frame input</label>
 <iframe id="frame" title="Frame" srcdoc="<input aria-label='Frame input' style='width:560px;font:15px system-ui;padding:4px'>"></iframe>
 
@@ -71,6 +75,12 @@
   let state = '';
   ctrl.addEventListener('input', () => { state = ctrl.value; });
   setInterval(() => { if (ctrl.value !== state) ctrl.value = state; }, 200);
+  // The DOM truth of the two editors, for the harness (UI Automation's text of an editor can differ from it).
+  const mirror = () => {
+    document.getElementById('richText').value = document.getElementById('rich').innerText;
+    document.getElementById('chatText').value = document.getElementById('chat').innerText;
+  };
+  setInterval(mirror, 100);
   document.getElementById('clear').addEventListener('click', () => {
     for (const id of ['plain', 'area', 'search', 'phone', 'ctrl']) document.getElementById(id).value = '';
     for (const id of ['rich', 'chat']) document.getElementById(id).textContent = '';

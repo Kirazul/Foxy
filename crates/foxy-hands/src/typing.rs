@@ -82,6 +82,8 @@ pub struct Typing<'a> {
     pub no_paste: bool,
     /// Line breaks inside the text press Shift+Enter: a new line in chat apps and web editors, where Enter sends.
     pub shift_enter: bool,
+    /// Tabs go in as the tab character, not the Tab key (which moves the focus in web pages and dialogs).
+    pub tab_char: bool,
     /// Characters typed so far: typing starts after them and counts on, so an interrupted run resumes where it
     /// stopped instead of typing the start twice.
     pub done: Option<&'a std::sync::atomic::AtomicUsize>,
@@ -137,6 +139,11 @@ fn type_guarded(text: &str, cancel: &AtomicBool, target: HWND, how: Typing) -> R
             }
             '\r' | '\n' => {
                 press(VK_RETURN, false, cancel, expected)?;
+                BOUNDARY_DELAY_MS
+            }
+            '\t' if how.tab_char => {
+                ensure_foreground(expected)?;
+                send(&unicode_events(c))?;
                 BOUNDARY_DELAY_MS
             }
             '\t' => {

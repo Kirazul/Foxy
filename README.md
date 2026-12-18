@@ -28,11 +28,18 @@ click. Foxy is built the other way round:
   shortcut, Foxy waits until your hands are still, borrows them for about a tenth of a second (your keys are held
   back meanwhile), then puts your pointer and window back.
 - **You always win.** Move your mouse, scroll and type freely while he works. A real click of yours (anywhere but
-  Foxy's own windows), <kbd>Esc</kbd> or Stop ends the task; talking or typing to Foxy pauses and steers it. Risky
+  Foxy's own windows), <kbd>Esc</kbd> in the app he works in (or a double <kbd>Esc</kbd> anywhere) or Stop ends the task; talking or typing to Foxy pauses and steers it. Risky
   steps (send, pay, delete, install, passwords, terminals) need your OK, decided in code, not by the model.
-- **You can see what it does.** Foxy's pointer glides to each target with a ripple on every click and a name tag
-  saying what he is doing; it only shows while he acts, never for a chat answer. Foxy himself peeks in from the nearest screen edge (small,
+- **You can see what it does.** Foxy's pointer fades in only when he really uses the mouse (a click, drag, stroke,
+  hover or wheel at a point), glides to the target with a ripple on every click and a name tag saying what he is
+  doing, then fades out; typing, keys and UI Automation never bring it out. Foxy himself peeks in from the nearest screen edge (small,
   medium or large) and answers in his speech bubble. He is hidden from screenshots, so the model never sees him.
+- **Draws and drags like a person.** Foxy Ink turns a small vector program (SVG paths, lines, rects, circles,
+  arcs, fills, per-stroke pen) into real strokes in Paint, whiteboards or web canvases: he finds the canvas,
+  fits the drawing, orders strokes for the least travel, then compares the canvas with what he meant (recall /
+  precision / IoU). A finished SVG can be pasted as a picture instead. Real drags (sliders, files, chess pieces,
+  selections) move smoothly with every intermediate mouse move, and a drag stopped midway puts the item back.
+  "How do I…" questions get Guide marks (point, circle, arrow, highlight) on his overlay, without clicking.
 - **Knows common apps.** Built-in tips for 32 apps and 27 web sites (browsers, Explorer, Office, Settings, Teams,
   Spotify, VS Code, Photoshop, Gmail, YouTube…), sent once per app per task, plus a screenshot fallback when an app exposes no UI tree.
 - **Any model, set up in a click.** Pick a provider from a list: Anthropic Claude (native Messages API), OpenAI,

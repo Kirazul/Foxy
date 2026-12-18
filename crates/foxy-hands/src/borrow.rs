@@ -179,7 +179,11 @@ pub fn borrow<T>(work: Option<isize>, cancel: &AtomicBool, act: impl FnOnce(&Ato
     match outcome {
         Ok(v) => Ok((v, info)),
         Err(_) if cancel.load(Ordering::SeqCst) => Err(Cancelled.into()),
-        Err(e) if interrupted || e.downcast_ref::<Cancelled>().is_some() => Err(Interrupted.into()),
+        // Another window took the front midway (a notification, an app the user opened): like the user's hand on
+        // the mouse, the borrow can be tried again, and it brings Foxy's window back first.
+        Err(e) if interrupted || e.downcast_ref::<Cancelled>().is_some() || e.downcast_ref::<crate::input::FocusLost>().is_some() => {
+            Err(Interrupted.into())
+        }
         Err(e) => Err(e),
     }
 }

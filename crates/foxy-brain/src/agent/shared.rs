@@ -154,6 +154,16 @@ pub(super) fn split_submit(text: &str, submit: bool) -> (String, bool, bool) {
     (text.to_string(), submit, false)
 }
 
+/// How many characters of `text` reached a field that held `before` and now holds `now`, when it holds exactly
+/// `before` plus the start of `text` (line endings aside); None when it holds anything else.
+pub(super) fn landed(before: &str, now: &str, text: &[char]) -> Option<usize> {
+    let norm = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
+    let (before, now) = (norm(before), norm(now));
+    let added: Vec<char> = now.strip_prefix(&before)?.chars().collect();
+    let text: Vec<char> = norm(&text.iter().collect::<String>()).chars().collect();
+    (added.len() <= text.len() && text[..added.len()] == added[..]).then_some(added.len())
+}
+
 /// Apps where Enter sends the message (chat apps, web pages): a new line inside the text is Shift+Enter there.
 pub(super) fn enter_sends(process: &str) -> bool {
     const APPS: &[&str] = &[
@@ -196,6 +206,13 @@ pub(super) fn judge_typed(before: Option<&str>, after: Option<&str>, text: &str)
         return Typed::Doubled;
     }
     if now == was + 1 {
+        return Typed::Exact;
+    }
+    // Rich editors read back their paragraphs with their own breaks ("a\n\nb" for "a\nb"): the same words with the
+    // same spacing is the same text.
+    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (t, b, a) = (squash(&text), squash(&before), squash(&after));
+    if !t.is_empty() && text.contains(char::is_whitespace) && a.matches(&t).count() == b.matches(&t).count() + 1 {
         return Typed::Exact;
     }
     if after == before {
@@ -651,8 +668,13 @@ impl Run<'_> {
             None => None,
         };
         let lines = text.trim_end_matches(['\n', '\r']).contains(['\n', '\r']);
-        let shift_enter = lines && enter_sends(&self.app());
-        let whole = how.paste || lines || how.method == Method::Scancodes;
+        let web = enter_sends(&self.app());
+        let shift_enter = lines && web;
+        // In web pages the Tab key moves the focus out of the field: text with tabs is pasted there (or, typed with
+        // keys only, its tabs go in as characters).
+        let tabs = web && text.contains('\t');
+        let keys_only = how.method == Method::Keys;
+        let whole = how.paste || lines || tabs || how.method == Method::Scancodes;
         let total = count;
         let done = AtomicUsize::new(0);
         let mut clicked = false;
@@ -663,12 +685,31 @@ impl Run<'_> {
         }
         let chars: Vec<char> = text.chars().collect();
         while done.load(Ordering::SeqCst) < total {
-            let r = self.borrowed(true, "type", true, |_, flag| {
+            let r = self.borrowed(true, "type", true, |run, flag| {
+                let from = done.load(Ordering::SeqCst);
                 if let Some((x, y)) = click_at.filter(|_| !clicked) {
                     foxy_hands::ghost::tap();
                     foxy_hands::click_now(x, y, Button::Left, 1, &[], flag)?;
                     clicked = true;
                     std::thread::sleep(Duration::from_millis(80));
+                } else if let Some(t) = target.as_ref().filter(|_| from > 0) {
+                    // Resuming after the user's window had the front: some windows don't give the focus back to
+                    // the field they had, and the keys would go nowhere. Focusing (not clicking) keeps the caret
+                    // where the text stopped.
+                    if !run.eyes.has_focus(t).unwrap_or(true) {
+                        let _ = run.eyes.focus(t);
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                    // Keys sent while the field had lost the focus went nowhere: when the field holds exactly the
+                    // start of the text, go on from there (never from further back, so nothing is typed twice).
+                    if let (Some(r), Some(b)) = (readable.as_ref(), before.as_deref())
+                        && !chars.contains(&'\r')
+                        && let Some(k) = run.eyes.field_text(r).ok().flatten().and_then(|now| landed(b, &now, &chars))
+                        && k < from
+                    {
+                        run.host.debug(&format!("type: only {k} of {from} characters reached the field; going on from {k}"));
+                        done.store(k, Ordering::SeqCst);
+                    }
                 }
                 let from = done.load(Ordering::SeqCst);
                 let to = if whole { total } else { (from + TYPE_PIECE).min(total) };
@@ -680,7 +721,13 @@ impl Run<'_> {
                     return Ok(());
                 }
                 let local = AtomicUsize::new(0);
-                let typing = foxy_hands::Typing { paste: how.paste || lines, no_paste: false, shift_enter, done: Some(&local) };
+                let typing = foxy_hands::Typing {
+                    paste: !keys_only && (how.paste || lines || tabs),
+                    no_paste: keys_only,
+                    shift_enter,
+                    tab_char: tabs,
+                    done: Some(&local),
+                };
                 let r = foxy_hands::type_resumable(front, &piece, typing, flag);
                 done.fetch_add(local.load(Ordering::SeqCst), Ordering::SeqCst);
                 pasted |= *r.as_ref().unwrap_or(&false);
@@ -976,6 +1023,19 @@ mod tests {
         assert_eq!(judge_typed(Some(""), None, "hello"), Typed::Unknown);
         assert_eq!(judge_typed(Some("hello"), Some("hello hello"), "hello"), Typed::Exact, "the same word was there before");
         assert_eq!(judge_typed(Some(""), Some("hello world"), "hello"), Typed::Exact, "autocomplete added a suggestion");
+        assert_eq!(judge_typed(Some(""), Some("line one\n\nline two"), "line one\nline two"), Typed::Exact, "a rich editor's paragraph breaks");
+        assert_eq!(judge_typed(Some(""), Some("line oneline two"), "line one\nline two"), Typed::Reformatted, "a lost line break is not exact");
+    }
+
+    #[test]
+    fn typing_resumes_only_from_exactly_what_landed() {
+        let text: Vec<char> = "hello world".chars().collect();
+        assert_eq!(landed("", "hello", &text), Some(5), "the rest went nowhere");
+        assert_eq!(landed("x ", "x hello wor", &text), Some(9));
+        assert_eq!(landed("", "", &text), Some(0));
+        assert_eq!(landed("", "helo", &text), None, "a dropped letter is not a clean start");
+        assert_eq!(landed("x", "hello", &text), None, "the old text changed");
+        assert_eq!(landed("", "hello world!", &text), None, "more than the text");
     }
 
     #[test]

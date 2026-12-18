@@ -33,6 +33,7 @@ pub use focus::{
     show_in_background, top_windows, window_process_id,
 };
 pub use keys::{KeyKind, hold_keys, key_kind, press_keys, press_keys_into};
+pub use input::FocusLost;
 pub use launch::launch;
 pub use mouse::{Modifier, click, click_now, click_with, drag, move_to, scroll, scroll_now};
 pub use typing::{Typing, type_resumable, type_scancodes, type_text, type_text_into, type_text_into_with};

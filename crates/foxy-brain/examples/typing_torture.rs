@@ -10,7 +10,6 @@
 //!
 //! cargo run -p foxy-brain --example typing_torture --release [-- quick] [-- web|win32|notepad]
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
@@ -21,8 +20,8 @@ use foxy_guard::Takeover;
 use serde_json::json;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_WANTRETURN, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
+    ES_WANTRETURN, MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage,
     WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_VISIBLE,
     WS_VSCROLL,
 };
@@ -152,15 +151,27 @@ fn field_id(eyes: &mut Eyes, window: isize, field: &str) -> Result<foxy_core::El
     found.cloned().ok_or_else(|| anyhow!("no field \"{field}\" on screen"))
 }
 
+/// The start of a text with line breaks and tabs shown escaped.
+fn clip(s: &str) -> String {
+    let s: String = s.chars().take(90).collect();
+    format!("{s:?}")
+}
+
 fn title_count(title: &str, key: &str) -> u32 {
     let mut parts = title.split('|').map(str::trim);
-    parts.find_map(|p| p.strip_prefix(key).and_then(|n| n.trim().parse().ok())).unwrap_or(0)
+    // The browser adds its own name after the last part ("plain 1 - Microsoft Edge"): only the leading digits count.
+    let digits = |n: &str| n.trim().chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok();
+    parts.find_map(|p| p.strip_prefix(key).and_then(digits)).unwrap_or(0)
 }
 
 fn run_cases(eyes: &mut Eyes, takeover: &Takeover, window: isize, cases: &[Case], clear: &dyn Fn(&mut Eyes) -> Result<()>) -> Vec<Outcome> {
     let host = Quiet;
     let mut out = Vec::new();
+    let filter = std::env::var("TT_ONLY").ok();
     for c in cases {
+        if filter.as_deref().is_some_and(|f| !format!("{} / {} / {}", c.field, c.name, c.method).contains(f)) {
+            continue;
+        }
         if takeover.taken_over() {
             println!("stopped: {}", takeover.reason());
             break;
@@ -187,10 +198,25 @@ fn run_cases(eyes: &mut Eyes, takeover: &Takeover, window: isize, cases: &[Case]
         let ms = t.elapsed().as_millis();
         std::thread::sleep(Duration::from_millis(350));
         let scene = eyes.snapshot_window(window, &SnapshotOptions { max_elements: 400 }).ok();
-        let now = field_id(eyes, window, c.field).ok().and_then(|e| eyes.field_text(&e).ok().flatten()).unwrap_or_default();
+        // The editors' DOM text comes from the page's mirror of their innerText.
+        let truth = match c.field {
+            "Rich editor" => "Rich editor text",
+            "Chat box" => "Chat box text",
+            f => f,
+        };
+        let now = field_id(eyes, window, truth).ok().and_then(|e| eyes.field_text(&e).ok().flatten()).unwrap_or_default();
         let mut problems = Vec::new();
         if norm(&now) != norm(&c.expect) {
-            problems.push(format!("field holds {:?}, expected {:?}", foxy_core::clip(&now, 90), foxy_core::clip(&c.expect, 90)));
+            let (got, want) = (norm(&now), norm(&c.expect));
+            let at = got.chars().zip(want.chars()).take_while(|(a, b)| a == b).count();
+            let from = |t: &str| clip(&t.chars().skip(at.saturating_sub(10)).collect::<String>());
+            problems.push(format!(
+                "field holds {} chars, expected {}; first difference at char {at}: {} instead of {}",
+                got.chars().count(),
+                want.chars().count(),
+                from(&got),
+                from(&want)
+            ));
         }
         if let (Some((key, want)), Some(s)) = (c.submits, scene.as_ref()) {
             let got = title_count(&s.window_title, key);
@@ -203,7 +229,7 @@ fn run_cases(eyes: &mut Eyes, takeover: &Takeover, window: isize, cases: &[Case]
         }
         let pass = problems.is_empty();
         let detail = if pass { result.unwrap_or_default() } else { problems.join("; ") };
-        println!("  {} {:<13} {:<20} {:<6} {:>6} ms  {}", if pass { "PASS" } else { "FAIL" }, c.field, c.name, c.method, ms, foxy_core::clip(&detail, 150));
+        println!("  {} {:<13} {:<20} {:<6} {:>6} ms  {}", if pass { "PASS" } else { "FAIL" }, c.field, c.name, c.method, ms, foxy_core::clip(&detail, 260));
         out.push(Outcome { field: c.field, name: c.name, method: c.method, pass, ms, detail });
     }
     out
@@ -264,8 +290,6 @@ fn web(eyes: &mut Eyes, takeover: &Takeover, methods: &[&'static str], scratch: 
     result
 }
 
-static EDITS: AtomicIsize = AtomicIsize::new(0);
-
 unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_DESTROY {
         // SAFETY: ends this thread's loop.
@@ -274,17 +298,6 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
     }
     // SAFETY: default handling for our own window.
     unsafe { DefWindowProcW(h, msg, wp, lp) }
-}
-
-fn pump() {
-    let mut msg = MSG::default();
-    // SAFETY: standard pump on the thread that owns the windows.
-    unsafe {
-        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
 }
 
 /// This example's own window with a single-line and a multi-line EDIT (each named by the label before it).
@@ -324,19 +337,6 @@ fn win32_window() -> Result<(isize, isize, isize)> {
     }
 }
 
-fn set_text(h: isize, text: &str) {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: WM_SETTEXT to our own control with a NUL-terminated buffer that outlives the call.
-    unsafe {
-        windows::Win32::UI::WindowsAndMessaging::SendMessageW(
-            HWND(h as *mut _),
-            windows::Win32::UI::WindowsAndMessaging::WM_SETTEXT,
-            Some(WPARAM(0)),
-            Some(LPARAM(wide.as_ptr() as isize)),
-        );
-    }
-}
-
 fn summary(all: &[Outcome]) {
     println!("\n== summary ==");
     let mut groups: Vec<(&str, &str)> = all.iter().map(|o| (o.field, o.method)).collect();
@@ -371,6 +371,18 @@ fn main() -> Result<()> {
         windows::Win32::UI::WindowsAndMessaging::SetProcessDPIAware()
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("serve-edits") {
+        win32_window()?;
+        let mut msg = MSG::default();
+        // SAFETY: the standard message loop of this process's only window; WM_CLOSE destroys it and ends the loop.
+        unsafe {
+            while windows::Win32::UI::WindowsAndMessaging::GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        return Ok(());
+    }
     let quick = args.iter().any(|a| a == "quick");
     let only = |what: &str| !args.iter().any(|a| matches!(a.as_str(), "web" | "win32" | "notepad")) || args.iter().any(|a| a == what);
     let methods: &[&'static str] = if quick { &["auto"] } else { &["auto", "keys"] };
@@ -388,34 +400,29 @@ fn main() -> Result<()> {
     }
 
     if only("win32") {
+        // The EDIT window lives in a child process, as any app would (UI Automation into one's own process is slow).
         println!("== Win32 EDIT controls ==");
-        let (top, single, multi) = win32_window()?;
-        EDITS.store(single, Ordering::SeqCst);
-        let done = std::sync::Arc::new(AtomicBool::new(false));
-        let cases = win32_cases(methods);
-        let worker = {
-            let done = done.clone();
-            let takeover = takeover.clone();
-            std::thread::spawn(move || {
-                let mut eyes = Eyes::new().expect("eyes");
-                let clear = move |_: &mut Eyes| -> Result<()> {
-                    set_text(single, "");
-                    set_text(multi, "");
+        let before: Vec<isize> = list_windows().into_iter().map(|w| w.hwnd).collect();
+        let mut child = std::process::Command::new(std::env::current_exe()?).arg("serve-edits").spawn()?;
+        match wait_window("Foxy torture Win32", Duration::from_secs(10), &before) {
+            Ok(top) => {
+                std::thread::sleep(Duration::from_millis(300));
+                let clear = move |eyes: &mut Eyes| -> Result<()> {
+                    for f in ["Win32 single", "Win32 multi"] {
+                        let e = field_id(eyes, top, f)?;
+                        eyes.set_value(&e, "")?;
+                    }
                     Ok(())
                 };
-                let out = run_cases(&mut eyes, &takeover, top, &cases, &clear);
-                done.store(true, Ordering::SeqCst);
-                out
-            })
-        };
-        while !done.load(Ordering::SeqCst) {
-            pump();
-            std::thread::sleep(Duration::from_millis(5));
+                all.extend(run_cases(&mut eyes, &takeover, top, &win32_cases(methods), &clear));
+                close(top);
+            }
+            Err(e) => println!("win32: {e:#}"),
         }
-        all.extend(worker.join().expect("worker"));
-        // SAFETY: destroying our own window.
-        let _ = unsafe { DestroyWindow(HWND(top as *mut _)) };
-        pump();
+        std::thread::sleep(Duration::from_millis(500));
+        if child.try_wait().ok().flatten().is_none() {
+            let _ = child.kill();
+        }
     }
 
     if only("notepad") {
