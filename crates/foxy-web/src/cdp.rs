@@ -87,6 +87,9 @@ impl Cdp {
                         cdp.dispatch(&text);
                     }
                     Ok(Message::Closed) | Err(_) => {
+                        if std::env::var_os("FOXY_WEB_TRACE").is_some() {
+                            eprintln!("DevTools connection ended: {:?}", msg.as_ref().err());
+                        }
                         cdp.alive.store(false, Ordering::SeqCst);
                         for (_, tx) in cdp.pending.lock().unwrap_or_else(|e| e.into_inner()).drain() {
                             let _ = tx.send(Err(anyhow!("the browser connection closed")));

@@ -10,7 +10,8 @@ use anyhow::{Context, Result, anyhow, bail};
 
 /// The reading half: one thread reads messages with [`Reader::next`].
 pub struct Reader {
-    stream: BufReader<TcpStream>,
+    /// Bytes read past the handshake, then the socket.
+    stream: BufReader<std::io::Chain<std::io::Cursor<Vec<u8>>, TcpStream>>,
     /// Pongs are written by the reader thread through its own handle.
     writer: Writer,
 }
@@ -45,8 +46,11 @@ pub fn connect(url: &str, timeout: Duration) -> Result<(Reader, Writer)> {
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
     );
     (&stream).write_all(request.as_bytes())?;
+    // The handshake reads with a timeout; the connection after it must not have one (it idles while the model
+    // thinks). On Windows a cloned socket handle keeps the timeout it was cloned with, so the reading handle is
+    // cloned only once the timeout is off again.
     stream.set_read_timeout(Some(timeout))?;
-    let mut reader = BufReader::with_capacity(1 << 16, stream.try_clone()?);
+    let mut reader = BufReader::new(&stream);
     let mut status = String::new();
     reader.read_line(&mut status)?;
     if !status.starts_with("HTTP/1.1 101") {
@@ -72,7 +76,12 @@ pub fn connect(url: &str, timeout: Duration) -> Result<(Reader, Writer)> {
     if accept.as_deref() != Some(want.as_str()) {
         bail!("the DevTools handshake did not check out");
     }
+    // Both handles: on Windows a cloned socket keeps the timeout it was cloned with, and the reader then gave
+    // up on the connection after 5 quiet seconds.
+    let early = reader.buffer().to_vec();
+    drop(reader);
     stream.set_read_timeout(None)?;
+    let reader = BufReader::with_capacity(1 << 16, std::io::Cursor::new(early).chain(stream.try_clone()?));
     let writer = Writer { stream: stream.try_clone()?, seed: seed ^ 0x9E37_79B9_7F4A_7C15 };
     let pong = Writer { stream, seed: seed.rotate_left(17) };
     Ok((Reader { stream: reader, writer: pong }, writer))
@@ -165,7 +174,8 @@ impl Reader {
                 other => bail!("unexpected WebSocket opcode {other}"),
             }
             if fin {
-                return String::from_utf8(message).map(Message::Text).map_err(|_| anyhow!("a DevTools message was not UTF-8"));
+                // A page's own broken text must not end the connection.
+                return Ok(Message::Text(String::from_utf8(message).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())));
             }
         }
     }
@@ -211,6 +221,8 @@ mod tests {
             let mut p = vec![0u8; len];
             r.read_exact(&mut p).unwrap();
             p.iter_mut().enumerate().for_each(|(i, b)| *b ^= mask[i & 3]);
+            // Quiet for longer than the handshake timeout: an idle connection must not be dropped.
+            std::thread::sleep(Duration::from_millis(600));
             let (a, b) = p.split_at(p.len() / 2);
             let mut out = vec![0x89, 0x00, 0x01, a.len() as u8];
             out.extend_from_slice(a);
@@ -223,7 +235,7 @@ mod tests {
             r.read_exact(&mut pong).unwrap();
             assert_eq!(pong[0], 0x8A);
         });
-        let (mut reader, mut writer) = connect(&format!("ws://127.0.0.1:{port}/devtools/browser/x"), Duration::from_secs(2)).unwrap();
+        let (mut reader, mut writer) = connect(&format!("ws://127.0.0.1:{port}/devtools/browser/x"), Duration::from_millis(250)).unwrap();
         let text = "{\"id\":1,\"method\":\"Browser.getVersion\"} with some more bytes to cross one hundred and twenty six bytes of payload....";
         writer.send_text(text).unwrap();
         assert_eq!(reader.next().unwrap(), Message::Text(text.into()));

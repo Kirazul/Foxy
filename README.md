@@ -156,6 +156,9 @@ Settings are saved as user environment variables, so scripts and `foxy do` see t
 | `FOXY_FOX_SIZE` | `medium` | `small`, `medium`, `large` |
 | `FOXY_THEME` | `system` | `dark`, `light`, `system` |
 | `FOXY_LANGUAGE` | the installer's choice | Interface language and Foxy's fallback reply language: `auto` (Windows display language, else English), `en`, `fr`, `ar`, `de`, `es`, `it`, `ptbr`, `pt`, `nl`, `pl`, `ru`, `uk`, `tr`, `ja`, `ko`, `zhcn`, `zhtw` (BCP-47 tags such as `pt-BR` work too) |
+| `FOXY_BROWSER` | `auto` | Which browser web tasks use: `auto` (Foxy's own Edge window for searching, reading and public pages; your browser when the task needs your accounts or says "this page"), `foxy` (always Foxy's), `own` (always yours) |
+| `FOXY_BROWSER_PROFILE` | `%LOCALAPPDATA%\Foxy\browser` | Profile folder of Foxy's own browser (never your browser's profile) |
+| `FOXY_BROWSER_EXE` | Microsoft Edge | Another Chromium browser for Foxy's own browser |
 | `FOXY_VISION` | auto | `always` or `off`: screenshots for the model |
 | `FOXY_FULL_ACCESS` | off | `1` = risky steps run without asking (still logged; Esc, Stop and the hard blocks stay) |
 | `FOXY_SHARED_CURSOR` | on | `0` = Foxy drives the real mouse (human-like path) and any mouse move, click or key of yours stops him |

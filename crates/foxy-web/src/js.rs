@@ -56,7 +56,9 @@ if (!globalThis.__foxy) {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return 'outside';
     let top = document.elementFromPoint(x, y);
     while (top && top.shadowRoot) { const inner = top.shadowRoot.elementFromPoint(x, y); if (!inner || inner === top) break; top = inner; }
-    if (!top || top === el || el.contains(top) || top.contains(el)) return '';
+    if (!top || top === el || el.contains(top)) return '';
+    // Above el in the composed tree (a field's own host, through the browser's shadow parts): not covering it.
+    for (let up = el; up; up = up.parentNode || up.host) if (up === top) return '';
     if (el.labels && [...el.labels].some(l => l === top || l.contains(top))) return '';
     const name = (top.getAttribute('aria-label') || top.innerText || top.tagName).trim().slice(0, 40);
     return 'covered by ' + top.tagName.toLowerCase() + (name ? ' "' + name.replace(/\s+/g, ' ') + '"' : '');

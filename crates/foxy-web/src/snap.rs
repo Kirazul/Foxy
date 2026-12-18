@@ -277,6 +277,12 @@ const CONTROLS: &[(&str, &str)] = &[
     ("button", "button"),
     ("link", "link"),
     ("textbox", "edit"),
+    // Date and time fields: one field (their day / month / year parts are the browser's own).
+    ("date", "edit"),
+    ("Date", "edit"),
+    ("DateTime", "edit"),
+    ("InputTime", "edit"),
+    ("time", "edit"),
     ("searchbox", "edit"),
     ("combobox", "combobox"),
     ("listbox", "list"),
@@ -467,7 +473,9 @@ impl Walk<'_> {
             if !(quiet && !parent_name.is_empty() && name == parent_name && node.checked.is_none()) {
                 self.out.push(node);
             }
-            walk_children(self, true, &name);
+            if !matches!(role, "date" | "Date" | "DateTime" | "InputTime" | "time") && !(frole == "edit" && dom.is_some_and(|d| is_datetime(&d.input_type))) {
+                walk_children(self, true, &name);
+            }
             self.flush();
             return;
         }
@@ -506,6 +514,10 @@ impl Walk<'_> {
             self.flush();
         }
     }
+}
+
+fn is_datetime(input_type: &str) -> bool {
+    matches!(input_type, "date" | "time" | "datetime-local" | "month" | "week")
 }
 
 /// Is the parent of this node (a <select>'s popup) open?

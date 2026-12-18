@@ -423,10 +423,32 @@ impl Page {
                 all_text.push('\n');
             }
         }
+        // Apps that re-render replace their nodes with equal ones: a new node takes over the id of a vanished one
+        // with the same role and name (in order), so ids stay stable and diffs show only what really changed.
+        let mut vanished: HashMap<(&'static str, String), std::collections::VecDeque<u32>> = HashMap::new();
+        if let Some(prev) = &self.last {
+            let present: std::collections::HashSet<(&str, i64)> = nodes.iter().map(|n| (where_[n.frame].1.as_str(), n.backend)).collect();
+            for (id, n) in &prev.nodes {
+                let frame = prev.frames.get(n.frame).map_or("", |f| f.1.as_str());
+                if !present.contains(&(frame, n.backend)) {
+                    vanished.entry((n.role, n.name.clone())).or_default().push_back(*id);
+                }
+            }
+        }
         let mut kept = Vec::with_capacity(keep.len());
         for i in keep {
             let n = nodes[i].clone();
-            let id = self.id_for(&where_[n.frame].1, n.backend);
+            let key = (where_[n.frame].1.clone(), n.backend);
+            let id = match self.ids.get(&key) {
+                Some(&id) => id,
+                None => match vanished.get_mut(&(n.role, n.name.clone())).and_then(|q| q.pop_front()) {
+                    Some(id) => {
+                        self.ids.insert(key, id);
+                        id
+                    }
+                    None => self.id_for(&key.0, key.1),
+                },
+            };
             kept.push((id, n));
         }
         let (title, url) = set.frames[0].title_url();
@@ -630,7 +652,7 @@ impl Page {
         });
         self.track_frames();
         if loaded.is_some() {
-            self.cdp.wait_network_idle(&s, Duration::from_millis(300), Instant::now() + Duration::from_millis(2500));
+            self.cdp.wait_network_idle(&s, Duration::from_millis(150), Instant::now() + Duration::from_millis(2500));
         }
         let r = self.cdp.call("Target.getTargetInfo", json!({ "targetId": self.target }), None)?;
         let info = &r["targetInfo"];
@@ -747,7 +769,12 @@ impl Page {
         for p in pending {
             p.wait(CALL)?;
         }
-        let now = self.call_on(id, "return F.text(el);", json!([])).ok().and_then(|v| v.as_str().map(str::to_string));
+        // Apps that re-render replace the field while it is typed in (focus moves to the new one): then the
+        // focused field is the one to read.
+        let now = self
+            .call_on(id, "let f = el; if (!el.isConnected) { f = document.activeElement; while (f && f.shadowRoot && f.shadowRoot.activeElement) f = f.shadowRoot.activeElement; } return f ? F.text(f) : null;", json!([]))
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string));
         let typed = format!("{} {} characters", if bulk { "inserted" } else { "typed" }, text.chars().count());
         let wanted = if multiline { text.to_string() } else { text.replace('\n', " ") };
         let check = match now.as_deref() {
@@ -912,7 +939,17 @@ impl Page {
                 if now.as_str() == Some(value) {
                     format!("set \"{}\" to {value}; verified", clip(&n.name, 40))
                 } else {
-                    format!("set \"{}\" to {value}, but it shows {now} (unverified: check the format)", clip(&n.name, 40))
+                    let hint = self.call_on(id, "return el.type;", json!([]))?;
+                    let format = match hint.as_str().unwrap_or("") {
+                        "date" => " (dates are written YYYY-MM-DD, e.g. 1990-12-10)",
+                        "time" => " (times are written HH:MM, e.g. 09:30)",
+                        "datetime-local" => " (written YYYY-MM-DDTHH:MM)",
+                        "month" => " (written YYYY-MM)",
+                        "week" => " (written YYYY-Www, e.g. 2026-W05)",
+                        "color" => " (written #rrggbb)",
+                        _ => "",
+                    };
+                    format!("set \"{}\" to {value}, but it shows {now}: unverified{format}", clip(&n.name, 40))
                 }
             }
             "text" => {
