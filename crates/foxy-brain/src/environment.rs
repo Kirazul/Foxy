@@ -4,8 +4,8 @@
 //! Read in the background at start ([`warm_up`], about 50–150 ms), cached, and refreshed cheaply (power and network
 //! every minute, the rest every ten minutes). The model gets one compact line in the first turn ([`summary`]); the
 //! routes use it directly: "open my browser" opens the browser the user really uses ([`resolve_launch`]), typing
-//! uses the target window's keyboard layout ([`match_layout`]), web searches go to the user's engine
-//! ([`search_engine`]).
+//! uses the target window's keyboard layout ([`match_layout`]). The browser and the search engine come from
+//! `foxy_web` (`user::user_browser`, `engine`), shared with the web route.
 //!
 //! Privacy: the most-used apps are app names and counts only — from Windows' own UserAssist counters and, while
 //! Foxy runs, the time each app spends in front ([`start_usage_tracking`]) — never window titles or files.
@@ -99,8 +99,10 @@ pub struct Profile {
     pub monitors: Vec<Monitor>,
     pub dark: bool,
     pub defaults: Vec<DefaultApp>,
-    /// Installed browsers: exe stem -> exe path (from the browsers Windows offers as defaults).
-    pub browsers: BTreeMap<String, String>,
+    /// The user's browser (see `foxy_web::user`): its name, what launches it (exe path), and why it is theirs.
+    pub browser: String,
+    pub browser_launch: String,
+    pub browser_why: String,
     pub most_used: Vec<AppUse>,
     /// "Office 16.0.19127", "PowerShell 7", "winget", "Python", "Node.js", "Git", "Java", "WSL".
     pub tools: Vec<String>,
@@ -113,12 +115,6 @@ pub struct Profile {
     /// Milliseconds the read took.
     pub millis: u64,
 }
-
-/// Executable stems of web browsers.
-pub const BROWSERS: &[&str] = &[
-    "chrome", "msedge", "firefox", "zen", "brave", "opera", "opera_gx", "vivaldi", "arc", "librewolf", "waterfox", "floorp",
-    "chromium", "thorium", "yandex", "comet", "dia", "tor", "mullvadbrowser", "palemoon", "supermium",
-];
 
 /// A friendlier name for well-known exe stems.
 fn display_name(stem: &str) -> String {
@@ -136,19 +132,6 @@ fn display_name(stem: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
-/// The user's browser: the most-used one, else the default one. (name, launch name, is it the default).
-pub fn preferred_browser(p: &Profile) -> Option<(String, String, bool)> {
-    let default = p.defaults.iter().find(|d| d.kind == "browser");
-    let default_stem = default.map(|d| stem_of(&d.exe)).unwrap_or_default();
-    if let Some(top) = p.most_used.iter().find(|a| BROWSERS.contains(&a.app.as_str()) || p.browsers.contains_key(&a.app)) {
-        let is_default = top.app == default_stem;
-        let path = if is_default { default.map(|d| d.exe.clone()).filter(|e| !e.is_empty()) } else { None };
-        let launch = path.or_else(|| p.browsers.get(&top.app).cloned()).unwrap_or_else(|| top.app.clone());
-        return Some((top.name.clone(), launch, is_default));
-    }
-    default.map(|d| (d.name.clone(), if d.exe.is_empty() { d.name.clone() } else { d.exe.clone() }, true))
-}
-
 fn stem_of(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path).to_lowercase();
     file.strip_suffix(".exe").or_else(|| file.strip_suffix(".lnk")).unwrap_or(&file).to_string()
@@ -156,6 +139,7 @@ fn stem_of(path: &str) -> String {
 
 /// The compact line the model gets in the first turn.
 pub fn summary_line(p: &Profile, engine: &str) -> String {
+    use foxy_web::engine;
     let mut parts: Vec<String> = Vec::new();
     if !p.windows.is_empty() {
         parts.push(p.windows.clone());
@@ -177,12 +161,13 @@ pub fn summary_line(p: &Profile, engine: &str) -> String {
         parts.push(format!("{} monitor{}: {}", p.monitors.len(), if p.monitors.len() > 1 { "s" } else { "" }, m.join(", ")));
     }
     parts.push(if p.dark { "dark theme".into() } else { "light theme".into() });
-    if let Some((name, _, is_default)) = preferred_browser(p) {
-        let default = p.defaults.iter().find(|d| d.kind == "browser").map(|d| d.name.clone()).unwrap_or_default();
-        let how = if is_default || default.is_empty() { "the user's browser".to_string() } else { format!("used most; the default is {default}") };
-        parts.push(format!("browser: {name} ({how}; use it unless the user names another)"));
+    if !p.browser.is_empty() {
+        parts.push(format!("browser: {} ({}; use it unless the user names another)", p.browser, p.browser_why));
     }
-    parts.push(format!("web search: {} (search by address, unless the user names another engine)", engine_name(engine)));
+    // Google is the prompt's default: only another engine is worth words.
+    if engine != "google" {
+        parts.push(format!("web search: {} ({}…, not Google, unless the user names another engine)", engine::name(engine), engine::url_on(engine, "")));
+    }
     let others: Vec<String> = p
         .defaults
         .iter()
@@ -434,22 +419,20 @@ fn assoc(what: &str, protocol: bool, kind: windows::Win32::UI::Shell::ASSOCSTR) 
     String::from_utf16_lossy(&buf[..n])
 }
 
-/// The browsers installed for Windows' default-browser choice: exe stem -> exe path.
-fn read_browsers() -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        let base = "Software\\Clients\\StartMenuInternet";
-        let Some(k) = open(root, base) else { continue };
-        for client in subkeys(&k) {
-            let Some(cmd) = reg_string(root, &format!("{base}\\{client}\\shell\\open\\command"), "") else { continue };
-            let path = cmd.trim().trim_start_matches('"').split('"').next().unwrap_or("").trim().to_string();
-            let stem = stem_of(&path);
-            if !stem.is_empty() && std::path::Path::new(&path).is_file() {
-                out.entry(stem).or_insert(path);
-            }
+/// The user's browser, as the web route picks it (named, `FOXY_USER_BROWSER`, use, open windows, default):
+/// (name, what launches it, why).
+fn read_browser() -> (String, String, String) {
+    let mut open = std::collections::HashMap::new();
+    for w in foxy_eyes::list_windows() {
+        if foxy_web::user::is_browser(&w.process) {
+            *open.entry(w.process.to_ascii_lowercase()).or_insert(0u32) += 1;
         }
     }
-    out
+    match foxy_web::user::user_browser("", &open) {
+        // The reason in short ("most used", "Windows' default browser"), without the counts.
+        Some(b) => (b.name, b.exe.map(|e| e.display().to_string()).unwrap_or(b.process), b.why.split([':', '(']).next().unwrap_or("").trim().to_string()),
+        None => Default::default(),
+    }
 }
 
 fn read_defaults() -> Vec<DefaultApp> {
@@ -514,7 +497,7 @@ fn mozilla_ids() -> BTreeMap<String, String> {
             let exes: Vec<String> = std::fs::read_dir(&dir)
                 .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_lowercase()).filter_map(|n| n.strip_suffix(".exe").map(str::to_string)).collect())
                 .unwrap_or_default();
-            let stem = exes.iter().find(|e| BROWSERS.contains(&e.as_str())).cloned().unwrap_or_else(|| "firefox".into());
+            let stem = exes.iter().find(|e| foxy_web::user::is_browser(&format!("{e}.exe"))).cloned().unwrap_or_else(|| "firefox".into());
             out.entry(hash).or_insert(stem);
         }
     }
@@ -660,6 +643,7 @@ pub fn read() -> Profile {
     let (ui_language, ui_language_name, region) = read_languages();
     let (battery, on_ac, saver) = read_power();
     let (online, metered) = read_network();
+    let (browser, browser_launch, browser_why) = read_browser();
     let mut p = Profile {
         windows,
         build,
@@ -670,7 +654,9 @@ pub fn read() -> Profile {
         monitors: read_monitors(),
         dark: read_dark(),
         defaults: read_defaults(),
-        browsers: read_browsers(),
+        browser,
+        browser_launch,
+        browser_why,
         most_used: rank_usage(&read_userassist(), &read_usage()),
         tools: read_tools(),
         battery,
@@ -755,7 +741,7 @@ pub fn profile(wait: Duration) -> Option<Arc<Profile>> {
 
 /// The first-turn line about this PC (None when awareness is off or the profile isn't read in time).
 pub fn summary(wait: Duration) -> Option<String> {
-    profile(wait).map(|p| summary_line(&p, &search_engine()))
+    profile(wait).map(|p| summary_line(&p, &foxy_web::engine::search_engine()))
 }
 
 // ---------------------------------------------------------------- routes
@@ -792,7 +778,7 @@ pub fn resolve_launch(name: &str) -> Option<String> {
     };
     let p = profile(Duration::from_millis(400))?;
     if kind == "browser" {
-        return preferred_browser(&p).map(|(_, launch, _)| launch);
+        return (!p.browser_launch.is_empty()).then(|| p.browser_launch.clone());
     }
     p.defaults.iter().find(|d| d.kind == kind).map(|d| if d.exe.is_empty() { d.name.clone() } else { d.exe.clone() })
 }
@@ -823,101 +809,12 @@ pub fn match_layout(window: isize) -> Option<usize> {
 
 // ---------------------------------------------------------------- search engine
 
-/// Search engines: (key, display name, search URL prefix).
-const ENGINES: &[(&str, &str, &str)] = &[
-    ("google", "Google", "https://www.google.com/search?q="),
-    ("bing", "Bing", "https://www.bing.com/search?q="),
-    ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
-    ("ecosia", "Ecosia", "https://www.ecosia.org/search?q="),
-    ("brave", "Brave Search", "https://search.brave.com/search?q="),
-    ("qwant", "Qwant", "https://www.qwant.com/?q="),
-    ("startpage", "Startpage", "https://www.startpage.com/do/search?q="),
-    ("yahoo", "Yahoo", "https://search.yahoo.com/search?p="),
-    ("perplexity", "Perplexity", "https://www.perplexity.ai/search?q="),
-];
+pub use foxy_web::engine::search_engine;
 
-fn engine_key(word: &str) -> Option<&'static str> {
-    let w = word.trim().to_lowercase();
-    let w = match w.as_str() {
-        "ddg" | "duck duck go" | "duck" => "duckduckgo",
-        "brave search" => "brave",
-        other => other,
-    };
-    ENGINES.iter().find(|e| e.0 == w).map(|e| e.0)
-}
-
-fn engine_name(key: &str) -> &'static str {
-    ENGINES.iter().find(|e| e.0 == key).map_or("Google", |e| e.1)
-}
-
-/// The search URL for `query` on the user's engine.
-pub fn search_url(query: &str) -> String {
-    let key = search_engine();
-    let prefix = ENGINES.iter().find(|e| e.0 == key).map_or(ENGINES[0].2, |e| e.2);
-    let q: String = query
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            b' ' => "+".into(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("{prefix}{q}")
-}
-
-fn prefs_path() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(|d| PathBuf::from(d).join("Foxy").join("environment.json"))
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Prefs {
-    #[serde(default)]
-    search_engine: String,
-}
-
-fn read_prefs() -> Prefs {
-    prefs_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-/// The user's web search engine: `FOXY_SEARCH_ENGINE`, else what they asked for before, else Google.
-pub fn search_engine() -> String {
-    if let Some(k) = std::env::var("FOXY_SEARCH_ENGINE").ok().as_deref().and_then(engine_key) {
-        return k.into();
-    }
-    engine_key(&read_prefs().search_engine).unwrap_or("google").to_string()
-}
-
-/// An engine the user asks to keep using in `text` ("no, use Bing", "toujours avec DuckDuckGo", "from now on
-/// search with Ecosia"). A one-off "search X on Bing" isn't a preference.
-pub fn engine_preference(text: &str) -> Option<&'static str> {
-    let lower = text.to_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let engine = words.iter().find_map(|w| engine_key(w))?;
-    const LASTING: &[&str] = &[
-        "no", "non", "nope", "instead", "plutôt", "plutot", "always", "toujours", "prefer", "préfère", "prefere", "default",
-        "défaut", "defaut", "désormais", "desormais", "nein", "immer", "siempre", "prefiero",
-    ];
-    let lasting = words.iter().any(|w| LASTING.contains(w)) || lower.contains("from now on") || lower.contains("à partir de maintenant");
-    let about_search = ["search", "cherche", "recherche", "engine", "moteur", "suche", "busca", "use", "utilise", "with", "avec"].iter().any(|k| lower.contains(k));
-    (lasting && about_search).then_some(engine)
-}
-
-/// Learns a lasting search-engine preference from what the user said (a request or a correction).
+/// Learns a lasting search-engine preference from what the user said (see `foxy_web::engine`).
 pub fn learn_from(text: &str) {
-    if !enabled() {
-        return;
-    }
-    let Some(engine) = engine_preference(text) else { return };
-    let mut p = read_prefs();
-    if p.search_engine == engine {
-        return;
-    }
-    p.search_engine = engine.into();
-    if let Some(path) = prefs_path() {
-        let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
-        if let Ok(b) = serde_json::to_vec_pretty(&p) {
-            let _ = std::fs::write(path, b);
-        }
+    if enabled() {
+        foxy_web::engine::learn_from(text);
     }
 }
 
@@ -1036,6 +933,9 @@ mod tests {
                 AppUse { app: "discord".into(), name: "Discord".into(), seconds: 9000, runs: 3 },
                 AppUse { app: "zen".into(), name: "Zen".into(), seconds: 8000, runs: 40 },
             ],
+            browser: "Zen".into(),
+            browser_launch: "C:\\Program Files\\Zen Browser\\zen.exe".into(),
+            browser_why: "used most".into(),
             tools: vec!["winget".into()],
             on_ac: true,
             online: true,
@@ -1044,23 +944,13 @@ mod tests {
     }
 
     #[test]
-    fn the_most_used_browser_wins_over_the_default() {
-        let p = profile();
-        assert_eq!(preferred_browser(&p), Some(("Zen".into(), "zen".into(), false)));
-        let mut installed = p.clone();
-        installed.browsers.insert("zen".into(), "C:\\Program Files\\Zen Browser\\zen.exe".into());
-        assert_eq!(preferred_browser(&installed).unwrap().1, "C:\\Program Files\\Zen Browser\\zen.exe", "launched by its path");
-        let mut only_default = p.clone();
-        only_default.most_used.retain(|a| a.app != "zen");
-        assert_eq!(preferred_browser(&only_default), Some(("Microsoft Edge".into(), "C:\\x\\msedge.exe".into(), true)));
-    }
-
-    #[test]
     fn summary_line_says_what_matters_compactly() {
         let s = summary_line(&profile(), "google");
-        for want in ["Windows 11 Pro", "French (fr-FR)", "French AZERTY", "1920x1080 100%", "dark theme", "browser: Zen (used most; the default is Microsoft Edge", "web search: Google", "pdf Microsoft Edge", "most used apps: Discord, Zen", "winget", "online", "Z Q S D"] {
+        for want in ["Windows 11 Pro", "French (fr-FR)", "French AZERTY", "1920x1080 100%", "dark theme", "browser: Zen (used most", "pdf Microsoft Edge", "most used apps: Discord, Zen", "winget", "online", "Z Q S D"] {
             assert!(s.contains(want), "missing {want:?} in {s}");
         }
+        assert!(!s.contains("web search"), "Google is the default: no words for it");
+        assert!(summary_line(&profile(), "bing").contains("web search: Bing (https://www.bing.com/search?q=…"));
         assert!(s.len() < 900, "{} chars", s.len());
     }
 
@@ -1079,16 +969,6 @@ mod tests {
     }
 
     #[test]
-    fn search_engine_preferences_are_lasting_requests_only() {
-        assert_eq!(engine_preference("non, utilise Bing pour chercher"), Some("bing"));
-        assert_eq!(engine_preference("always search with DuckDuckGo"), Some("duckduckgo"));
-        assert_eq!(engine_preference("search cats on bing"), None, "a one-off");
-        assert_eq!(engine_preference("open notepad"), None);
-        assert_eq!(engine_key("DDG"), Some("duckduckgo"));
-        assert_eq!(engine_name("nope"), "Google");
-    }
-
-    #[test]
     fn generic_names_resolve_only_when_generic() {
         assert_eq!(resolve_launch("notepad"), None);
         assert_eq!(resolve_launch("spotify"), None);
@@ -1097,7 +977,7 @@ mod tests {
     #[test]
     fn reads_this_pc_quickly() {
         let p = read();
-        println!("{} ms\n{}\nbrowsers {:?}\npreferred {:?}", p.millis, summary_line(&p, "google"), p.browsers, preferred_browser(&p));
+        println!("{} ms\n{}\nbrowser launch {}", p.millis, summary_line(&p, "google"), p.browser_launch);
         assert!(p.build > 0 && !p.ui_language.is_empty());
         assert!(!p.monitors.is_empty() && !p.layouts.is_empty());
         assert!(p.millis < 3000);

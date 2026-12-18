@@ -128,15 +128,17 @@ open the site you need directly instead.)";
 /// Told to the model when web pages go to the user's browser.
 pub(super) fn user_note(b: &foxy_web::user::UserBrowser) -> String {
     format!(
-        "\n\n(Foxy's note, not part of the request: the user's browser is {} ({}; {}). Web pages open there:          launch_app \"https://…\" opens a new tab in it. Search the web with Google: launch_app \
-         \"https://www.google.com/search?q=…\" (words typed in its address bar are sent to Google too), unless the user \
+        "\n\n(Foxy's note, not part of the request: the user's browser is {} ({}; {}). Web pages open there:          launch_app \"https://…\" opens a new tab in it. Search the web with {engine}: launch_app \
+         \"{url}…\" (words typed in its address bar are sent to {engine} too), unless the user \
          names another engine. Work in its window; it holds the user's sessions.)",
         b.name,
         match b.engine {
             foxy_web::user::Engine::Gecko => "Firefox engine",
             foxy_web::user::Engine::Chromium => "Chromium engine",
         },
-        b.why
+        b.why,
+        engine = foxy_web::engine::name(&foxy_web::engine::search_engine()),
+        url = foxy_web::engine::url_on(&foxy_web::engine::search_engine(), ""),
     )
 }
 
@@ -219,7 +221,8 @@ impl Run<'_> {
             return None;
         }
         let mut c = call.clone();
-        c.arguments["text"] = json!(format!("{}{}", foxy_web::google(body), &raw[body.len()..]));
+        // The user's engine (Google unless they chose another, see `foxy_web::engine`).
+        c.arguments["text"] = json!(format!("{}{}", foxy_web::engine::search_url(body), &raw[body.len()..]));
         Some(c)
     }
 
