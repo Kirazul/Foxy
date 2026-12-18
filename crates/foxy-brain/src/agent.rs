@@ -442,8 +442,12 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                 })
             };
             let mut results: Vec<Value> = Vec::new();
+            // The last action in this batch was verified by its effect (a plain wait after it is not needed).
+            let mut last_verified = false;
             let mut text = String::new();
             let mut narrated = false;
+            // Set by done: the task is over, but the answer's last bytes (and its token count) still arrive.
+            let mut ended: Option<Outcome> = None;
             let finish = |o: Outcome| {
                 stop.store(true, Ordering::SeqCst);
                 Flow::End(o)
@@ -466,6 +470,9 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                 let i = calls.len();
                 calls.push(call.clone());
                 let call = &call;
+                if ended.is_some() {
+                    continue;
+                }
                 if i == 0 {
                     pulse.set(TaskStatus::Acting { what: String::new() });
                 }
@@ -482,8 +489,8 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: the user said something, see below" }));
                     continue;
                 }
-                // The first tool of the task reads the screen first (lazy perception).
-                if call.name != "done" && !run.looked && run.look().is_err() {
+                // The first tool of the task reads the screen first (lazy perception); opening an app needs none.
+                if !matches!(call.name.as_str(), "done" | "launch_app") && !run.looked && run.look().is_err() {
                     results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "skipped: could not read the screen" }));
                     continue;
                 }
@@ -532,13 +539,19 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     if success {
                         remember(&plan, &run.scene);
                     }
-                    return finish(end(success, summary, step, tokens));
+                    ended = Some(end(success, summary, step, tokens));
+                    continue;
                 }
                 // A risky step right after one whose effect wasn't verified waits for the model to see the screen.
                 let label = call.arguments["id"].as_u64().and_then(|id| run.scene.element(id as u32)).map(|e| e.name.to_lowercase()).unwrap_or_default();
                 if i > 0 && unconfirmed && risky_tool(call, &label) {
                     results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": SELF_CHECK }));
                     stale = Some(SELF_CHECK);
+                    continue;
+                }
+                // Never wait without a reason: a fixed wait right after an action whose effect is already on screen.
+                if call.name == "wait" && call.arguments["until_text"].as_str().is_none_or(|t| t.trim().is_empty()) && last_verified {
+                    results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": "not needed: the last action's effect is already on screen (verified), so no wait" }));
                     continue;
                 }
                 pulse.set(phase_of(call));
@@ -561,11 +574,13 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                     plan.push(crate::skills::step(&call.name, &call.arguments, target.as_ref(), text.trim()));
                 }
                 run.acted_at = Some(Instant::now());
+                last_verified = false;
                 let content = match result {
                     Ok(text) => {
                         if ACTING_TOOLS.contains(&call.name.as_str()) && !confirmed(&text) {
                             unconfirmed = true;
                         }
+                        last_verified = confirmed(&text);
                         text
                     }
                     Err(e) if e.downcast_ref::<Cancelled>().is_some() || run.cancelled() => {
@@ -581,7 +596,15 @@ fn run_steps(goal: &str, client: &Client, eyes: &mut Eyes, host: &dyn Host, take
                 results.push(json!({ "role": "tool", "tool_call_id": call.id, "content": content }));
                 pulse.set(TaskStatus::Thinking { step: step as u32 });
             }
-            Flow::Reply(model.join().unwrap_or_else(|_| Err(anyhow!("the model call failed"))), results)
+            let reply = model.join().unwrap_or_else(|_| Err(anyhow!("the model call failed")));
+            if let Some(mut o) = ended {
+                if let Ok(r) = &reply {
+                    o.tokens += r.prompt_tokens + r.completion_tokens;
+                    crate::clocks::step(goal, step, decision.route.name(), r, &action_clocks, 0);
+                }
+                return Flow::End(o);
+            }
+            Flow::Reply(reply, results)
         });
         let (reply, results) = match flow {
             Flow::End(o) => return o,

@@ -17,7 +17,7 @@ fn stats(mut ms: Vec<f64>) -> String {
     }
     ms.sort_by(|a, b| a.total_cmp(b));
     let at = |q: f64| ms[((ms.len() - 1) as f64 * q).round() as usize];
-    format!("p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms (n={})", at(0.5), at(0.95), ms[ms.len() - 1], ms.len())
+    format!("p50 {:.3} ms, p95 {:.3} ms, max {:.3} ms (n={})", at(0.5), at(0.95), ms[ms.len() - 1], ms.len())
 }
 
 fn time<T>(f: impl FnOnce() -> T) -> (T, f64) {

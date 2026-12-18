@@ -42,7 +42,9 @@ launch_app \"https://www.youtube.com/results?search_query=lofi+music\", or in th
 type_text the address and \\n. Site tips with more such addresses come when a site is in front. To read a page or \
 an article use read_text: it returns the whole text, also what is scrolled away.
 - Open apps, files, folders, settings pages and websites with launch_app (e.g. \"notepad\", \"calc\", \
-\"ms-settings:display\", \"https://...\", \"%USERPROFILE%\\\\Downloads\"). Switch windows with focus_window, not alt+tab.
+\"ms-settings:display\", \"https://...\", \"%USERPROFILE%\\\\Downloads\"). Switch windows with focus_window, not alt+tab. \
+launch_app returns once the new window is in front: don't wait after it, and in the same reply you may already \
+type into it or press its shortcuts (e.g. launch_app \"calc\" then type_text \"12*12=\").
 - To enter text use type_text (\\n presses Enter). press_keys is only for keys and shortcuts such as \"enter\", \
 \"ctrl+s\", never for text.
 - If the table looks empty or wrong (games, canvases, remote desktops, PDFs, images), use see_screen to look \
