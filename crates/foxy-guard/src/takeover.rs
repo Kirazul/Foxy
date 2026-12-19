@@ -8,8 +8,10 @@
 //! - **Exclusive** (the shared cursor is off, and the MCP server): Foxy drives the real mouse, so any click,
 //!   wheel turn, key or mouse move of more than 32 px cancels.
 //! - **Shared** (default): Foxy has his own pointer and the user keeps working next to him. Moving the mouse,
-//!   turning the wheel and typing never stop him. A real click (any button, anywhere but Foxy's own windows) is
-//!   the user taking over and stops the task. A real Esc stops it when the app Foxy works in is in front, or
+//!   turning the wheel and typing never stop him, and neither does working in another app: a real click (any
+//!   button) in the app Foxy works in is the user taking over and stops the task. Clicks in other apps, the
+//!   taskbar or the desktop are the user's own (anywhere but Foxy's windows counts only while Foxy has no app yet).
+//!   A real Esc stops it when the app Foxy works in is in front, or
 //!   pressed twice within a second anywhere else; never in Foxy's own windows, whose UI decides (the full chat
 //!   stops on Esc, the quick bar only closes). Foxy's own tagged presses never count (see [`esc_stops`]).
 //!   Input during a borrow of the real input also interrupts the borrow (Foxy retries once the user is still)
@@ -28,7 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use foxy_core::{INPUT_TAG, presence};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT,
+    CallNextHookEx, DispatchMessageW, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HHOOK, KBDLLHOOKSTRUCT,
     MSG, MSLLHOOKSTRUCT, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
     WM_XBUTTONDOWN, WM_XBUTTONUP, WindowFromPoint,
@@ -198,12 +200,28 @@ pub(crate) enum Input {
 
 const VK_ESCAPE: i32 = 0x1B;
 
-/// Shared-cursor rule: does this user event stop the task? A click does, unless it is on one of Foxy's own
-/// windows (his chat, mic button, approval card, settings, tray: their own UI handles it). Esc is decided by
-/// [`esc_stops`]. Moves, wheel turns and other keys never do (also during a borrow).
-pub(crate) fn shared_stops(input: Input, on_foxy: bool) -> bool {
+/// Where a real click landed, for [`shared_stops`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClickOn {
+    /// One of Foxy's own windows (chat, mic button, approval card, settings, tray): their own UI handles it.
+    Foxy,
+    /// The app Foxy works in.
+    Target,
+    /// Any other app, the taskbar or the desktop.
+    Elsewhere,
+}
+
+/// Shared-cursor rule: does this user event stop the task? A click in the app Foxy works in does: that is the
+/// user taking over. A click elsewhere is the user working next to him, unless Foxy has no app yet
+/// (`target_known` false), when any click but one on Foxy's own windows counts. Esc is decided by [`esc_stops`].
+/// Moves, wheel turns and other keys never do (also during a borrow).
+pub(crate) fn shared_stops(input: Input, on: ClickOn, target_known: bool) -> bool {
     match input {
-        Input::Button => !on_foxy,
+        Input::Button => match on {
+            ClickOn::Foxy => false,
+            ClickOn::Target => true,
+            ClickOn::Elsewhere => !target_known,
+        },
         Input::Move | Input::Wheel => false,
     }
 }
@@ -254,18 +272,31 @@ fn esc_in(target_pid: u32) -> EscIn {
     }
 }
 
-/// Whether the window under a screen point belongs to Foxy's own process. A local window-manager lookup:
-/// nothing is sent to other apps from the hook.
-fn on_foxy_window(x: i32, y: i32) -> bool {
-    // SAFETY: plain lookups; both accept any point and handle.
+/// Window classes of the shell itself (taskbars, desktop): Explorer windows share their process, but a click
+/// there is never a click in the folder Foxy works in.
+const SHELL_CLASSES: [&str; 5] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "NotifyIconOverflowWindow"];
+
+/// What is under a screen point: one of Foxy's own windows, the app he works in (`target_pid`, 0: none), or
+/// anything else. Local window-manager lookups only: nothing is sent to other apps from the hook.
+fn click_on(x: i32, y: i32, target_pid: u32) -> ClickOn {
+    // SAFETY: plain lookups; all accept any point and handle.
     unsafe {
         let h = WindowFromPoint(POINT { x, y });
         if h.is_invalid() {
-            return false;
+            return ClickOn::Elsewhere;
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        pid == std::process::id()
+        if pid == std::process::id() {
+            return ClickOn::Foxy;
+        }
+        if target_pid == 0 || pid != target_pid {
+            return ClickOn::Elsewhere;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(GetAncestor(h, GA_ROOT), &mut class).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        if SHELL_CLASSES.contains(&class.as_str()) { ClickOn::Elsewhere } else { ClickOn::Target }
     }
 }
 
@@ -355,7 +386,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         {
             if s.shared.load(Ordering::Relaxed) {
                 // Only presses are looked at: moves and wheel turns are the user's own business.
-                if is_down && shared_stops(input, on_foxy_window(m.pt.x, m.pt.y)) {
+                let target = s.target_pid.load(Ordering::Relaxed);
+                if is_down && shared_stops(input, click_on(m.pt.x, m.pt.y, target), target != 0) {
                     if s.yield_clicks.load(Ordering::Relaxed) { hand_back() } else { trip(2, 0) }
                 }
             } else if msg == WM_MOUSEMOVE {
@@ -455,11 +487,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn with_the_shared_cursor_clicks_stop_and_keys_dont() {
-        assert!(shared_stops(Input::Button, false), "a real click anywhere is a take-over");
-        assert!(!shared_stops(Input::Button, true), "clicks on Foxy's own windows are his UI's business");
+    fn with_the_shared_cursor_a_click_in_foxys_app_stops_and_keys_dont() {
+        assert!(shared_stops(Input::Button, ClickOn::Target, true), "a real click in the app Foxy works in is a take-over");
+        assert!(!shared_stops(Input::Button, ClickOn::Elsewhere, true), "a click in another app is the user working next to him");
+        assert!(shared_stops(Input::Button, ClickOn::Elsewhere, false), "before Foxy has an app, any click is a take-over");
+        assert!(!shared_stops(Input::Button, ClickOn::Foxy, false), "clicks on Foxy's own windows are his UI's business");
         for input in [Input::Move, Input::Wheel] {
-            assert!(!shared_stops(input, false), "{input:?} never stops the task");
+            assert!(!shared_stops(input, ClickOn::Target, true), "{input:?} never stops the task");
         }
     }
 
@@ -486,7 +520,7 @@ mod tests {
 
     #[test]
     fn clicks_on_this_process_are_recognised() {
-        assert!(!on_foxy_window(-1_000_000, -1_000_000), "nothing is under a point far off screen");
+        assert_eq!(click_on(-1_000_000, -1_000_000, 0), ClickOn::Elsewhere, "nothing is under a point far off screen");
     }
 
     #[test]

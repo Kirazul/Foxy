@@ -14,7 +14,7 @@
 Most desktop agents are Python or Electron stacks that re-read the whole screen and call the model once per
 click. Foxy is built the other way round:
 
-- **Native and tiny.** One 6.8 MB Rust exe, no runtime, nothing in the background when idle. Use the
+- **Native and tiny.** One 12.5 MB Rust exe, no runtime, nothing in the background when idle. Use the
   per-user installer (no admin) or just run the portable exe.
 - **Talk to it, offline and free.** Hold the hotkey, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> or click
   the mic, and speak in English or French (German and Spanish too).
@@ -105,8 +105,9 @@ The script builds, runs the tests, and writes the portable exe, the setup exe an
 | Say "Foxy" | He peeks in from the screen edge and listens ("Listening…" in his bubble); stop talking and it is sent, and he answers in his bubble. "Foxy, open Spotify" works in one breath. Voice never opens the chat: with the chat already open, the take shows there |
 | Talk while he works | The task pauses and your words reach it; "continue" / "vas-y" goes on, "stop" / "arrête" cancels. Typing in the chat works the same way |
 | <kbd>↑</kbd> / <kbd>↓</kbd> in the input | Earlier requests. `/clear` empties the log, `/settings` opens Settings |
-| Move the mouse, scroll or type while Foxy works | Nothing stops: you each have your own pointer |
-| Click anything (not Foxy's own windows) or press <kbd>Esc</kbd> | Stops the task at once: you took over. Say "continue" to pick it up again |
+| Move the mouse, scroll, type or click in your other apps while Foxy works | Nothing stops: you each have your own pointer |
+| Click in the app Foxy is working in | You took over: he pauses at once. Say "continue" or press Give back |
+| <kbd>Esc</kbd> in that app (or twice within a second anywhere) | Stops the task |
 | A risky step comes up | Foxy asks with an Allow / Deny card (<kbd>Enter</kbd> / <kbd>Esc</kbd>) |
 | Right-click the tray fox | Open, Settings, Stop, Quit |
 
@@ -246,7 +247,7 @@ sequenceDiagram
         Model-->>Brain: the answer
         Brain->>You: reply right away (no screen, no cursor)
     else needs the PC
-        loop until done (a click, Esc or Stop ends it, talking pauses it)
+        loop until done (Esc or Stop ends it; talking or a click in his app pauses it)
             Model-->>Brain: next action
             Brain->>Eyes: look, only when needed
             Eyes-->>Brain: table of buttons, fields, links (+ numbered screenshot if useful)
@@ -267,7 +268,7 @@ sequenceDiagram
 4. **The guard checks every action in code**: anything that sends, pays, deletes or installs waits for your Allow. Suspicious links show their real destination.
 5. **Foxy acts without taking your mouse**: Office and file work goes through the apps' own interfaces; buttons and fields through UI Automation. Real mouse and keyboard input is borrowed for a split second only when an app needs it, and Foxy's own orange pointer shows where he works.
 6. **Every action reports whether it was verified**. Nothing counts as sent or saved on faith. A task that worked is remembered as a plan for next time.
-7. **You stay in charge**: move your mouse and type freely; a click, Esc or Stop ends the task, and talking to Foxy pauses it.
+7. **You stay in charge**: move your mouse, type and work in other apps freely; a click in Foxy's app or talking to him pauses him, and Esc or Stop ends the task.
 
 | Crate | Job |
 |---|---|
@@ -291,7 +292,7 @@ claims. **Foxy's benchmark scores are not published yet**; we will not claim a s
 | | Foxy | Windows-MCP | UFO² | Agent S3 | UI-TARS-desktop | Cua Driver | Freefall | Clawd Cursor | Terminator | ok-use | Dictator-win |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Language | Rust | Python | Python | Python | Electron | Rust | — | Node | Rust | Python | Python |
-| Download size | 6.8 MB exe; 99 MB installer with offline voice | pip env | pip env | 227 MB | Electron app | 31 MB | 29 MB MSI | 39 MB | 9 MB | pip env | large bootstrap |
+| Download size | 12.5 MB exe; 110 MB installer with offline voice | pip env | pip env | 227 MB | Electron app | 31 MB | 29 MB MSI | 39 MB | 9 MB | pip env | large bootstrap |
 | Reads the UI tree (not only pixels) | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ | — | — | ✅ | — | — |
 | Several actions per model call | ✅ | ❌ | ❌ | ❌ | ❌ | — | — | — | — | — | ✅ |
 | Built-in chat UI | ✅ native popup | ❌ | ❌ | ❌ | ✅ | ❌ | — | — | ❌ | ❌ | ❌ |
