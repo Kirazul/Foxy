@@ -110,12 +110,14 @@ $cargo = Find-Cargo
 Push-Location $Root
 try {
     if ($SkipBuild) {
-        Write-Step 'Build skipped (-SkipBuild): packaging the existing target\release\foxy.exe'
+        Write-Step 'Build skipped (-SkipBuild): packaging the existing release foxy.exe'
     } else {
         Write-Step 'Building foxy.exe (release)'
         Invoke-Native $cargo @('build', '--release', '-p', 'foxy')
     }
-    $exe = Join-Path $Root 'target\release\foxy.exe'
+    # Where cargo put it: CARGO_TARGET_DIR when set, else the workspace's target folder.
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
+    $exe = Join-Path $targetDir 'release\foxy.exe'
     if (-not (Test-Path $exe)) { throw "$exe is missing. Build it first (run without -SkipBuild)." }
 
     if ($SkipTests) {
