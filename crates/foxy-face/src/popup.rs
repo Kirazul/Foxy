@@ -35,7 +35,7 @@ use windows::Win32::UI::Controls::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
+    TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE,
@@ -46,7 +46,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WA_INACTIVE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP,
-    WM_GETMINMAXINFO, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDPROC,
+    WM_GETMINMAXINFO, WM_KILLFOCUS, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SIZE, WM_TIMER, WNDPROC,
     WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::PCWSTR;
@@ -549,6 +549,23 @@ impl StripLayout {
     }
 }
 
+/// Pure: the strip's buttons in keyboard order: the state row's, then each queued row's "Do now" and ✕.
+fn strip_targets(l: &StripLayout) -> Vec<Hot> {
+    let state = l.state.map(|_| Hot::Resume);
+    state.into_iter().chain((0..l.rows.len()).flat_map(|i| [Hot::DoNow(i), Hot::Unqueue(i)])).collect()
+}
+
+/// Pure: where Tab (or Shift+Tab, `back`) moves the keyboard from `at` among the strip's `targets`: in from the
+/// input at the first (or last), then along; past either end, back to the input (None).
+fn strip_step(targets: &[Hot], at: Option<Hot>, back: bool) -> Option<Hot> {
+    let i = match at.and_then(|h| targets.iter().position(|t| *t == h)) {
+        None => return if back { targets.last().copied() } else { targets.first().copied() },
+        Some(i) => i,
+    };
+    let j = if back { i.checked_sub(1)? } else { i + 1 };
+    targets.get(j).copied()
+}
+
 /// Pure: the strip's height `k` (0..=1, eased) of the way from `from` to `to` pixels.
 fn strip_height(from: i32, to: i32, k: f64) -> i32 {
     from + ((to - from) as f64 * k.clamp(0.0, 1.0)).round() as i32
@@ -646,6 +663,10 @@ struct Popup {
     rects: Rects,
     hover: Option<Hot>,
     pressed: Option<Hot>,
+    /// The control strip's button the keyboard is on (Tab from an empty input), drawn with a focus ring.
+    strip_focus: Option<Hot>,
+    /// The Space that pressed a strip button: its character must not land in the input.
+    swallow_space: bool,
     pulse_since: Instant,
     /// Sent requests, oldest first, and the recall position while browsing them with Up/Down.
     history: Vec<String>,
@@ -1609,6 +1630,8 @@ impl Popup {
             clicks: (None, 0, 0, 0),
             pending_link: None,
             log_focus: false,
+            strip_focus: None,
+            swallow_space: false,
             hover_item: None,
             copied: None,
             input_lines: 1,
@@ -1956,6 +1979,23 @@ impl Popup {
         let Some(d) = Dib::new(1, 1) else { return 0 };
         let _s = text::Select::font(d.dc, pick(f).0);
         text::width(d.dc, s)
+    }
+
+    /// The strip button the keyboard is on, while it still shows in the full chat.
+    fn strip_focused(&self) -> Option<Hot> {
+        self.strip_focus.filter(|h| self.card && strip_targets(&self.strip).contains(h))
+    }
+
+    /// Tab (Shift+Tab: `back`) from the input or along the strip's buttons; false once the keyboard is back in the
+    /// input (or the strip has no buttons).
+    fn strip_tab(&mut self, back: bool) -> bool {
+        let targets = if self.card { strip_targets(&self.strip) } else { Vec::new() };
+        let next = strip_step(&targets, self.strip_focused(), back);
+        if next != self.strip_focus {
+            self.strip_focus = next;
+            self.invalidate();
+        }
+        next.is_some()
     }
 
     fn invalidate(&self) {
@@ -3013,7 +3053,11 @@ impl Popup {
         let ink = theme::LIGHT.text;
         let accent_text = if t.dark { ACCENT } else { ACCENT_PRESSED };
         let hover_fill = theme::mix(t.surface, t.border, if t.dark { 0.55 } else { 0.5 });
-        let row_hot = |i: usize| matches!(self.hover, Some(Hot::Queued(j) | Hot::DoNow(j) | Hot::Unqueue(j)) if j == i);
+        let focus = self.strip_focused();
+        let lit = |hot: Hot| self.hover == Some(hot) || focus == Some(hot);
+        let row_hot = |i: usize| {
+            [self.hover, focus].iter().any(|h| matches!(h, Some(Hot::Queued(j) | Hot::DoNow(j) | Hot::Unqueue(j)) if *j == i))
+        };
         gfx::clear(s.px(), t.surface);
         // Shapes first.
         if let Some(st) = sl.state {
@@ -3028,7 +3072,7 @@ impl Popup {
                 }
                 StripState::TookOver => {}
             }
-            let hot = self.hover == Some(Hot::Resume);
+            let hot = lit(Hot::Resume);
             if st.kind == StripState::Stopped {
                 // Secondary: outlined, a soft fill on hover.
                 if hot {
@@ -3044,7 +3088,7 @@ impl Popup {
             if row_hot(i) {
                 gfx::fill_round_rect(s.px(), bw, bh, rf(o(r.row)), p(8.0), hover_fill, 1.0);
                 for hot in [Hot::DoNow(i), Hot::Unqueue(i)] {
-                    if self.hover == Some(hot) {
+                    if lit(hot) {
                         let at = if hot == Hot::DoNow(i) { r.do_now } else { r.remove };
                         let fill = if pressed(hot) { theme::mix(t.border, t.muted, 0.35) } else { t.border };
                         gfx::fill_round_rect(s.px(), bw, bh, rf(o(at)), p(6.0), fill, 1.0);
@@ -3056,6 +3100,19 @@ impl Popup {
             let (cx, cy) = ((b.left + b.right) as f32 / 2.0, (b.top + b.bottom) as f32 / 2.0);
             let badge = theme::mix(bg, t.border, if row_hot(i) { 1.0 } else { 0.9 });
             gfx::fill_circle(s.px(), bw, bh, cx, cy, (b.right - b.left) as f32 / 2.0, badge, 1.0);
+        }
+        // The keyboard's ring: Foxy orange, a little outside the button.
+        let ring = match focus {
+            Some(Hot::Resume) => sl.state.map(|st| (st.button, 8.0)),
+            Some(Hot::DoNow(i)) => sl.rows.get(i).map(|r| (r.do_now, 6.0)),
+            Some(Hot::Unqueue(i)) => sl.rows.get(i).map(|r| (r.remove, 6.0)),
+            _ => None,
+        };
+        if let Some((r, radius)) = ring {
+            let g = p(3.0);
+            let r = rf(o(r));
+            let r = RectF::new(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g);
+            gfx::stroke_round_rect(s.px(), bw, bh, r, p(radius) + g, p(2.0), ACCENT, 1.0);
         }
         // The hairline under the strip, across the whole card like the header's.
         gfx::fill_rect(s.px(), bw, bh, 0, sh - 1, sw, 1, t.border);
@@ -3107,10 +3164,10 @@ impl Popup {
             let words = q.replace(['\n', '\r', '\t'], " ");
             text::draw_line(dc, fonts.label.0, words.trim(), o(if hot { r.text_hover } else { r.text }), t.text, DT_LEFT | DT_END_ELLIPSIS);
             if hot {
-                let dn = self.hover == Some(Hot::DoNow(i));
+                let dn = lit(Hot::DoNow(i));
                 let c = if dn { t.text } else { t.secondary };
                 text::draw_line(dc, fonts.label.0, i18n::t(Msg::DoNow), o(r.do_now), c, DT_CENTER | DT_END_ELLIPSIS);
-                let x = self.hover == Some(Hot::Unqueue(i));
+                let x = lit(Hot::Unqueue(i));
                 let xr = o(r.remove);
                 let c = if x { t.text } else { t.secondary };
                 text::draw_line(dc, fonts.icons.0, "\u{E711}", RECT { top: xr.top + 1, bottom: xr.bottom + 1, ..xr }, c, DT_CENTER);
@@ -3420,6 +3477,34 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     match msg {
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
+            // The control strip by keyboard: Tab from an empty input goes along its buttons (Shift+Tab back), Enter
+            // or Space presses the one with the ring, Esc or any other key returns to the input.
+            let focus = with(|p| p.strip_focused()).flatten();
+            if vk == VK_TAB.0 && (focus.is_some() || edit_text(hwnd).trim().is_empty()) {
+                let back = key_down(VK_SHIFT.0);
+                if with(|p| p.strip_tab(back)).unwrap_or(false) || focus.is_some() {
+                    return LRESULT(0);
+                }
+            }
+            if let Some(hot) = focus {
+                with(|p| {
+                    p.strip_focus = None;
+                    p.swallow_space = vk == VK_SPACE.0;
+                    p.invalidate();
+                });
+                if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
+                    match hot {
+                        Hot::Resume => ui::emit(FaceEvent::Resume),
+                        Hot::DoNow(i) => ui::emit(FaceEvent::DoNow(i)),
+                        Hot::Unqueue(i) => ui::emit(FaceEvent::Unqueue(i)),
+                        _ => {}
+                    }
+                    return LRESULT(0);
+                }
+                if vk == VK_ESCAPE.0 {
+                    return LRESULT(0);
+                }
+            }
             if vk == VK_RETURN.0 {
                 if key_down(VK_SHIFT.0) {
                     // Shift+Enter: a new line in the request.
@@ -3490,6 +3575,16 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
         }
+        // The Space that pressed a strip button.
+        WM_CHAR if wp.0 == 0x20 && with(|p| std::mem::take(&mut p.swallow_space)).unwrap_or(false) => return LRESULT(0),
+        // The keyboard left the chat: no ring stays behind.
+        WM_KILLFOCUS => {
+            with(|p| {
+                if p.strip_focus.take().is_some() {
+                    p.invalidate();
+                }
+            });
+        }
         // Enter, Esc, Tab, Ctrl+A and Ctrl+Backspace would beep or insert junk.
         WM_CHAR if matches!(wp.0, 0x0D | 0x0A | 0x1B | 0x09 | 0x01 | 0x7F) => return LRESULT(0),
         WM_CHAR => {
@@ -3497,7 +3592,10 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             with(|p| p.log_focus = false);
         }
         WM_LBUTTONDOWN => {
-            with(|p| p.log_focus = false);
+            with(|p| {
+                p.log_focus = false;
+                p.strip_focus = None;
+            });
         }
         // The wheel scrolls the conversation, unless the input itself has more lines than it shows and the
         // pointer is over it.
@@ -3741,6 +3839,7 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let shift = key_down(VK_SHIFT.0);
             with(|p| {
                 p.pressed = p.hit(x, y);
+                p.strip_focus = None;
                 if p.pressed.is_none() && p.card && p.to_content(x, y).is_some() && !p.log.entries.is_empty() {
                     p.log_down(x, y, shift);
                 } else if p.pressed.is_none() {
@@ -4328,6 +4427,23 @@ mod tests {
     /// Renders the full chat with its control strip offscreen, in each state, both themes, 100 % and 150 %, into
     /// `FOXY_CHAT_GALLERY` as PNGs. Run with `cargo test -p foxy-face popup::tests::strip_gallery -- --ignored`.
     #[test]
+    fn tab_walks_the_strip_buttons_and_back_to_the_input() {
+        let m = StripMetrics::new(96, 60, 50);
+        let l = strip_layout(0, 0, 400, Some(StripState::Paused), 2, &m);
+        let targets = strip_targets(&l);
+        assert_eq!(targets, vec![Hot::Resume, Hot::DoNow(0), Hot::Unqueue(0), Hot::DoNow(1), Hot::Unqueue(1)]);
+        assert_eq!(strip_step(&targets, None, false), Some(Hot::Resume), "Tab from the input: the first button");
+        assert_eq!(strip_step(&targets, None, true), Some(Hot::Unqueue(1)), "Shift+Tab from the input: the last");
+        assert_eq!(strip_step(&targets, Some(Hot::Resume), false), Some(Hot::DoNow(0)));
+        assert_eq!(strip_step(&targets, Some(Hot::Unqueue(1)), false), None, "past the end: back to the input");
+        assert_eq!(strip_step(&targets, Some(Hot::Resume), true), None, "before the start: back to the input");
+        assert_eq!(strip_step(&targets, Some(Hot::DoNow(7)), false), Some(Hot::Resume), "a row that went: start over");
+        assert_eq!(strip_step(&[], None, false), None, "no strip: Tab stays the input's");
+        let queue_only = strip_targets(&strip_layout(0, 0, 400, None, 1, &m));
+        assert_eq!(queue_only, vec![Hot::DoNow(0), Hot::Unqueue(0)]);
+    }
+
+    #[test]
     #[ignore]
     fn strip_gallery() {
         use foxy_core::ControlPhase as P;
@@ -4363,6 +4479,9 @@ mod tests {
             ("paused-queue2", cv(P::Paused, 2), None),
             ("none", cv(P::Running, 0), None),
             ("de-tookover-queue4", cv(P::TookOver, 4), Some(Hot::DoNow(1))),
+            // The keyboard's ring (the name says where): Resume, then a row's Do now.
+            ("focus-paused-queue2-resume", cv(P::Paused, 2), None),
+            ("focus-queue5-donow1", cv(P::Running, 5), None),
             // Half way through opening: the strip slides out from under the header.
             ("paused-queue2-opening", cv(P::Paused, 2), None),
         ];
@@ -4396,6 +4515,11 @@ mod tests {
                     p.layout_for(w, h);
                     p.ensure_layout();
                     p.hover = *hover;
+                    p.strip_focus = match *name {
+                        "focus-paused-queue2-resume" => Some(Hot::Resume),
+                        "focus-queue5-donow1" => Some(Hot::DoNow(1)),
+                        _ => None,
+                    };
                     p.tip_up = true;
                     let out = Dib::new(w, h).expect("dib");
                     assert!(p.paint(out.dc, RECT { left: 0, top: 0, right: w, bottom: h }));
