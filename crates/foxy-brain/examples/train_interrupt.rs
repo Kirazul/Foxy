@@ -11,6 +11,9 @@ fn main() {
     rows.extend(learned::parse(&read("interrupt_eval.tsv")));
     // The second held-out set, retired after its one measurement (88.8% local, 94.2% with the model check).
     rows.extend(learned::parse(&read("interrupt_heldout2.tsv")));
+    // Indirect stops, pauses and replaces in all fourteen languages (written after the third held-out set showed them
+    // to be the weak spot; that set is now a dev set below).
+    rows.extend(learned::parse(&read("interrupt_train_hard.tsv")));
     // Interleave the labels so plain SGD sees them mixed (deterministic).
     rows.sort_by_key(|(i, _, t)| (fnv(t), i.name()));
     let t = std::time::Instant::now();
@@ -20,7 +23,7 @@ fn main() {
     println!("{} rows, trained in {:?}, {} KB", rows.len(), t.elapsed(), bytes.len() / 1024);
     let m = learned::Model::from_bytes(&bytes).unwrap();
 
-    let dev: Vec<(&str, String)> = ["interrupt_blind.tsv", "interrupt_blind_external.tsv", "interrupt_heldout.tsv"].iter().map(|f| (*f, read(f))).collect();
+    let dev: Vec<(&str, String)> = ["interrupt_blind.tsv", "interrupt_blind_external.tsv", "interrupt_heldout.tsv", "interrupt_heldout3.tsv"].iter().map(|f| (*f, read(f))).collect();
     let score = |blend: Blend, model: Option<&learned::Model>, show: bool| -> (usize, usize, usize) {
         let (mut ok, mut n, mut unsure) = (0, 0, 0);
         for (name, tsv) in &dev {

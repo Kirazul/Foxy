@@ -132,8 +132,8 @@ fn interject(file: &str, model_all: bool) -> Result<i32> {
         n += 1;
         local_ok += usize::from(v.intent.name() == f[3]);
         let mut intent = v.intent;
-        // As the app: an unsure verdict, with nothing waiting, goes to the model.
-        if !v.sure && awaiting == Awaiting::Nothing {
+        // As the app: anything but a plain command, with nothing waiting, goes to the model.
+        if interrupt::ask_first(f[2], &Ctx { goal, awaiting }) {
             asked += 1;
             let (got, t) = time(|| interrupt::ask_model(&client, goal, f[2], Duration::from_millis(2500)));
             ms.push(t);

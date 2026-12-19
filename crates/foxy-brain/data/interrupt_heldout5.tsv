@@ -1,0 +1,500 @@
+run	g1	nah scrap it i'll just talk to sarah tomorrow in person	stop
+run	g2	ok you know what i don't need the list anymore just leave it	stop
+run	g3	foxy stop stop stop	stop
+run	g4	no no no don't touch those file names leave them alone	stop
+run	g5	alright that's enough you can quit doing that	stop
+run	g6	kill it i'm not in the mood for music anymore	stop
+run	g7	ok foxy you know what just leave the desktop alone i like it messy honestly never mind the folders	stop
+run	g8	forget the expense report i'm not submitting it this month	stop
+run	g9	cancel the install	stop
+run	g10	um we're not going out tonight after all so drop the booking	stop
+run	g5	halt	stop
+run	g3	i've changed my mind about paris, don't bother	stop
+run	g6	shut it down foxy we're done here	stop
+run	g8	abort abort	stop
+run	g2	hang on	pause
+run	g4	hold up a second i need to look at something	pause
+run	g5	wait wait wait	pause
+run	g7	freeze for a sec	pause
+run	g9	give me two minutes before you go any further	pause
+run	g10	can you hold off for a moment	pause
+run	g5	uhh just hold it there for now	pause
+run	g3	one sec foxy i'm thinking	pause
+run	g6	pleasse pause a moment	pause
+run	g8	not so fast let me double check the numbers first	pause
+run	g2	wait a minute i gotta grab my coffee hold that thought	pause
+run	g4	stay right there dont do anything yet	pause
+run	g9	hold your horses	pause
+run	g7	let me think about this for a bit before you carry on	pause
+run	g1	tell her the meeting moved to thursday at 3	steer
+run	g2	put bananas at the top	steer
+run	g3	and um make sure its leaving from boston not new york because i live in boston now	steer
+run	g4	add the date at the front of each name	steer
+run	g5	underline it as well while you're at it	steer
+run	g6	shuffle it	steer
+run	g7	put all the games in one folder called games	steer
+run	g8	the taxi receipt goes under travel not meals	steer
+run	g9	grab it from the official videolan site not some random mirror	steer
+run	g10	make it for 8 not 7	steer
+run	g1	could you cc my manager on that too	steer
+run	g3	wait for the prices to finish loading before you pick one	steer
+run	g5	no i meant the heading on page two not the first one	steer
+run	g6	turn the volume up a bit when it starts	steer
+run	g9	uncheck teh toolbar thing during setup	steer
+run	g1	after that remind me to call the dentist at 5	queue
+run	g2	check the weather in berlin	queue
+run	g3	once you're done text my brother the dates	queue
+run	g4	empty the trash when you finish	queue
+run	g5	set an alarm for 6 tomorrow morning	queue
+run	g6	later can you order me a pizza	queue
+run	g7	turn on night light	queue
+run	g8	and then when that's all done shut down the pc i'm going to bed	queue
+run	g9	update chrome too after	queue
+run	g10	open my calendar after this so i can block tonight off	queue
+run	g5	take a screenshot of my desktop when you're done	queue
+run	g2	mute notifications for the next hour	queue
+run	g3	start a timer for 20 minutes	queue
+run	g8	find me a nice wallpaper with mountains	queue
+run	g1	actually skip the email and just ping sarah on teams	replace
+run	g2	never mind the list just open youtube	replace
+run	g3	drop the flights, i need you to open my bank app	replace
+run	g4	leave the downloads folder, open my photos from last summer	replace
+run	g5	nah forget word, put on some lofi music	replace
+run	g6	kill the music and open netflix	replace
+run	g7	stop organizing and run a virus scan	replace
+run	g8	forget the spreadsheet, write a quick reply to my landlord	replace
+run	g9	don't bother with vlc, clear my browser history	replace
+run	g10	no wait scratch the restaurant thing call me an uber to the airport my flight got moved	replace
+run	g1	change of plans write to my landlord about the heating	replace
+run	g6	actually turn that off and read me the headlines	replace
+run	g4	stop renaming and take a screenshot	replace
+run	g7	forget the icons, just change my wallpaper to something dark	replace
+run	g1	did you put the agenda in already	side
+run	g2	how many things are on the list so far	side
+run	g3	whats the cheapest one you've seen	side
+run	g4	how many files are in there	side
+run	g5	is it the right document	side
+run	g6	what song is this	side
+run	g7	how long's this gonna take	side
+run	g8	what's 34.50 plus 18.20	side
+run	g9	is vlc free	side
+run	g10	what time do they close	side
+run	g2	who sang that song about the rain again	side
+run	g4	hey foxy how do you spell rhythm	side
+run	g8	wait what's the total so far	side
+run	g7	wat day is it today	side
+run	g5	mhm	noise
+run	g2	ok	noise
+run	g3	wow those prices	noise
+run	g4	lol	noise
+run	g5	huh	noise
+run	g6	yes mom i'll take the trash out in a minute	noise
+run	g7	sorry babe i'm on the phone with work	noise
+run	g8	ugh i hate expense reports	noise
+run	g9	nice	noise
+run	g10	thank you	noise
+run	g3	hm	noise
+run	g5	kids keep it down please	noise
+run	g6	oh i love this one	noise
+paused	g1	ok you can finish the email now	resume
+paused	g2	alright carry on	resume
+paused	g3	go	resume
+paused	g4	im back, keep renaming	resume
+paused	g8	fine continue where you stopped	resume
+paused	g9	all good go ahead with the install	resume
+paused	g5	you know what don't bother finishing	stop
+paused	g7	let's just leave it like this, we're done	stop
+paused	g6	when you start again play it from the first track	steer
+paused	g10	also later remind me to buy flowers	queue
+paused	g10	did you already pick a restaurant	side
+question	g1	sarah from marketing, sarah klein	answer
+question	g4	the ones from this week only	answer
+question	g3	economy is fine	answer
+question	g7	by file type i guess	answer
+question	g10	somewhere near the office	answer
+question	g6	my discover weekly	answer
+question	g8	march	answer
+question	g2	forget it all	stop
+question	g9	eh never mind dont install anything	stop
+question	g5	let me check, give me a sec	pause
+question	g1	uh good question hold on let me look	pause
+approval	g1	yep send it	yes
+approval	g9	allow	yes
+approval	g4	sure go for it	yes
+approval	g10	yes confirm the booking	yes
+approval	g1	nah don't send it	no
+approval	g7	deny	no
+approval	g8	nope not that one	no
+approval	g9	no i don't want the extra software	no
+approval	g3	no no cancel the whole thing	stop
+approval	g6	wait let me read it first	pause
+run	g1	non laisse tomber le mail	stop
+run	g2	arrête tout foxy	stop
+run	g3	bon ben oublie paris on part plus	stop
+run	g6	coupe coupe c'est bon j'en veux plus	stop
+run	g8	annule ça s'il te plaît	stop
+run	g9	euh non finalement pas besoin d'installer quoi que ce soit	stop
+run	g4	attends deux secondes	pause
+run	g5	minute papillon	pause
+run	g7	euh bouge pas laisse moi réfléchir	pause
+run	g10	tu peux patienter un instant	pause
+run	g2	pas encore	pause
+run	g3	deux minutes j'ai un truc à vérifier	pause
+run	g1	mets un ton un peu plus pro	steer
+run	g2	rajoute du pain et des oeufs	steer
+run	g3	seulement des vols directs stp	steer
+run	g4	enlève les espaces dans les noms	steer
+run	g5	mets le aussi en taille 16	steer
+run	g7	range les pdf à part	steer
+run	g10	vers 20h30 si possible	steer
+run	g6	après tu me baisses la luminosité	queue
+run	g8	et ensuite envoie un message à maman pour lui dire que je rentre tard	queue
+run	g9	quand t'as fini vide la corbeille	queue
+run	g5	ouvre la météo de demain	queue
+run	g4	mets le mode sombre	queue
+run	g3	programme un réveil à 7h	queue
+run	g7	après ça redémarre l'ordi	queue
+run	g1	non en fait écris plutôt à mon proprio pour la fuite	replace
+run	g5	laisse word, ouvre moi deezer	replace
+run	g6	change de programme lance netflix	replace
+run	g8	oublie le tableau, cherche moi un plombier dans le coin	replace
+run	g10	stop pour le resto, commande des sushis sur uber eats	replace
+run	g7	t'occupe plus du bureau, lance une analyse antivirus	replace
+run	g2	t'en es où	side
+run	g3	c'est combien le moins cher	side
+run	g4	il reste combien de fichiers	side
+run	g6	c'est quoi le titre de cette chanson	side
+run	g8	quelle heure il est	side
+run	g9	ça prend combien de place vlc	side
+run	g10	c'est quoi le nom du resto que t'as trouvé	side
+run	g2	ouais	noise
+run	g4	merci	noise
+run	g5	euh	noise
+run	g7	chérie tu peux répondre au téléphone	noise
+run	g9	ah ouais pas mal	noise
+run	g2	pff	noise
+paused	g4	vas-y reprends	resume
+paused	g5	c'est bon tu peux continuer	resume
+paused	g7	on y retourne	resume
+paused	g8	non en fait on arrête là	stop
+paused	g6	et quand tu relances mets en aléatoire	steer
+question	g1	celle de la compta, sarah martin	answer
+question	g4	tous ceux en jpg	answer
+question	g10	la trattoria rue de la paix	answer
+question	g3	ah non laisse tomber	stop
+question	g8	attends je regarde	pause
+approval	g1	oui envoie	yes
+approval	g9	ouais autorise	yes
+approval	g4	non surtout pas	no
+approval	g8	refuse	no
+approval	g10	attends deux secondes je relis	pause
+run	g1	خلاص بلاش الإيميل ده	stop
+run	g3	أوقف البحث من فضلك	stop
+run	g6	سكّر سكّر ما بدي موسيقى	stop
+run	g8	sayeb el excel ma3adch nest7a9ou	stop
+run	g9	لا خلاص لا تثبت شي	stop
+run	g2	استنى شوية	pause
+run	g4	استنّى لحظة خليني أشوف	pause
+run	g5	أصبر شوية	pause
+run	g7	لحظة لحظة	pause
+run	g10	انتظر دقيقة لو سمحت	pause
+run	g1	قول لها إن الاجتماع اتأجل لبكرة	steer
+run	g2	زيد الحليب والخبز	steer
+run	g3	ابحث فقط عن الرحلات المباشرة	steer
+run	g5	kabbar el 3onwen chwaya zeda	steer
+run	g7	حط الصور بمجلد لحالها	steer
+run	g10	خله الساعة ثمان مو سبع	steer
+run	g4	بعدها افتح لي اليوتيوب	queue
+run	g6	ba3d ma tkammel tfi el pc	queue
+run	g8	لما تخلص ابعت رسالة لأحمد إني هتأخر	queue
+run	g9	شغّل الوضع الليلي	queue
+run	g5	ذكرني أتصل بأمي الساعة ستة	queue
+run	g3	بعد ما تخلص شوف لي الطقس بكرة	queue
+run	g2	سيبك من القائمة وافتح لي نتفليكس	replace
+run	g4	خلي الملفات وشغل لي أغاني فيروز	replace
+run	g6	ma3adch t7ell spotify, 7ell li el facebook	replace
+run	g7	اترك سطح المكتب وافحص الجهاز من الفيروسات	replace
+run	g10	لا خلاص المطعم، اطلب لي تاكسي للمطار	replace
+run	g1	كتبت الموضوع ولا لسه	side
+run	g3	قداش أرخص تذكرة؟	side
+run	g6	شو اسم هالأغنية	side
+run	g8	كم الساعة الآن	side
+run	g9	باقي كثير؟	side
+run	g5	chniya esm el fichier hedha	side
+run	g2	اه	noise
+run	g4	تمام	noise
+run	g7	يا ماما جاي دقيقة	noise
+run	g9	يعني	noise
+run	g10	شكرا	noise
+paused	g1	يلا كمل	resume
+paused	g4	kammel taw	resume
+paused	g7	تابع من حيث توقفت	resume
+paused	g9	خلاص انسى الموضوع	stop
+question	g1	سارة اللي في الحسابات	answer
+question	g4	المجلد اللي اسمه صور العيد	answer
+question	g10	el restaurant elli fil lac	answer
+question	g3	ولا حاجة سيبك منه	stop
+approval	g1	إيوه ابعت	yes
+approval	g9	نعم اسمح	yes
+approval	g8	لا متبعتش	no
+approval	g4	la2	no
+run	g1	déjalo, no mandes nada	stop
+run	g3	para para para	stop
+run	g5	olvídate del título, ya no hace falta	stop
+run	g7	bueno ya está, déjalo así	stop
+run	g9	cancela eso porfa	stop
+run	g2	espérate un segundito	pause
+run	g4	aguanta un momento	pause
+run	g6	un momento que estoy pensando	pause
+run	g8	ey quieto ahí	pause
+run	g10	dame un minuto antes de seguir	pause
+run	g1	ponle que llegaré diez minutos tarde	steer
+run	g2	añade tomates y queso	steer
+run	g3	que salga desde madrid	steer
+run	g4	usa guiones bajos en vez de espacios	steer
+run	g6	ponla en aleatorio	steer
+run	g8	el almuerzo del martes fue 23 euros no 32	steer
+run	g5	después abre whatsapp	queue
+run	g7	cuando termines pon música tranquila	queue
+run	g9	luego apaga la compu	queue
+run	g10	recuérdame comprar vino	queue
+run	g5	pon el modo oscuro	queue
+run	g3	cuando acabes mira el tiempo de mañana	queue
+run	g2	olvida la lista, abre netflix	replace
+run	g4	deja los archivos y búscame una receta de lasaña	replace
+run	g6	mejor quita la música y pon las noticias	replace
+run	g8	cambio de planes, escríbele a mi jefe que estoy enfermo	replace
+run	g10	nada de restaurante, pide unas pizzas a domicilio	replace
+run	g1	ya pusiste la hora de la reunión?	side
+run	g3	cuánto cuesta el más barato	side
+run	g5	qué hora es	side
+run	g7	cuánto te falta	side
+run	g9	qué versión es esa	side
+run	g2	oye cuántos ingredientes llevas	side
+run	g4	vale	noise
+run	g6	jajaja	noise
+run	g8	uff	noise
+run	g10	mamá ya voy	noise
+run	g9	gracias	noise
+paused	g2	venga sigue	resume
+paused	g5	ya puedes continuar	resume
+paused	g6	dale, sigue nomás	resume
+paused	g8	mejor lo dejamos aquí, cancela	stop
+question	g1	sarah lópez, la de recursos humanos	answer
+question	g7	una carpeta por cada tipo	answer
+question	g10	a las nueve	answer
+question	g4	espera que lo miro	pause
+approval	g1	sí	yes
+approval	g9	dale permite	yes
+approval	g8	no	no
+approval	g10	no, cancela todo, ya no vamos	stop
+run	g1	lass die mail sein	stop
+run	g3	stopp aufhören	stop
+run	g6	ach vergiss es mit der musik	stop
+run	g8	brich das ab	stop
+run	g9	nee lass mal, ich will doch nix installieren	stop
+run	g2	moment mal	pause
+run	g4	warte kurz	pause
+run	g5	äh halt mal kurz an	pause
+run	g7	mach mal ne kleine pause	pause
+run	g10	nicht so schnell lass mich erst nachdenken	pause
+run	g1	schreib dass ich das protokoll mitbringe	steer
+run	g2	und noch butter dazu	steer
+run	g3	nur flüge mit höchstens einem umstieg	steer
+run	g5	mach ihn auch kursiv	steer
+run	g7	benenn den ordner für die spiele einfach games	steer
+run	g10	am besten mit terrasse	steer
+run	g4	danach bitte den papierkorb leeren	queue
+run	g6	wenn du fertig bist schick anna das foto von gestern	queue
+run	g8	stell einen timer auf zehn minuten	queue
+run	g9	und dann noch nach windows updates suchen	queue
+run	g2	mach den nachtmodus an	queue
+run	g3	zeig mir später das wetter in hamburg	queue
+run	g2	vergiss die liste, mach mir youtube auf	replace
+run	g4	lass die dateien und such mir ne pizzeria die liefert	replace
+run	g5	lass word, ruf mir lieber die bahn-app auf	replace
+run	g7	planänderung, mach nen virenscan	replace
+run	g10	kein restaurant mehr, bestell uns was beim thai	replace
+run	g1	hast du den betreff schon	side
+run	g3	wie teuer ist der günstigste	side
+run	g6	wer singt das	side
+run	g8	wie spät ist es	side
+run	g9	dauert das noch lange	side
+run	g2	was steht schon drauf	side
+run	g4	jo	noise
+run	g7	danke	noise
+run	g8	hmm ja	noise
+run	g10	schatz ich telefonier grad	noise
+run	g5	krass	noise
+paused	g3	ok weiter	resume
+paused	g5	kannst weitermachen	resume
+paused	g7	so jetzt mach weiter wo du warst	resume
+paused	g9	lass es ganz, wir hören auf	stop
+question	g1	sarah meier aus dem vertrieb	answer
+question	g4	nur die im ordner rechnungen	answer
+question	g8	die vom februar	answer
+question	g6	ach egal vergiss es	stop
+approval	g1	ja schick ab	yes
+approval	g9	jo erlauben	yes
+approval	g4	nein	no
+approval	g8	warte ich schau mir das erst an	pause
+run	g1	lascia perdere l'email	stop
+run	g2	aspetta un attimo	pause
+run	g3	fermo un secondo che controllo una cosa	pause
+run	g4	metti la data davanti a ogni nome	steer
+run	g5	fallo anche più grande	steer
+run	g6	dopo spegni il computer	queue
+run	g7	alza la luminosità	queue
+run	g8	lascia stare excel, apri whatsapp	replace
+run	g9	niente vlc, mettimi un po' di musica jazz	replace
+run	g10	a che ora chiude il ristorante	side
+run	g5	quanto ti manca	side
+run	g2	ok grazie	noise
+paused	g3	vai pure continua	resume
+question	g10	per le otto e mezza	answer
+approval	g1	sì manda	yes
+approval	g9	no non permettere	no
+run	g1	deixa pra lá esse email	stop
+run	g2	pára, já chega	stop
+run	g3	peraí	pause
+run	g4	tira os espaços dos nomes	steer
+run	g5	põe também em itálico	steer
+run	g6	depois manda mensagem pra júlia	queue
+run	g7	liga o modo noturno	queue
+run	g8	esquece a planilha, abre o netflix	replace
+run	g9	esquece o vlc, vê os horários dos comboios para o porto	replace
+run	g10	tem lugar ao ar livre?	side
+run	g2	que horas são	side
+run	g6	nossa que música boa	noise
+paused	g4	bora, continua	resume
+question	g3	só ida, para dia 12	answer
+approval	g1	pode enviar	yes
+approval	g9	não, não autorizes	no
+run	g1	laat maar zitten die mail	stop
+run	g2	wacht even	pause
+run	g3	effe niks doen ik moet iets checken	pause
+run	g4	zet er de datum voor	steer
+run	g5	maak hem ook onderstreept	steer
+run	g6	daarna de pc op slot zetten	queue
+run	g7	zet de wekker op zeven uur	queue
+run	g8	laat excel, zoek een loodgieter in de buurt	replace
+run	g10	geen restaurant meer, bestel maar sushi via thuisbezorgd	replace
+run	g9	hoe lang duurt het nog	side
+run	g3	wat kost de goedkoopste	side
+run	g7	dank je	noise
+paused	g8	ga maar door	resume
+question	g1	sarah de vries van financiën	answer
+approval	g4	ja doe maar	yes
+approval	g10	nee niet bevestigen	no
+run	g1	daj spokój z tym mailem	stop
+run	g2	przestań, już nie trzeba	stop
+run	g3	czekaj chwilę	pause
+run	g4	dodaj na początku datę	steer
+run	g5	zrób też większą czcionkę	steer
+run	g6	potem wyłącz komputer	queue
+run	g7	włącz tryb ciemny	queue
+run	g8	zostaw tego excela, otwórz mi youtube	replace
+run	g9	olej vlc, opróżnij kosz	replace
+run	g10	o której zamykają	side
+run	g2	ile już masz na liście	side
+run	g6	o kurczę fajna piosenka	noise
+paused	g5	dobra, kontynuuj	resume
+question	g6	ta do biegania	answer
+approval	g9	tak, zezwól	yes
+approval	g1	nie wysyłaj	no
+run	g1	boşver maili	stop
+run	g3	bi saniye dur	pause
+run	g4	bekle bekle	pause
+run	g2	süt de ekle	steer
+run	g5	altını da çiz	steer
+run	g6	sonra bilgisayarı kapat	queue
+run	g7	bana yarın için alarm kur	queue
+run	g8	excel'i bırak, netflix'i aç	replace
+run	g10	restoranı unut, eve pizza söyle	replace
+run	g9	ne kadar kaldı	side
+run	g3	en ucuzu kaç para	side
+run	g7	anne geliyorum	noise
+paused	g2	tamam devam et	resume
+question	g4	sadece pdf olanlar	answer
+approval	g1	evet gönder	yes
+approval	g9	hayır izin verme	no
+run	g1	отмена, не надо письма	stop
+run	g2	всё хватит	stop
+run	g3	погоди секунду	pause
+run	g4	добавь дату в начало	steer
+run	g5	и шрифт побольше сделай	steer
+run	g6	потом выключи комп	queue
+run	g7	поставь будильник на семь	queue
+run	g8	брось эксель, открой ютуб	replace
+run	g10	забей на ресторан, закажи суши домой	replace
+run	g9	долго ещё	side
+run	g3	а сколько стоит самый дешёвый	side
+run	g6	ага	noise
+paused	g7	давай продолжай	resume
+question	g1	сара из бухгалтерии	answer
+approval	g8	да, отправляй	yes
+approval	g4	нет	no
+run	g1	облиш цей лист	stop
+run	g2	зачекай хвилинку	pause
+run	g3	стривай, дай подумати	pause
+run	g4	прибери пробіли з назв	steer
+run	g5	зроби його ще й підкресленим	steer
+run	g6	потім вимкни комп'ютер	queue
+run	g7	увімкни нічний режим	queue
+run	g8	кинь ексель, відкрий телеграм	replace
+run	g9	не треба vlc, відкрий мені youtube	replace
+run	g10	о котрій вони зачиняються	side
+run	g2	скільки вже пунктів	side
+run	g6	дякую	noise
+paused	g3	можеш продовжувати	resume
+question	g10	о восьмій вечора	answer
+approval	g9	так, дозволяю	yes
+approval	g1	ні, не надсилай	no
+run	g1	やっぱりメールはいいや	stop
+run	g2	もうやめて	stop
+run	g3	ちょっと待って	pause
+run	g4	名前の頭に日付をつけて	steer
+run	g5	あとサイズも大きくして	steer
+run	g6	終わったらパソコンをスリープにして	queue
+run	g7	明日7時にアラームかけて	queue
+run	g8	エクセルはいいから、YouTube開いて	replace
+run	g10	レストランはもういい、ピザ頼んで	replace
+run	g9	あとどれくらいかかる？	side
+run	g3	一番安いのいくら？	side
+run	g6	うん	noise
+paused	g8	続けていいよ	resume
+question	g7	種類ごとに分けて	answer
+approval	g1	はい、送って	yes
+approval	g9	いいえ、許可しない	no
+run	g1	이메일 그냥 됐어	stop
+run	g3	잠깐만	pause
+run	g4	잠시만 기다려 봐 확인 좀 하게	pause
+run	g2	우유도 추가해 줘	steer
+run	g5	기울임꼴도 해 줘	steer
+run	g6	끝나면 컴퓨터 꺼 줘	queue
+run	g7	다크 모드 켜 줘	queue
+run	g8	엑셀은 됐고 유튜브 틀어 줘	replace
+run	g9	vlc 설치 취소하고 바이러스 검사 돌려 줘	replace
+run	g10	거기 몇 시에 닫아?	side
+run	g2	지금 몇 개 적었어?	side
+run	g7	엄마 지금 가요	noise
+paused	g4	이제 계속해	resume
+question	g1	영업팀 사라	answer
+approval	g10	응 예약해	yes
+approval	g8	아니 제출하지 마	no
+run	g1	算了邮件不用写了	stop
+run	g2	停下來，不用了	stop
+run	g3	等一下	pause
+run	g4	在名字前面加上日期	steer
+run	g5	字也調大一點	steer
+run	g6	完了以后把电脑关了	queue
+run	g7	幫我開深色模式	queue
+run	g8	表格别弄了，打开微信	replace
+run	g10	餐廳不訂了，幫我叫外送披薩	replace
+run	g9	还要多久	side
+run	g3	最便宜的多少钱	side
+run	g6	嗯嗯	noise
+paused	g2	好了繼續吧	resume
+question	g10	晚上七点半	answer
+approval	g1	好，发吧	yes
+approval	g9	不要，拒絕	no

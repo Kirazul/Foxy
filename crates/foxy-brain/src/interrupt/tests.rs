@@ -170,12 +170,37 @@ fn what_the_model_decides_comes_with_the_words_to_act_on() {
 
 /// The third held-out set: 500 lines in 14 languages, written from the label definitions only and measured once,
 /// after the second round was frozen (rules alone 52.2%, rules and learned model 89.8%, with the model asked where
-/// they are unsure 95.6%; the model alone on every line 94.7%). Never tuned on: the floor only catches a regression.
+/// they are unsure 95.6%; the model alone on every line 94.7%). Its misses then led the third round (indirect stops
+/// and pauses), so it is a dev set now.
 #[test]
-fn the_third_heldout_set_is_reported() {
+fn the_third_heldout_set_stays_accurate() {
     let (ok, n, misses) = score(include_str!("../../data/interrupt_heldout3.tsv"));
     let acc = ok as f64 / n as f64;
-    println!("interjections (third held-out, never tuned on): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
+    println!("interjections (third held-out, dev since round three): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
     assert!(n >= 500);
-    assert!(acc >= 0.88, "held-out accuracy {:.1}%", 100.0 * acc);
+    assert!(acc >= 0.95, "accuracy {:.1}%", 100.0 * acc);
+}
+
+/// The fourth held-out set, written like the third and measured once after the third round (rules alone 49.8%, rules
+/// and learned model 88.6%, the model asked on everything but plain commands 96.4%). The floor only catches a
+/// regression of the local verdict, which is the fallback when the model can't answer in time.
+#[test]
+fn the_fourth_heldout_set_is_reported() {
+    let (ok, n, misses) = score(include_str!("../../data/interrupt_heldout4.tsv"));
+    let acc = ok as f64 / n as f64;
+    println!("interjections (fourth held-out): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
+    assert!(n >= 500);
+    assert!(acc >= 0.87, "held-out accuracy {:.1}%", 100.0 * acc);
+}
+
+/// The fifth held-out set, written like the others after the third round and measured once, with the policy chosen
+/// on the fourth (rules alone 53.8%, rules and learned model 91.4%, the model asked on everything but plain commands
+/// 97.8%, only where the local verdict is unsure 97.0%). The floor only catches a regression of the local verdict.
+#[test]
+fn the_fifth_heldout_set_is_reported() {
+    let (ok, n, misses) = score(include_str!("../../data/interrupt_heldout5.tsv"));
+    let acc = ok as f64 / n as f64;
+    println!("interjections (fifth held-out): {ok}/{n} = {:.1}%\n{}", 100.0 * acc, misses.join("\n"));
+    assert!(n >= 500);
+    assert!(acc >= 0.90, "held-out accuracy {:.1}%", 100.0 * acc);
 }

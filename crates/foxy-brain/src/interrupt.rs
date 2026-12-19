@@ -2,12 +2,12 @@
 //! it, line up another request, replace it, ask something on the side, answer an approval or a question, or
 //! nothing at all (a "mm-hmm", a cough taken for speech).
 //!
-//! Exact commands by rule ("stop", "attends", "ok go on"), in English, French, German, Spanish and Arabic, plus
-//! yes/no and the time in every language Foxy speaks. Everything else by the rules' cue words and a learned model
-//! ([`learned`], trained on ~5,500 lines in 16 languages) weighed together, locally in well under a millisecond.
-//! When they disagree, or the answer hinges on meaning (does "dim the screen" belong to this task?), the verdict
-//! is not [`Verdict::sure`] and the app asks the model once ([`ask_model`], ~1 s, while the task holds).
-//! Measured once on 500 held-out lines in 14 languages: 95.6% (the old rules alone: 52.2%).
+//! Exact commands by rule ("stop", "attends", "ok go on", "чекай", "算了"), plus yes/no and the time, in every
+//! language Foxy speaks: these act at once. Everything else is weighed locally by the rules' cue words and a learned
+//! model ([`learned`], trained on ~7,300 lines in 16 languages) in well under a millisecond, then sorted by the
+//! model while the task holds ([`ask_first`], [`ask_model`]: ~0.5 s); the local verdict is the fallback when it
+//! can't answer in time. Measured once each on two fresh 500-line held-out sets in 14 languages: 96.4% and 97.8%
+//! (local alone 88.6% and 91.4%, the old rules alone 49.8% and 53.8%).
 //!
 //! [`control`] keeps the state that follows from it: running, holding, paused, waiting for the user, the queue.
 
@@ -241,6 +241,18 @@ table!(stop_t, [
     "انس الأمر", "لا تكمل", "ستوب", "وقف", "الغي", "خلاص", "انسى الموضوع", "انس الموضوع", "cancel the whole thing", "on arrête", "arrête là",
     "on arrête là", "cancela todo", "doch nicht", "ach nee doch nicht", "stop that", "drop it",
     "kill", "kill the task", "don't bother", "dont bother", "no need", "hör ganz auf", "hör sofort auf", "brich ab", "brich alles ab",
+    "i changed my mind", "changed my mind", "i've changed my mind", "scrap that", "scrap it", "scrap the whole thing", "call it off",
+    "not anymore", "no longer needed", "not needed anymore", "hat sich erledigt", "ya no hace falta", "no hace falta", "olvídate",
+    "j'ai changé d'avis", "plus besoin", "c'est plus la peine", "ich hab's mir anders überlegt", "cambié de idea",
+    // Italian, Portuguese, Dutch, Polish, Turkish, Russian, Ukrainian, Japanese, Korean, Chinese.
+    "fermati", "basta così", "annulla", "lascia perdere", "lascia stare", "ho cambiato idea", "non serve più", "pare", "para com isso",
+    "chega", "deixa pra lá", "deixa para lá", "esquece", "esqueça", "cancela isso", "mudei de ideia", "não precisa mais", "hou op",
+    "stop ermee", "laat maar", "laat maar zitten", "annuleer", "vergeet het", "przestań", "anuluj", "zapomnij",
+    "nieważne", "rozmyśliłem się", "rozmyśliłam się", "już nie trzeba", "iptal", "iptal et", "vazgeç", "vazgeçtim", "boş ver", "bırak",
+    "gerek yok", "стоп", "хватит", "отмена", "отмени", "забудь", "не надо", "я передумал", "я передумала", "передумал", "перестань",
+    "уже не надо", "досить", "скасуй", "скасувати", "не треба", "передумав", "передумала", "вже не треба", "やめて", "止めて", "ストップ",
+    "キャンセル", "もういい", "もういいよ", "やっぱりいい", "やっぱりいいや", "中止", "中止して", "그만", "그만해", "멈춰", "취소", "취소해",
+    "됐어", "됐어요", "停", "停下", "停止", "别做了", "別做了", "算了", "取消", "不用了", "不要了",
 ]);
 table!(pause_t, [
     "wait", "wait a sec", "wait a second", "wait a minute", "wait a moment", "hold on", "hold on a sec", "hold on a second", "hang on",
@@ -252,6 +264,12 @@ table!(pause_t, [
     "moment mal", "kurz warten", "sekunde", "eine sekunde", "augenblick", "einen augenblick", "halt mal", "noch nicht", "espera", "espere",
     "un momento", "un segundo", "momento", "un momentito", "pausa", "aguanta", "todavía no", "aún no", "انتظر", "لحظة", "ثانية", "استنى",
     "مهلا", "ليس بعد", "دقيقة", "minute", "اصبر", "استنى شوي", "hang on a minute", "wait up", "moment s'il te plaît", "wart",
+    "brb", "be right back", "i'll be right back", "hang tight", "sit tight", "one moment please",
+    "aspetta", "aspetta un attimo", "un attimo", "un attimo solo", "espera aí", "peraí", "pera aí", "pera", "calma aí", "só um minuto",
+    "um momento", "um segundo", "wacht", "wacht even", "momentje", "even wachten", "chwila", "chwileczkę", "poczekaj", "czekaj", "zaczekaj",
+    "bekle", "bir saniye", "bir dakika", "dur bi", "bi dakika", "dur bir dakika", "подожди", "погоди", "секунду", "минутку", "постой",
+    "зачекай", "почекай", "хвилинку", "секундочку", "ちょっと待って", "待って", "まって", "ちょっとまって", "少々お待ちください", "잠깐",
+    "잠깐만", "잠시만", "기다려", "잠깐만요", "等一下", "等等", "稍等", "先等一下", "暂停", "暫停",
 ]);
 table!(resume_t, [
     "continue", "go on", "keep going", "carry on", "go ahead", "resume", "proceed", "go", "go go", "you can continue", "you can go on",
@@ -261,12 +279,16 @@ table!(resume_t, [
     "du kannst weitermachen", "du kannst weiter", "sigue", "seguir", "continúa", "continua", "adelante", "dale", "prosigue", "puedes seguir",
     "puedes continuar", "sigue adelante", "vamos", "كمل", "اكمل", "أكمل", "استمر", "تابع", "واصل", "يلا", "هيا", "تكمل", "تكملي", "keep going", "reprendre",
     "continuer", "weiter geht's", "weitermachen", "seguir", "continuar",
+    "vai avanti", "prosegui", "riprendi", "pode continuar", "segue", "continue aí", "ga door", "ga maar door", "doorgaan", "kontynuuj",
+    "dalej", "możesz kontynuować", "devam", "devam et", "продолжай", "давай дальше", "продовжуй", "далі", "続けて", "つづけて",
+    "続けてください", "계속해", "계속", "계속해 줘", "继续", "繼續", "继续吧", "繼續吧",
 ]);
 table!(noise_t, [
     "mm", "mmm", "mhm", "mm hmm", "mm hm", "uh huh", "hmm", "hm", "uh", "um", "ah", "oh", "eh", "ok", "okay", "yeah", "yes", "yep", "right", "alright",
     "cool", "nice", "great", "good", "thanks", "thank you", "sure", "i see", "got it", "euh", "hein", "ouais", "oui", "bon", "ah bon", "d'accord",
     "ok d'accord", "merci", "super", "génial", "parfait", "äh", "ähm", "ja", "gut", "danke", "toll", "aha", "genau", "vale", "bueno", "gracias",
     "sí", "si", "claro", "ya", "vale vale", "شكرا", "تمام", "طيب", "حسنا", "ممم", "اه", "ايوه",
+    "wow", "lol", "haha", "hahaha", "lmao", "omg", "oh wow", "nice one",
 ]);
 // Approval answers: every word one of these ("yeah go ahead", "oui vas-y", "sí, adelante").
 table!(yes_w, [
@@ -275,11 +297,13 @@ table!(yes_w, [
     "mach", "erlauben", "erlaubt", "genehmigt", "si", "sí", "claro", "vale", "dale", "adelante", "permite", "permitir", "hazlo", "نعم", "موافق",
     "حسنا", "اسمح", "تمام", "أكيد", "طيب", "ايوه", "go for it", "jo", "passt", "ايه", "اي", "اه", "yes please", "absolutely", "vas y",
     "sì", "va", "bene", "certo", "sim", "pode", "prima", "oké", "tak", "dobrze", "jasne", "evet", "tamam", "olur", "да", "давай", "конечно", "ладно", "так", "добре", "звісно", "はい", "いいよ", "うん", "どうぞ", "네", "예", "응", "좋아", "好", "好的", "可以", "行", "发吧", "發吧", "是的",
+    "aywa", "aiwa", "aywah", "na3am", "ih", "ey", "eyh", "ab3at", "eb3at",
 ]);
 table!(no_w, [
     "no", "nope", "nah", "deny", "denied", "don", "dont", "not", "never", "refuse", "decline", "block", "non", "pas", "jamais", "refuse",
     "nein", "nee", "nicht", "ablehnen", "verweigern", "nunca", "deniega", "rechaza", "لا", "ارفض", "رفض", "ممنوع",
     "não", "nao", "nee", "nie", "hayır", "hayir", "нет", "не", "ні", "いいえ", "だめ", "ダメ", "いや", "아니", "아니요", "아니오", "안돼", "不", "不要", "不行", "别", "別",
+    "la2", "laa", "le2",
 ]);
 // Starts that drop the task for another one; what follows is the new request.
 table!(replace_t, [
@@ -632,6 +656,20 @@ pub fn classify_with(text: &str, ctx: &Ctx, blend: Blend, model: Option<&learned
     Verdict::new(intent, request_text(intent, said), sure)
 }
 
+/// The words are one of the plain commands ("stop", "wait", "continue", "thanks", a yes or no on a card): the
+/// verdict needs no model, whatever it is.
+pub fn exact(text: &str, ctx: &Ctx) -> bool {
+    by_rules(text, ctx).1 == Rule::Exact
+}
+
+/// Whether the model sorts these words ([`ask_model`], while the task holds) before Foxy acts on them: everything
+/// but a plain command, when nothing waits for an answer. On fresh test sets the model beats the local verdict on
+/// such words, and this beats asking it only when the local verdict is unsure (fifth held-out set: 97.8% against
+/// 97.0%; local alone 91.4%). It answers in about half a second; the local verdict is the fallback.
+pub fn ask_first(text: &str, ctx: &Ctx) -> bool {
+    ctx.awaiting == Awaiting::Nothing && !exact(text, ctx)
+}
+
 /// `v` after the model sorted `said` as `intent` ([`ask_model`]): sure now, with the words to act on for it.
 pub fn decided(said: &str, v: Verdict, intent: Intent) -> Verdict {
     if intent.name() == v.intent.name() {
@@ -788,17 +826,20 @@ fn arabic_unjoined(ws: &[&str]) -> Option<Vec<String>> {
 pub fn ask_model(client: &Client, goal: &str, text: &str, limit: Duration) -> Option<Intent> {
     let prompt = "You sort what a user says or types to their desktop assistant while it is busy with a task on their PC. \
         It may be in any language, a voice transcript without punctuation, with filler words and typos. Reply with exactly one word:\n\
-        STOP - cancel the current task, with nothing else to do instead (\"no no stop, don't rename anything\", \"cancel that, forget the flights\")\n\
-        PAUSE - hold the task for now (\"wait\", \"give me a minute\", \"not yet\")\n\
-        RESUME - go on after a pause (\"ok go ahead\", \"pick up where you left off\")\n\
+        STOP - cancel the current task, with nothing else for the assistant to do instead, also said indirectly \
+        (\"no no stop, don't rename anything\", \"I changed my mind about Paris\", \"you know what, forget VLC\", \
+        \"never mind the restaurant, we're eating at home\" - a reason or something the user does themselves is not a new task)\n\
+        PAUSE - hold the task for now, also said indirectly (\"wait\", \"not yet\", \"brb gotta take this call\", \
+        \"hang tight, I'm asking my wife\", \"one sec, someone's at the door\")\n\
+        RESUME - go on after a pause (\"ok go ahead\", \"ok I'm back, you can finish the email\")\n\
         STEER - changes, corrects or adds to the current task (\"make it more formal\", \"only direct flights\", \"also add milk\", \
         \"use Chrome\", \"then send it\", \"wait for the page to load\")\n\
         QUEUE - a separate request for after the current task (\"then open Spotify\", \"when you're done check the weather\", \
         or a plain unrelated request such as \"turn on dark mode\")\n\
         REPLACE - drop the current task and do another named thing instead (\"forget that, open Spotify\", \
-        \"no leave the files, play some music\")\n\
+        \"no leave the files, play some music\", \"skip the restaurant, order a pizza\")\n\
         QUESTION - a question to answer without stopping (\"what time is it\", \"how long left\", \"is that flight direct?\")\n\
-        NOISE - not meant for the task (\"mm-hmm\", \"thanks\", \"ok\", talking to someone else in the room)";
+        NOISE - not meant for the task (\"mm-hmm\", \"thanks\", \"ok\", \"oh I love this song\", talking to someone else in the room)";
     let messages = [
         json!({ "role": "system", "content": prompt }),
         json!({ "role": "user", "content": format!("Current task: {goal}\nThe user just said: {text}") }),

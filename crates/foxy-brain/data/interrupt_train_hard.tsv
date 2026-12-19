@@ -1,0 +1,1808 @@
+stop	g1	actually don't email sarah, the meeting got cancelled anyway
+stop	g1	you know what leave sarah alone i'll tell her in person
+stop	g1	nah i'll write to her myself later
+stop	g1	scrap the email
+stop	g1	she already knows about the meeting so don't bother
+stop	g1	uh foxy i changed my mind about the email to sarah
+stop	g2	never mind the list my wife already did the shopping
+stop	g2	close notepad, i don't need the list anymore
+stop	g2	forget the groceries
+stop	g2	we're not going to the store today so drop it
+stop	g2	that's off, no shopping list
+stop	g2	don't bother writing anything foxy
+stop	g3	i changed my mind about paris
+stop	g3	we're not going anymore
+stop	g3	no flights, the trip's cancelled
+stop	g3	ugh just leave the flights, too expensive anyway
+stop	g3	you can drop the paris thing honestly
+stop	g3	enough searching, i'm not booking anything this year
+stop	g4	leave the downloads folder the way it is
+stop	g4	no no no don't touch my file names
+stop	g4	stop renaming stuff please
+stop	g4	hmm forget the renaming, they're fine as they are
+stop	g4	quit messing with downloads
+stop	g4	actually keep the original names
+stop	g5	never mind the bold
+stop	g5	the title's fine the way it is, leave it
+stop	g5	don't change the formatting at all
+stop	g5	you know what forget word
+stop	g5	nah keep it plain
+stop	g5	ok that's off, i'll fix the title later
+stop	g6	don't bother with the music
+stop	g6	no music right now thanks
+stop	g6	turn it off i need silence
+stop	g6	cancel the spotify thing
+stop	g6	i'm not in the mood for music anymore
+stop	g6	skip it, no playlist
+stop	g7	leave my desktop the way it is
+stop	g7	don't move my icons i know where everything is
+stop	g7	ok enough, don't make any folders
+stop	g7	scrap the whole thing, put nothing in folders
+stop	g7	i liked it messy honestly, stop
+stop	g7	never mind the cleanup
+stop	g8	forget the expense report, accounting's closed till monday
+stop	g8	nah i'll do the expenses myself later
+stop	g8	don't fill in anything foxy
+stop	g8	abort, those numbers are wrong anyway
+stop	g8	ok scrap the excel thing
+stop	g8	that report isn't due anymore so drop it
+stop	g9	stop installing that please
+stop	g9	you know what forget vlc
+stop	g9	i don't want vlc on this pc
+stop	g9	cancel the install, i already have a player
+stop	g9	no no don't install anything
+stop	g9	kill the vlc download
+stop	g10	never mind the restaurant we're eating at home
+stop	g10	no reservation, we're staying in
+stop	g10	forget dinner tonight, she cancelled
+stop	g10	don't book anything
+stop	g10	scrap the whole thing
+stop	g10	call it off, not hungry
+pause	g1	brb gotta take this call
+pause	g1	hang on let me check the meeting time first
+pause	g1	one sec, don't type yet
+pause	g1	wait wait let me reread what she sent me
+pause	g1	hold that, my boss is calling
+pause	g2	one sec someone's at the door
+pause	g2	hang tight i'm asking my wife what we need
+pause	g2	let me look in the fridge first
+pause	g2	hmm hold on
+pause	g2	gimme a sec
+pause	g3	give me a moment to check my calendar
+pause	g3	hold it right there
+pause	g3	uh wait i need to ask my sister which dates
+pause	g3	freeze for a sec
+pause	g3	pause pause
+pause	g4	not yet, i'm still copying a file in there
+pause	g4	hold on i need to grab something from downloads first
+pause	g4	um can you wait a minute
+pause	g4	sec, phone's ringing
+pause	g5	hang on, i'm still editing that paragraph
+pause	g5	give me two minutes
+pause	g5	hold up
+pause	g5	wait a moment i'm on the phone
+pause	g5	let me save it first, hold on
+pause	g6	shh hold on someone's talking
+pause	g6	one moment, the baby's sleeping
+pause	g6	can you pause for a bit
+pause	g6	wait till i put my headphones on
+pause	g6	hang on a minute
+pause	g7	wait i need to save something off the desktop first
+pause	g7	hold on, don't touch anything for a sec
+pause	g7	brb
+pause	g7	just a minute i'm screensharing
+pause	g7	ok hold on hold on
+pause	g8	give me a moment to find the receipt
+pause	g8	wait a sec, let me find the taxi amount
+pause	g8	hold on my manager just walked in
+pause	g8	pause for now please
+pause	g9	hold on, let me close my game first
+pause	g9	um wait let me ask IT if it's allowed
+pause	g9	one minute please
+pause	g9	not now, i'm in a meeting, hang on
+pause	g9	stand by a sec
+pause	g10	hang tight i'm asking my wife
+pause	g10	hold on let me check what time we're free
+pause	g10	wait, she's texting me back
+pause	g10	gimme a minute foxy
+pause	g10	hold that thought
+replace	g1	actually don't email her, just text sarah on whatsapp
+replace	g1	forget the email, put the meeting in my calendar
+replace	g1	skip the email and call her on teams
+replace	g1	drop that, open the zoom link from the invite
+replace	g2	forget notepad just order the groceries on amazon fresh
+replace	g2	no list, set a reminder to buy milk
+replace	g2	never mind that, open my recipes folder
+replace	g3	skip paris, look up trains to london
+replace	g3	forget flights, check hotels in lyon
+replace	g3	actually close the flights and open my bank app
+replace	g3	nah leave that, find me a cheap car rental for the weekend
+replace	g4	actually don't rename them, just zip the whole folder
+replace	g4	leave the names, delete the old installers
+replace	g4	forget renaming, sort them by date
+replace	g4	no stop that and empty the recycle bin
+replace	g5	forget the bold, export the doc as a pdf
+replace	g5	never mind the title, check the spelling
+replace	g5	leave word alone, open powerpoint
+replace	g5	scratch that, print the document
+replace	g6	forget spotify put on youtube
+replace	g6	no music, put on the news
+replace	g6	skip the playlist and play a podcast
+replace	g6	change of plans, open netflix
+replace	g7	leave the icons, change my wallpaper
+replace	g7	forget the desktop, clean up my documents folder
+replace	g7	actually just hide all the desktop icons
+replace	g7	nah, run a disk cleanup
+replace	g8	forget excel, email the receipts to finance
+replace	g8	don't fill it in, just print the blank form
+replace	g8	scrap the report and open my timesheet
+replace	g9	forget vlc, get me spotify
+replace	g9	nah skip vlc, update chrome
+replace	g9	cancel the install and open the movie in windows media player
+replace	g10	skip the restaurant, order a pizza on uber eats
+replace	g10	forget the table, find a movie for tonight
+replace	g10	never mind the booking, order chinese delivery
+noise	g6	oh i love this song
+noise	g4	wow that was fast
+noise	g2	lol
+noise	g5	haha nice
+noise	g1	mm
+noise	g3	jeez those prices
+noise	g7	yes mom i'm coming
+noise	g8	i'm on the phone, call you back
+noise	g9	uh huh
+noise	g10	ooh fancy
+noise	g1	babe have you seen my charger
+noise	g2	nice nice
+noise	g3	hmm
+noise	g4	damn
+noise	g5	oh wow
+noise	g6	this one's a banger
+noise	g7	whoa
+noise	g8	ugh mondays
+noise	g9	kids keep it down in there
+noise	g10	thank you
+noise	g3	yikes
+noise	g6	haha
+noise	g7	look at that
+noise	g8	cool cool
+resume	g1	ok i'm back you can finish the email
+resume	g1	done with the call, go on
+resume	g2	alright she told me, keep writing
+resume	g2	back, carry on
+resume	g3	ok dates are fine, continue searching
+resume	g3	you can go again
+resume	g4	file's copied, go ahead
+resume	g4	ok resume
+resume	g5	finished editing, your turn
+resume	g5	alright proceed
+resume	g6	baby's up, you can play it now
+resume	g6	headphones on, go
+resume	g7	saved it, keep going
+resume	g7	ok where were we, go on
+resume	g8	found it, carry on with the report
+resume	g8	he left, back to it
+resume	g9	game's closed, continue the install
+resume	g9	IT says fine, go ahead
+resume	g10	she said yes, keep going with the booking
+resume	g10	ok sorry about that, continue
+resume	g1	all good now, pick up where you stopped
+resume	g3	unpause
+resume	g6	you can start again
+resume	g8	alright let's keep going
+steer	g3	stop at the second page and take the cheapest
+steer	g3	wait for the page to load
+steer	g5	don't use bold, use italics
+steer	g1	don't mention the budget in the email
+steer	g1	wait until the end to add my signature
+steer	g2	stop after ten items
+steer	g2	don't put eggs, we have some
+steer	g4	stop at the pdfs, leave the images
+steer	g4	wait, number them starting from one
+steer	g5	don't touch the subtitle just the title
+steer	g6	stop shuffling, play them in order
+steer	g6	wait for the ad to finish then skip
+steer	g7	don't put the recycle bin in a folder
+steer	g7	stop grouping by color, group by type
+steer	g8	don't round the amounts
+steer	g8	wait, the hotel was 140 not 120
+steer	g9	don't let it install the toolbar thing
+steer	g9	wait for the download to finish before clicking next
+steer	g10	stop looking downtown, somewhere near us
+steer	g10	don't pick anything before 8
+steer	g1	no cc to my boss
+steer	g3	stop checking ryanair they're always late
+steer	g5	wait, the title's on page two
+steer	g8	don't forget the parking ticket
+queue	g1	remind me at 5 to call mom
+queue	g1	set an alarm for 7 tomorrow
+queue	g2	turn on dark mode
+queue	g2	open the weather app
+queue	g3	play some lofi
+queue	g3	text my sister the dates later
+queue	g4	empty the recycle bin
+queue	g4	lower the volume a bit
+queue	g5	open my email
+queue	g5	dim the screen
+queue	g6	check if my package shipped
+queue	g6	open discord
+queue	g7	take a screenshot of the desktop when it's tidy
+queue	g7	restart the pc tonight
+queue	g8	book a dentist appointment for next week
+queue	g8	open chrome
+queue	g9	check for windows updates
+queue	g9	mute notifications
+queue	g10	order flowers for her
+queue	g10	find a taxi number
+queue	g1	put on some jazz
+queue	g4	change my wallpaper to something blue
+queue	g6	turn on night light
+queue	g9	clear my browser history
+stop	g1	laisse tomber le mail à sarah, la réunion est annulée
+stop	g1	en fait non, j'lui dirai moi-même
+stop	g1	c'est bon pas besoin d'écrire à sarah
+stop	g1	oublie le courriel, c'est réglé
+stop	g1	non non arrête, n'envoie rien
+stop	g2	laisse la liste, on a déjà fait les courses
+stop	g2	bon ben oublie les courses
+stop	g2	pas la peine de faire la liste finalement
+stop	g2	c'est mort, on sort pas aujourd'hui
+stop	g3	j'ai changé d'avis pour paris
+stop	g3	on part plus en fait
+stop	g3	laisse tomber les vols, c'est trop cher de toute façon
+stop	g3	annule tout, le voyage tombe à l'eau
+stop	g3	khalas, on va pas à paris
+stop	g4	laisse mes fichiers comme ils sont
+stop	g4	touche pas aux noms s'il te plaît
+stop	g4	arrête de renommer, c'est bon
+stop	g4	finalement garde les noms d'origine
+stop	g4	euh non, pas besoin de renommer quoi que ce soit
+stop	g5	laisse le titre tel quel
+stop	g5	oublie le gras
+stop	g5	nan c'est bon, je m'en occupe plus tard
+stop	g5	pas la peine de toucher à word
+stop	g6	pas de musique finalement
+stop	g6	laisse tomber spotify, j'ai pas envie
+stop	g6	coupe tout, j'ai besoin de silence
+stop	g6	c'est bon, pas de playlist
+stop	g6	oublie ça, chu pu d'humeur
+stop	g7	laisse mon bureau comme il est
+stop	g7	touche pas à mes icônes
+stop	g7	tsé quoi, laisse faire le ménage
+stop	g7	non arrête, pas de dossiers
+stop	g8	laisse tomber la note de frais
+stop	g8	je ferai le fichier excel moi-même ce soir
+stop	g8	c'est bon, la compta l'a déjà fait
+stop	g8	arrête, les montants sont faux de toute façon
+stop	g9	arrête d'installer ça stp
+stop	g9	tu sais quoi, oublie vlc
+stop	g9	j'en veux pas de vlc finalement
+stop	g9	laisse faire l'installation
+stop	g9	safi, n'installe rien
+stop	g10	laisse tomber le resto, on mange à la maison
+stop	g10	pas de réservation finalement
+stop	g10	elle a annulé, oublie le dîner
+stop	g10	khlas, on sort pas ce soir
+pause	g1	attends deux secondes on sonne
+pause	g1	minute, je prends un appel
+pause	g1	attends, laisse-moi relire son message
+pause	g1	bouge pas, mon chef m'appelle
+pause	g2	attends je demande à ma femme ce qu'il manque
+pause	g2	une seconde, je regarde dans le frigo
+pause	g2	deux minutes stp
+pause	g2	attends attends
+pause	g3	attends que je vérifie mes congés
+pause	g3	pause s'il te plaît
+pause	g3	une petite minute
+pause	g3	attends deux s je demande à ma sœur
+pause	g4	pas tout de suite, je copie un truc
+pause	g4	attends un peu foxy
+pause	g4	euh, attends une sec
+pause	g4	stop deux secondes, je cherche un fichier
+pause	g5	attends je finis ma phrase
+pause	g5	laisse-moi enregistrer d'abord, attends
+pause	g5	une minute, on m'appelle
+pause	g6	attends, le bébé dort
+pause	g6	minute là
+pause	g6	attends que je mette mon casque
+pause	g6	mets ça sur pause deux secondes
+pause	g7	attends, faut que je sauvegarde un truc sur le bureau
+pause	g7	2 sec
+pause	g7	attends un instant
+pause	g7	reste là, je reviens
+pause	g8	laisse-moi trouver le reçu
+pause	g8	attends, je cherche le ticket de taxi
+pause	g8	mon boss arrive, attends
+pause	g9	attends que je ferme mon jeu
+pause	g9	pas maintenant, je suis en réunion
+pause	g9	attendez un moment svp
+pause	g10	attends je demande à ma copine
+pause	g10	une seconde, elle me répond
+pause	g10	attends chwiya
+replace	g1	laisse le mail, envoie-lui un texto
+replace	g1	oublie sarah, ouvre mon agenda
+replace	g1	non, appelle-la sur teams plutôt
+replace	g2	laisse notepad, commande les courses sur carrefour
+replace	g2	pas de liste, mets-moi un rappel pour le lait
+replace	g2	oublie ça et ouvre mes recettes
+replace	g3	laisse paris, regarde les trains pour lyon
+replace	g3	oublie les vols, cherche un hôtel à marseille
+replace	g3	bon, ferme ça et ouvre ma banque
+replace	g4	renomme pas, zippe tout le dossier
+replace	g4	laisse les noms, supprime les vieux installeurs
+replace	g4	oublie, trie-les par date
+replace	g5	oublie le gras, exporte en pdf
+replace	g5	laisse le titre, vérifie l'orthographe
+replace	g5	ferme word et ouvre powerpoint
+replace	g6	laisse spotify, mets youtube
+replace	g6	pas de musique, mets les infos
+replace	g6	change de plan, mets un podcast
+replace	g7	laisse les icônes, change mon fond d'écran
+replace	g7	oublie le bureau, range mes documents
+replace	g7	cache juste toutes les icônes
+replace	g8	oublie excel, envoie les reçus à la compta par mail
+replace	g8	imprime juste le formulaire vide
+replace	g9	oublie vlc, installe-moi spotify
+replace	g9	pas vlc, fais plutôt les mises à jour windows
+replace	g10	laisse le resto, commande une pizza sur uber eats
+replace	g10	oublie la réservation, trouve un film pour ce soir
+noise	g6	oh j'adore cette chanson
+noise	g4	wow c'était rapide
+noise	g2	mdr
+noise	g5	haha pas mal
+noise	g7	oui maman j'arrive
+noise	g8	je suis au téléphone, je te rappelle
+noise	g1	mmh ouais
+noise	g3	ah ouais quand même
+noise	g9	euh
+noise	g10	miam
+noise	g6	c'est ma toune ça
+noise	g3	oh là là les prix
+noise	g7	ouf
+noise	g8	pff
+noise	g2	ok
+noise	g5	merci
+noise	g9	chéri t'as vu mes clés
+noise	g10	wallah c'est stylé
+resume	g1	c'est bon je suis là, continue
+resume	g1	fini l'appel, vas-y
+resume	g2	elle m'a dit, tu peux continuer
+resume	g3	ok les dates c'est bon, reprends
+resume	g3	vas-y, continue la recherche
+resume	g4	c'est copié, tu peux y aller
+resume	g4	reprends où t'en étais
+resume	g5	j'ai fini, à toi
+resume	g6	le bébé est réveillé, envoie la musique
+resume	g6	casque mis, go
+resume	g7	sauvegardé, continue
+resume	g7	c'est bon tu peux reprendre
+resume	g8	trouvé, continue la note de frais
+resume	g8	il est parti, on reprend
+resume	g9	jeu fermé, continue l'installation
+resume	g9	envoye, continue
+resume	g10	elle est d'accord, continue la réservation
+resume	g10	yalla, vas-y continue
+steer	g3	arrête-toi à la deuxième page et prends le moins cher
+steer	g3	attends que la page charge
+steer	g5	pas de gras, mets en italique
+steer	g1	parle pas du budget dans le mail
+steer	g1	attends la fin pour mettre ma signature
+steer	g2	arrête-toi à dix articles
+steer	g2	mets pas d'œufs, on en a
+steer	g4	numérote-les à partir de un
+steer	g4	touche pas aux photos, juste les pdf
+steer	g5	ne touche pas au sous-titre
+steer	g6	arrête l'aléatoire, joue-les dans l'ordre
+steer	g7	mets pas la corbeille dans un dossier
+steer	g7	range par type, pas par couleur
+steer	g8	arrondis pas les montants
+steer	g8	attends, l'hôtel c'était 140 pas 120
+steer	g9	décoche la barre d'outils
+steer	g10	pas avant 20h
+steer	g10	arrête de chercher au centre, plutôt près de chez nous
+queue	g1	rappelle-moi d'appeler maman à 17h
+queue	g1	mets un réveil pour demain 7h
+queue	g2	active le mode sombre
+queue	g2	ouvre la météo
+queue	g3	mets du lofi
+queue	g4	vide la corbeille
+queue	g4	baisse un peu le son
+queue	g5	ouvre ma boîte mail
+queue	g5	baisse la luminosité
+queue	g6	regarde si mon colis est parti
+queue	g6	ouvre discord
+queue	g7	redémarre le pc ce soir
+queue	g7	active l'éclairage nocturne
+queue	g8	prends-moi un rendez-vous chez le dentiste
+queue	g9	vérifie les mises à jour windows
+queue	g9	coupe les notifications
+queue	g10	commande des fleurs pour elle
+queue	g10	trouve-moi un numéro de taxi
+stop	g1	خلاص مش لازم الإيميل لسارة
+stop	g1	سيبك من الإيميل، الاجتماع اتلغى
+stop	g1	لا لا وقف، ما تبعتش حاجة
+stop	g1	ma tab3ath chay l sarah, 5alli
+stop	g1	لا داعي لمراسلة سارة، سأخبرها بنفسي
+stop	g2	خلّي الليستة، مرتي شرات كل شي
+stop	g2	انسى المشتريات
+stop	g2	ما بدّي ليستة خلص
+stop	g2	ma tekteb chay, 7bes
+stop	g3	بطّلت، مش مسافر باريس
+stop	g3	غيرت رأيي بخصوص باريس
+stop	g3	سيبك منها، الرحلة اتلغت
+stop	g3	خلاص ما راح نسافر
+stop	g3	la2 5alas, ma3adch nemchi l paris
+stop	g4	خلّي الفيشيات كيف ما هوما
+stop	g4	ما تبدّلش الأسامي
+stop	g4	ma tbadel chay, 7bes
+stop	g4	اترك الملفات بأسمائها الأصلية
+stop	g4	لا تغيّر ولا اسم، خلاص
+stop	g5	سيب العنوان زي ما هو
+stop	g5	انسَ موضوع الخط العريض
+stop	g5	خلّيه عادي ما فيه داعي
+stop	g5	barra 5alli el titre kima howa
+stop	g6	مش عايز مزيكا دلوقتي
+stop	g6	ما بدي اغاني هلأ
+stop	g6	طفّي سبوتيفاي خلاص
+stop	g6	la2 ma n7ebech mouzika taw
+stop	g6	لا داعي لتشغيل الموسيقى
+stop	g7	خلّي سطح المكتب كيف هو
+stop	g7	ما تحركش الأيقونات بتاعتي
+stop	g7	لا تسوي مجلدات، خلها مثل ما هي
+stop	g7	7bes 7bes, 5alli el bureau
+stop	g8	انسى تقرير المصاريف
+stop	g8	هعمله بنفسي بعدين، سيبه
+stop	g8	خلاص مش لازم الإكسل
+stop	g8	ما تعبّي شي، الأرقام غلط أصلاً
+stop	g9	وقّف التثبيت من فضلك
+stop	g9	بطّل تنزّل في vlc
+stop	g9	ما نحبش vlc، ما تنصبوش
+stop	g9	la2 ma t7ottech vlc
+stop	g9	ألغِ تثبيت البرنامج
+stop	g10	انسى المطعم، هناكل في البيت
+stop	g10	ما في داعي للحجز، رح ناكل بالبيت
+stop	g10	لا تحجز شي، ألغت الموعد
+stop	g10	5alas, la reservation la walou
+pause	g1	استنى شوي حد بيدق الباب
+pause	g1	ثانية واحدة، مديري بيتصل
+pause	g1	استنّى خليني نقرا الميساج متاعها
+pause	g1	stanna chwaya
+pause	g2	اصبر شوي، بسأل مرتي شو ناقص
+pause	g2	لحظة، بشوف التلاجة
+pause	g2	استنّى استنّى
+pause	g2	astanna chwaya, nsa2el mrati
+pause	g3	ثواني أشوف إجازتي
+pause	g3	استنى لحظة أسأل أختي على المواعيد
+pause	g3	وقّف شوي
+pause	g3	انتظر قليلاً من فضلك
+pause	g4	مش دلوقتي، بنسخ ملف
+pause	g4	لحظة، لا تلمس شي
+pause	g4	استنى دقيقة
+pause	g4	wa9ef chwaya
+pause	g5	استنّى نكمّل الجملة
+pause	g5	اصبر خليني احفظ الملف
+pause	g5	دقيقة، تليفون
+pause	g6	شوي شوي، البيبي نايم
+pause	g6	استنى لين ألبس السماعة
+pause	g6	esber chwaya
+pause	g6	لحظة، أحد يتكلم
+pause	g7	استنى، لازم أحفظ حاجة من على الديسكتوب
+pause	g7	اصبر دقيقة
+pause	g7	لحظة لحظة
+pause	g7	ستنا شوي برجعلك
+pause	g8	خليني ألاقي الفاتورة
+pause	g8	استنى، بدور على وصل التاكسي
+pause	g8	المدير جاي، استنى
+pause	g9	استنى أقفل اللعبة
+pause	g9	لحظة، أسأل الـIT
+pause	g9	stana d9i9a
+pause	g10	استنى أسأل مرتي
+pause	g10	ثانية، هي بترد عليّ
+pause	g10	تمهّل قليلًا
+replace	g1	سيبك من الإيميل، ابعتلها واتساب
+replace	g1	خلّي الميل، افتحلي الكالندر
+replace	g1	ما تكتبش، كلّمها على تيمز
+replace	g2	انسى النوتباد، اطلب الأغراض من كارفور
+replace	g2	بلا ليستة، حطلي تذكير نشري الحليب
+replace	g3	سيبك من باريس، دورلي على قطر لاسكندرية
+replace	g3	خلّي الطيارات، شوفلي أوتيل في تونس
+replace	g3	5alli el vols, 7elli el compte bancaire
+replace	g4	ما تبدلش الأسامي، اعمل zip للدوسي الكل
+replace	g4	خلي الأسماء، امسح البرامج القديمة
+replace	g4	انسى التسمية، رتبهم حسب التاريخ
+replace	g5	سيبك من البولد، صدّر الملف PDF
+replace	g5	خلي العنوان، دقق الإملاء
+replace	g5	سكّر الوورد وافتح باوربوينت
+replace	g6	انسى سبوتيفاي، حط يوتيوب
+replace	g6	بلاش أغاني، حط الأخبار
+replace	g6	5alli spotify, 7ot podcast
+replace	g7	خلي الأيقونات، غير الخلفية
+replace	g7	انسى سطح المكتب، رتب مجلد المستندات
+replace	g7	بس اخفي كل الأيقونات
+replace	g8	انسى الإكسل، ابعت الفواتير للمحاسبة
+replace	g8	ما تعبيش، اطبع الفورم فاضي
+replace	g9	خلي vlc، نزّل سبوتيفاي
+replace	g9	لا تثبت شي، سوّ تحديث للويندوز
+replace	g10	سيبك من المطعم، اطلب بيتزا من طلبات
+replace	g10	بلاش حجز، دورلي على فيلم الليلة
+replace	g10	5alli el resto, commandili pizza
+noise	g6	يا سلام على الأغنية دي
+noise	g4	واو بسرعة
+noise	g2	ههههه
+noise	g5	حلو
+noise	g7	جاي يا ماما
+noise	g8	أنا على التليفون، هكلمك بعدين
+noise	g1	امم
+noise	g3	يا ساتر على الأسعار
+noise	g9	اه
+noise	g10	الله الله
+noise	g6	3ajbetni barcha el oghnia hedhi
+noise	g3	wow ghali
+noise	g7	ما شاء الله
+noise	g8	يا ربي
+noise	g2	تمام
+noise	g5	شكرا
+noise	g9	يا أحمد روح نام
+noise	g10	ya3tik sa77a
+resume	g1	خلاص رجعت، كمّل الإيميل
+resume	g1	خلصت المكالمة، كمل
+resume	g2	قالتلي، كمّل الكتابة
+resume	g3	التواريخ تمام، كمّل دور
+resume	g3	yalla kammel
+resume	g4	نسخته، تقدر تكمل
+resume	g4	ارجع لشغلك
+resume	g5	خلصت، دورك
+resume	g6	البيبي صحي، شغّل
+resume	g6	هيا عاود شغّل
+resume	g7	حفظته، كمّل
+resume	g7	واصل من وين وقفت
+resume	g8	لقيتها، كمل التقرير
+resume	g8	راح المدير، يلا نكمل
+resume	g9	سكّرت اللعبة، كمّل التنصيب
+resume	g9	استمر من فضلك
+resume	g10	وافقت، كمل الحجز
+resume	g10	ok raja3t, kammel
+steer	g3	وقّف عند الصفحة التانية وخد الأرخص
+steer	g3	استنى الصفحة تحمّل
+steer	g5	بلاش بولد، خليه مائل
+steer	g1	ما تذكرش الميزانية في الإيميل
+steer	g1	استنى للآخر وحط الإمضاء
+steer	g2	وقف عند عشرة حاجات
+steer	g2	ما تحطش بيض، عندنا
+steer	g4	رقّمهم من واحد
+steer	g4	ما تقربش للصور، بس الـpdf
+steer	g5	ما تلمس العنوان الفرعي
+steer	g6	وقف الشافل، شغّلهم بالترتيب
+steer	g7	لا تحط سلة المحذوفات في مجلد
+steer	g7	رتب حسب النوع مش اللون
+steer	g8	ما تقرّبش الأرقام
+steer	g8	استنى، الأوتيل كان 140 مش 120
+steer	g9	شيل علامة شريط الأدوات
+steer	g10	مش قبل الساعة ثمانية
+steer	g10	بطّل تدور في وسط البلد، شوف قريب مننا
+queue	g1	فكّرني أكلم أمي الساعة خمسة
+queue	g1	حطلي منبه بكرة سبعة
+queue	g2	شغّل الوضع الداكن
+queue	g2	افتح الطقس
+queue	g3	شغلي شوية lofi
+queue	g4	فضّي سلة المحذوفات
+queue	g4	وطّي الصوت شوي
+queue	g5	افتحلي الإيميل
+queue	g5	قلّل الإضاءة
+queue	g6	شوف الطرد بتاعي اتشحن
+queue	g6	افتح ديسكورد
+queue	g7	ريستارت للبيسي بالليل
+queue	g7	فعّل الإضاءة الليلية
+queue	g8	احجزلي موعد عند دكتور الأسنان
+queue	g9	دور على تحديثات الويندوز
+queue	g9	sakker el notifications
+queue	g10	اطلب لها ورد
+queue	g10	jibli numero taxi
+stop	g3	hat sich erledigt mit Paris
+stop	g9	lass mal, brauch ich nicht mehr
+stop	g1	äh Foxy die Mail an Sarah kannst du vergessen, das Meeting fällt eh aus
+stop	g10	wir essen doch zu hause, also kein restaurant
+stop	g9	hör bitte auf das zu installieren
+stop	g6	musik brauch ich grad doch nicht, danke
+stop	g4	nee lass die dateien so wie sie sind
+stop	g7	ach weißt du was, der desktop bleibt so
+stop	g8	die spesenabrechnung mach ich morgen selber, kannst aufhören
+stop	g5	passt schon, das mit dem fett ist nicht mehr nötig
+stop	g2	ne die einkaufsliste hat meine frau schon geschrieben
+stop	g3	hab den flug schon über die firma gebucht, kannst du lassen
+stop	g9	brich die installation ab bitte
+stop	g10	vergiss das mit dem italiener
+stop	g1	ach nee, ich ruf sarah einfach an
+stop	g6	Foxy hör auf, das reicht jetzt
+stop	g4	halt halt halt nichts umbenennen
+stop	g7	lass gut sein mit den icons
+stop	g8	das excel zeug hat sich erledigt
+stop	g2	schon gut, brauch keinen zettel mehr
+stop	g3	paris ist abgesagt, kannst alles zumachen
+stop	g9	ich hab VLC schon auf dem laptop, also nicht nötig
+stop	g5	äh nein lass das word dokument einfach in ruhe
+stop	g10	der tisch ist nicht mehr nötig, sie hat abgesagt
+stop	g1	ok vergiss es, die mail schick ich später selber
+stop	g7	nein nein nicht aufräumen, ich find sonst nix mehr
+stop	g6	mach aus, ich hab kopfschmerzen
+stop	g4	abbrechen, ich hab's mir anders überlegt
+stop	g8	nee du, lass mal, das macht die buchhaltung
+stop	g3	ach komm, ist eh alles zu teuer, lassen wir das
+pause	g1	Moment, das Telefon klingelt
+pause	g3	warte mal kurz, ich muss erst meinen kalender checken
+pause	g9	sekunde, es klingelt an der tür
+pause	g6	äh warte, mein chef ruft an
+pause	g2	halt mal kurz, ich frag schnell was noch im kühlschrank ist
+pause	g4	moment mal, ich will erst schauen welche dateien das sind
+pause	g5	warte, ich muss kurz was nachlesen
+pause	g7	mach mal eben pause, bin gleich wieder da
+pause	g8	Foxy einen moment bitte, ich such noch die quittungen raus
+pause	g10	warte, ich frag schnell meine freundin ob sie heute kann
+pause	g1	nicht so schnell, lass mich nachdenken
+pause	g3	stopp mal kurz, ich ruf meine schwester an wegen der daten
+pause	g9	gib mir ne minute
+pause	g6	kurz warten, der paketbote ist da
+pause	g4	noch nicht, ich muss erst ein backup machen
+pause	g7	ähm halt kurz, ich muss aufs klo
+pause	g2	moment moment, das baby schreit
+pause	g8	warte mal, irgendwas stimmt mit den beträgen nicht, ich guck kurz
+pause	g5	einen augenblick bitte, ich telefonier grad
+pause	g10	sekunde, ich muss erst schauen ob ich heute abend überhaupt frei bin
+pause	g1	warte kurz, sarah schreibt mir gerade
+pause	g3	halt mal an, ich hol nur schnell meine kreditkarte
+pause	g9	lass mich erst kurz was speichern, warte
+pause	g6	warte eben, die kinder schlafen gerade ein
+replace	g5	lass den Titel, druck das Dokument aus
+replace	g6	vergiss spotify, mach lieber radio an
+replace	g3	ach lass die flüge, such mir zugtickets nach paris
+replace	g10	kein restaurant, bestell uns ne pizza
+replace	g1	nee keine mail, zeig mir lieber den wetterbericht
+replace	g9	lass VLC, installier mir den Firefox
+replace	g4	hör auf mit dem umbenennen, lösch einfach die alten zip dateien
+replace	g7	lass die icons, mach mir nen screenshot vom desktop
+replace	g2	planänderung, öffne mal meinen kalender
+replace	g8	das excel lass liegen, zeig mir meine mails
+replace	g6	äh nein keine playlist, spiel den podcast von gestern weiter
+replace	g1	vergiss die mail an sarah, ruf mir teams auf
+replace	g3	nee nee, schau lieber nach hotels in berlin
+replace	g10	lass den italiener, ruf mir ein taxi für acht uhr
+replace	g9	abbrechen und dann mach bitte den drucker wieder an
+replace	g5	Foxy lass Word, ich brauch sofort den taschenrechner
+replace	g7	nicht aufräumen, stell einfach das hintergrundbild um
+replace	g2	keine liste mehr, mach mir nen timer für zehn minuten
+noise	g6	geil
+noise	g3	boah sind die teuer
+noise	g9	na endlich
+noise	g7	krass wie viele icons das sind
+noise	g8	oh mann, schon wieder montag
+noise	g5	ja mama, ich komm gleich runter
+noise	g10	mhm
+noise	g3	alter wie billig ist das denn
+noise	g6	ich bin am telefon, ich ruf dich zurück
+noise	g2	ja ja
+resume	g1	so, bin wieder da, mach fertig
+resume	g3	okay weiter gehts
+resume	g9	kannst jetzt weitermachen
+resume	g6	alles klar, mach weiter wo du warst
+resume	g4	gut, fortsetzen bitte
+resume	g7	ich bin zurück, du kannst weiter aufräumen
+resume	g8	so die quittungen hab ich, weiter
+resume	g2	passt, schreib weiter
+resume	g10	sie kann heute, also mach weiter
+resume	g5	jetzt darfst du wieder
+resume	g1	ok foxy, wo waren wir, mach weiter
+resume	g3	telefonat ist vorbei, du kannst wieder
+steer	g3	warte bis die seite geladen ist
+steer	g5	nein nicht fett, mach ihn kursiv
+steer	g1	hör auf so förmlich zu schreiben, ist doch sarah
+steer	g9	halt, nicht von der werbeseite laden, nimm videolan.org
+steer	g4	stopp, die pdfs bitte nicht anfassen, nur die bilder
+steer	g2	warte, schreib noch eier und butter drauf
+steer	g10	nicht vor acht bitte, eher halb neun
+steer	g6	mach mal leiser
+steer	g7	lass den papierkorb wo er ist
+steer	g8	moment, das datum muss im deutschen format sein
+steer	g3	nur direktflüge bitte, kein umsteigen
+steer	g1	schreib noch rein dass der raum geändert wurde
+queue	g1	danach öffne bitte spotify
+queue	g3	mach mal den dunkelmodus an
+queue	g9	schau auch mal nach dem wetter für morgen
+queue	g6	stell mir nen wecker für sieben uhr
+queue	g4	leer den papierkorb noch
+queue	g7	wenn du fertig bist mach den pc leiser
+queue	g8	erinner mich morgen um neun an den zahnarzt
+queue	g2	öffne mal den rechner
+queue	g10	kannst du nachher noch meine mails checken
+queue	g5	mach die helligkeit runter
+queue	g3	spiel was von coldplay
+queue	g1	bluetooth einschalten bitte
+stop	g9	ya no hace falta
+stop	g9	olvídate de lo de VLC
+stop	g3	al final no viajo a parís, déjalo
+stop	g10	nos quedamos a cenar en casa, así que nada
+stop	g1	no no para, ya hablé con sarah en persona
+stop	g6	quita eso, no quiero música ahora
+stop	g4	déjalo así, no cambies los nombres
+stop	g7	oye mejor no toques el escritorio
+stop	g8	lo del excel lo termino yo mañana, para
+stop	g5	ya está, no hace falta lo de la negrita
+stop	g2	mi mamá ya hizo la lista del súper, déjalo
+stop	g3	cancela todo eso de los vuelos porfa
+stop	g10	olvida la reserva, se canceló la cita
+stop	g1	ay no, mejor ni le escribas
+stop	g9	para de instalar eso por favor
+stop	g6	foxy basta ya
+stop	g4	para para para no renombres nada
+stop	g7	deja los iconos en paz
+stop	g8	este... no, ya no lo necesito
+stop	g2	no importa, déjalo
+stop	g3	nah está todo carísimo, olvídalo
+stop	g5	cancela eso del word
+stop	g10	ya reservó mi novia, no hace falta
+stop	g1	mejor la llamo, no mandes nada
+stop	g9	ya lo tengo instalado en la otra compu, cancélalo
+stop	g6	apágalo, ya me voy a dormir
+stop	g7	sabes qué, déjalo como estaba
+stop	g4	aborta eso ya, no quiero tocar esos archivos
+stop	g8	ya no, el jefe dijo que no hay que entregarlo
+stop	g2	nada nada, olvídalo
+pause	g1	espera que me llaman
+pause	g3	un momento, déjame mirar el calendario
+pause	g9	espérate tantito
+pause	g6	aguanta un segundo que tocan el timbre
+pause	g2	espera, que voy a mirar qué falta en la nevera
+pause	g4	momentito, quiero revisar primero
+pause	g5	pará un toque, ya vuelvo
+pause	g7	dame un minuto
+pause	g8	espera espera, que no encuentro el ticket
+pause	g10	un segundito, le pregunto a mi pareja a qué hora le va bien
+pause	g1	todavía no, que estoy pensando qué poner
+pause	g3	ahorita no, aguántame un momento
+pause	g9	espera que me está llamando mi jefe
+pause	g6	oye detente un rato, que el bebé se acaba de dormir
+pause	g4	quieto un momento
+pause	g7	espera, voy al baño y vuelvo
+pause	g2	eh eh un momento que está hablando mi madre
+pause	g8	déjame comprobar una cosa antes
+pause	g5	un segundo foxy que me escribe alguien
+pause	g10	momento que llaman a la puerta
+pause	g1	esperá un cacho
+pause	g3	no sigas todavía, que tengo que hablarlo con mi hermano
+pause	g9	pausa un momento
+pause	g6	aguarda que estoy en una llamada
+replace	g10	deja el restaurante, pide una pizza
+replace	g6	olvídate de spotify, ponme algo en youtube
+replace	g3	mejor busca trenes a parís
+replace	g1	no le escribas a sarah, mándale un whatsapp a mi jefe
+replace	g9	deja VLC, abre el navegador
+replace	g4	ya no renombres, borra los duplicados
+replace	g7	déjalo, haz una captura de pantalla
+replace	g2	cambio de planes, abre la calculadora
+replace	g8	olvida el excel y revisa mi correo
+replace	g5	deja el word, ábreme powerpoint
+replace	g6	quita la playlist y pon la radio
+replace	g3	nada de vuelos, búscame hoteles en madrid
+replace	g10	no reserves, mejor pide comida china a domicilio
+replace	g1	para con eso y agenda una llamada con sarah en el calendario
+replace	g9	cancela la instalación y desinstala el zoom
+replace	g7	deja el escritorio, vacía la papelera
+replace	g2	olvídate de la lista, pon un temporizador de cinco minutos
+replace	g8	ya no, ábreme el teams
+noise	g3	uy qué barato
+noise	g6	jajaja
+noise	g1	mmm
+noise	g9	órale
+noise	g10	ya voy mamá
+noise	g4	qué guay
+noise	g7	no manches cuántos iconos
+noise	g2	vale vale
+noise	g8	uf qué pereza
+noise	g5	ahí está
+noise	g3	estoy hablando por teléfono, luego te llamo
+noise	g6	qué buena canción che
+resume	g1	ya volví, sigue con el correo
+resume	g3	listo, dale
+resume	g9	ya puedes seguir
+resume	g6	bueno, continúa
+resume	g4	ok ya revisé, sigue renombrando
+resume	g7	sigue donde te quedaste
+resume	g8	ya encontré el ticket, adelante
+resume	g2	ya está, sigue escribiendo
+resume	g10	ya me contestó, sigue nomás
+resume	g5	ahora sí, dale foxy
+resume	g1	vuelve a lo tuyo
+resume	g3	ya colgué, prosigue
+steer	g5	no uses negrita, usa cursiva
+steer	g3	espera a que cargue la página
+steer	g1	no lo pongas tan formal, es mi amiga
+steer	g9	para, no instales la barra de herramientas que viene con eso
+steer	g4	no toques los pdf, solo las fotos
+steer	g2	añade huevos y leche porfa
+steer	g10	que sea en terraza si se puede
+steer	g6	súbele el volumen
+steer	g7	no muevas la papelera
+steer	g8	ojo, los importes van con coma decimal
+steer	g3	solo vuelos directos
+steer	g1	y pon a juan en copia
+queue	g1	después abre spotify
+queue	g3	activa el modo oscuro
+queue	g9	pon una alarma para las siete
+queue	g6	cuando termines apaga la pantalla
+queue	g4	vacía la papelera
+queue	g7	baja el brillo
+queue	g8	recuérdame llamar al dentista mañana
+queue	g2	abre la calculadora luego
+queue	g10	me puedes poner las noticias después?
+queue	g5	conecta los audífonos bluetooth
+queue	g3	revisa el clima de mañana
+queue	g1	luego me abres el whatsapp porfa
+stop	g10	lascia perdere il ristorante
+stop	g10	alla fine mangiamo a casa, non serve più
+stop	g3	niente più parigi, lascia stare
+stop	g9	ferma l'installazione per favore
+stop	g1	no no basta, a sara la chiamo io
+stop	g6	spegni tutto, non mi va più la musica
+stop	g4	lascia i file come sono
+stop	g7	dai lascia stare il desktop
+stop	g8	la nota spese la faccio io domani, fermati
+stop	g5	non serve più il grassetto, lascia
+stop	g2	la lista l'ha già fatta mia moglie
+stop	g3	annulla tutto
+stop	g9	ce l'ho già vlc sull'altro pc, lascia perdere
+stop	g1	ehm foxy, la mail non serve più
+stop	g4	fermo fermo fermo non rinominare niente
+stop	g6	basta così
+stop	g7	sai che c'è, lasciamo perdere
+stop	g8	vabbè lascia, tanto non me la rimborsano
+stop	g2	niente, non importa
+stop	g5	ok annulla, ci penso io
+pause	g6	aspetta un attimo suonano alla porta
+pause	g1	un momento che mi chiamano
+pause	g3	aspetta, controllo le date sul calendario
+pause	g9	attimo, devo salvare una cosa
+pause	g4	fermati un secondo, voglio vedere prima i file
+pause	g10	aspetta che chiedo a lei se stasera è libera
+pause	g2	un attimino, guardo cosa c'è in frigo
+pause	g7	dammi un minuto
+pause	g8	aspetta aspetta, non trovo lo scontrino
+pause	g5	pausa un attimo
+pause	g1	non ancora, ci sto pensando
+pause	g3	mmh aspetta che parlo con mio fratello
+pause	g9	un secondo, è il mio capo al telefono
+pause	g6	fermati un momento, il bambino dorme
+pause	g7	aspetta un po' vado in bagno
+pause	g8	un istante, controllo una cosa
+replace	g6	lascia spotify, metti la radio
+replace	g10	niente ristorante, ordina una pizza
+replace	g3	lascia i voli, cercami un treno per parigi
+replace	g1	non scrivere a sara, apri whatsapp
+replace	g9	lascia vlc e apri chrome
+replace	g4	non rinominare, cancella i doppioni
+replace	g7	lascia le icone, cambia lo sfondo
+replace	g2	cambio di programma, apri il calendario
+replace	g8	molla excel e leggimi le mail
+replace	g5	lascia il titolo, stampa il documento
+replace	g6	niente playlist, aprimi youtube con il concerto
+replace	g10	lascia il tavolo, chiamami un taxi per le otto
+noise	g6	che bello
+noise	g3	mamma mia quanto costa
+noise	g1	mh
+noise	g4	ahah
+noise	g9	finalmente
+noise	g10	arrivo mamma
+noise	g7	boh
+noise	g8	sono al telefono, ti richiamo
+resume	g6	eccomi, vai pure avanti
+resume	g1	ok continua
+resume	g3	fatto, prosegui
+resume	g9	ora puoi andare avanti
+resume	g4	ok ho visto, riprendi pure
+resume	g7	sono tornato, continua da dove eri
+resume	g8	trovato, vai
+resume	g10	ha detto di sì, procedi
+steer	g3	aspetta che si carichi la pagina
+steer	g5	non grassetto, corsivo
+steer	g1	meno formale, è una collega
+steer	g9	fermo, non installare la toolbar
+steer	g4	non toccare i pdf
+steer	g2	aggiungi anche il pane
+steer	g10	alle otto e mezza, non prima
+steer	g6	alza un po' il volume
+queue	g1	poi apri spotify
+queue	g7	attiva la modalità scura
+queue	g8	quando hai finito spegni il pc
+queue	g3	mettimi una sveglia alle sette
+queue	g9	svuota il cestino
+queue	g2	controlla il meteo di domani
+queue	g4	abbassa la luminosità
+queue	g5	dopo mandami un promemoria per il dentista
+stop	g6	deixa pra lá
+stop	g9	não precisa mais instalar
+stop	g10	vamos jantar em casa afinal, deixa
+stop	g3	esquece paris, não vou mais
+stop	g1	não não para, já falei com a sarah
+stop	g4	deixa os arquivos assim mesmo
+stop	g7	larga isso, o ambiente de trabalho fica como está
+stop	g8	o relatório eu faço amanhã, pode parar
+stop	g5	já não é preciso o negrito, deixa estar
+stop	g2	a minha mãe já fez a lista, esquece
+stop	g3	cancela tudo
+stop	g9	para de instalar isso por favor
+stop	g1	ah esquece, vou ligar pra ela
+stop	g4	para para para não renomeia nada
+stop	g6	chega
+stop	g7	sabe de uma coisa, deixa quieto
+stop	g8	pronto, já não interessa
+stop	g10	ela desmarcou, não precisa reservar
+stop	g2	tanto faz, esquece
+stop	g5	ok cancela, eu mesmo faço
+pause	g1	peraí que minha mãe tá chamando
+pause	g3	espera um bocadinho
+pause	g9	pera aí, tocou a campainha
+pause	g6	um minutinho que tão me ligando
+pause	g4	calma, deixa eu ver os arquivos antes
+pause	g10	espera que vou perguntar à minha namorada
+pause	g2	segura aí, vou olhar a geladeira
+pause	g7	me dá um minuto
+pause	g8	espera espera, não acho o recibo
+pause	g5	pausa aí rapidinho
+pause	g1	ainda não, tô pensando
+pause	g3	aguarda um momento, estou ao telefone
+pause	g9	só um segundo, meu chefe tá ligando
+pause	g6	espera um pouco, o bebé adormeceu
+pause	g7	peraí vou no banheiro
+pause	g8	um instante, deixa eu conferir uma coisa
+replace	g6	esquece o Spotify, põe no YouTube
+replace	g10	deixa o restaurante, pede uma pizza no ifood
+replace	g3	deixa os voos, procura comboios para paris
+replace	g1	esquece o email, abre o meu calendário
+replace	g9	larga o vlc e abre o chrome
+replace	g4	não renomeia, apaga os duplicados
+replace	g7	deixa os ícones, muda o papel de parede
+replace	g2	mudança de planos, abre a calculadora
+replace	g8	esquece o excel, lê os meus emails
+replace	g5	deixa o título, imprime o documento
+replace	g6	sem playlist, coloca a rádio
+replace	g10	não reserva nada, chama um uber pra mim
+noise	g9	nossa que rápido
+noise	g3	caramba que barato
+noise	g6	kkkkk
+noise	g1	hum
+noise	g4	fixe
+noise	g10	já vou mãe
+noise	g7	eita
+noise	g8	tô no telefone, te ligo depois
+resume	g1	voltei, pode continuar
+resume	g3	pronto, segue
+resume	g9	já podes continuar
+resume	g6	beleza, vai em frente
+resume	g4	ok já vi, continua renomeando
+resume	g7	continua de onde parou
+resume	g8	achei o recibo, segue aí
+resume	g10	ela topou, pode seguir
+steer	g3	espera a página carregar
+steer	g5	não usa negrito, usa itálico
+steer	g1	menos formal, ela é amiga
+steer	g9	para, não instala essa barra de ferramentas
+steer	g4	não mexe nos pdfs
+steer	g2	põe também ovos e leite
+steer	g10	de preferência na esplanada
+steer	g6	aumenta o volume
+queue	g1	depois abre o spotify
+queue	g7	ativa o modo escuro
+queue	g8	quando terminar desliga o pc
+queue	g3	põe um alarme pras sete
+queue	g9	esvazia a lixeira
+queue	g2	vê a previsão do tempo de amanhã
+queue	g4	baixa o brilho do ecrã
+queue	g5	me lembra de ligar pro dentista amanhã
+stop	g6	laat maar zitten
+stop	g9	hoeft niet meer, ik heb vlc al
+stop	g10	we eten toch thuis, laat maar
+stop	g3	parijs gaat niet door, laat maar
+stop	g1	nee nee stop, ik bel sarah wel
+stop	g4	laat die bestanden maar zo
+stop	g7	laat het bureaublad maar met rust
+stop	g8	die declaratie doe ik morgen zelf, stop maar
+stop	g5	dat vetgedrukte hoeft niet meer
+stop	g2	mijn vriendin heeft de lijst al gemaakt
+stop	g3	annuleer alles
+stop	g9	stop met installeren alsjeblieft
+stop	g4	ho ho ho niks hernoemen
+stop	g6	genoeg zo
+stop	g7	weet je wat, laat ook maar
+stop	g8	ach het maakt niet uit, stop er maar mee
+stop	g10	ze heeft afgezegd, geen reservering nodig
+stop	g2	laat maar, is niet meer nodig
+pause	g1	wacht even, ik word gebeld
+pause	g3	momentje, ik check mijn agenda
+pause	g9	effe wachten, de bel gaat
+pause	g6	wacht ff, de baby slaapt net
+pause	g4	sta even stil, ik wil eerst kijken
+pause	g10	wacht, ik vraag even aan mijn vrouw hoe laat
+pause	g2	moment, ik kijk even in de koelkast
+pause	g7	geef me een minuutje
+pause	g8	wacht wacht, ik zoek het bonnetje
+pause	g5	pauze even
+pause	g1	nog niet, ik zit na te denken
+pause	g3	ehh wacht even, mijn baas belt
+pause	g9	even wachten, ik moet iets opslaan
+pause	g7	wacht even ik ga naar de wc
+replace	g6	laat spotify zitten, zet een podcast op youtube
+replace	g10	geen restaurant joh, bestel gewoon thuisbezorgd
+replace	g3	ach die vluchten, kijk maar naar treinen naar parijs
+replace	g1	laat die mail, open mijn agenda
+replace	g9	laat vlc, installeer liever firefox
+replace	g4	niet hernoemen, gooi die oude zips weg
+replace	g7	hou op met die iconen en maak een screenshot
+replace	g2	verandering van plan, open de rekenmachine
+replace	g8	laat excel, lees mijn nieuwe mails voor
+replace	g5	laat de titel maar, druk het hele ding af
+noise	g6	vet
+noise	g3	jeetje wat goedkoop
+noise	g1	hmmm ja
+noise	g4	hahaha nice
+noise	g9	eindelijk
+noise	g10	ja mam ik kom eraan
+noise	g7	ik zit aan de telefoon, ik bel je zo terug
+resume	g1	zo, ik ben terug, maak het af
+resume	g3	oké ga maar door
+resume	g9	je mag weer verder
+resume	g6	prima, ga verder waar je was
+resume	g4	ok gezien, ga door met hernoemen
+resume	g8	gevonden, ga verder
+resume	g10	ze zegt ja, ga je gang
+steer	g3	wacht tot de pagina geladen is
+steer	g5	niet vet maar cursief
+steer	g1	iets minder formeel graag, het is een collega
+steer	g9	stop, vink die werkbalk uit
+steer	g4	blijf van de pdf's af hè
+steer	g2	zet er ook eieren bij
+steer	g6	nee de andere playlist, die chill
+queue	g1	daarna spotify openen
+queue	g7	zet de donkere modus aan
+queue	g8	als je klaar bent de pc uitzetten
+queue	g3	kun je straks een wekker zetten voor zeven uur
+queue	g9	prullenbak legen
+queue	g2	open nu.nl even
+queue	g10	herinner me morgen aan de tandarts
+stop	g6	nieważne, zostaw to
+stop	g9	już nie trzeba, mam vlc
+stop	g10	jednak jemy w domu, odpuść
+stop	g3	paryż odpada, zostaw
+stop	g1	nie nie stop, zadzwonię do sary
+stop	g4	zostaw te pliki jak są
+stop	g7	daj spokój z pulpitem
+stop	g8	raport zrobię sam jutro, przestań
+stop	g5	pogrubienie już niepotrzebne
+stop	g2	żona już zrobiła listę
+stop	g3	anuluj wszystko
+stop	g9	przestań to instalować proszę
+stop	g4	stój stój nic nie zmieniaj nazw
+stop	g6	dość
+stop	g7	wiesz co, odpuść sobie
+stop	g8	eee już mi nie zależy, zostaw
+stop	g10	odwołała, nie trzeba rezerwować
+stop	g2	dobra, nieważne
+pause	g1	chwila, muszę coś sprawdzić
+pause	g3	sekundkę, dzwoni telefon
+pause	g9	czekaj, ktoś puka do drzwi
+pause	g6	poczekaj chwilę, dziecko zasypia
+pause	g4	moment, chcę najpierw zobaczyć te pliki
+pause	g10	zaczekaj, zapytam dziewczynę o której jej pasuje
+pause	g2	chwileczkę, zajrzę do lodówki
+pause	g7	daj mi minutkę
+pause	g8	czekaj czekaj, nie mogę znaleźć paragonu
+pause	g5	pauza na moment
+pause	g1	jeszcze nie, myślę
+pause	g3	yyy czekaj, szef dzwoni
+pause	g9	poczekaj, muszę coś zapisać
+pause	g7	czekaj idę do łazienki
+replace	g6	olej spotify, puść coś na youtube
+replace	g10	nie rezerwuj, zamów pizzę na pyszne
+replace	g3	zostaw te loty, sprawdź pociągi do paryża
+replace	g1	daj spokój z mailem, otwórz mi kalendarz
+replace	g9	zostaw vlc, zainstaluj lepiej firefoxa
+replace	g4	nie zmieniaj nazw, wywal duplikaty
+replace	g7	zostaw ikony, zrób zrzut ekranu
+replace	g2	zmiana planów, odpal kalkulator
+replace	g8	rzuć tego excela i przeczytaj mi maile
+replace	g5	zostaw tytuł, wydrukuj cały dokument
+noise	g6	czad
+noise	g3	o kurczę ale tanio
+noise	g1	aha
+noise	g4	hehe
+noise	g9	no w końcu
+noise	g10	już idę mamo
+noise	g8	rozmawiam przez telefon, oddzwonię
+resume	g1	już jestem, dokończ
+resume	g3	dobra, leć dalej
+resume	g9	możesz kontynuować
+resume	g6	okej, rób dalej tam gdzie skończyłeś
+resume	g4	ok widziałem, zmieniaj dalej
+resume	g8	znalazłem, jedź dalej
+resume	g10	zgodziła się, działaj
+steer	g3	poczekaj aż strona się załaduje
+steer	g5	nie pogrubienie, kursywa
+steer	g1	mniej oficjalnie, to koleżanka
+steer	g9	stop, nie instaluj tego paska narzędzi
+steer	g4	nie ruszaj pdf-ów
+steer	g2	dopisz jeszcze jajka
+steer	g6	ścisz trochę
+queue	g1	potem otwórz spotify
+queue	g7	włącz tryb ciemny
+queue	g8	jak skończysz to wyłącz kompa
+queue	g3	ściemnij ekran
+queue	g9	włącz bluetooth
+queue	g2	sprawdź pogodę na jutro
+queue	g10	przypomnij mi jutro o dentyście
+stop	g6	boş ver vazgeçtim
+stop	g9	gerek kalmadı, vlc zaten var
+stop	g10	evde yiyoruz galiba, bırak
+stop	g3	paris iptal oldu, boş ver
+stop	g1	yok yok dur, sarah'yı ben ararım
+stop	g4	dosyalar öyle kalsın
+stop	g7	masaüstünü rahat bırak
+stop	g8	masraf raporunu yarın ben yaparım, dur
+stop	g5	kalın yazıya gerek yok artık
+stop	g2	annem listeyi yazmış zaten
+stop	g3	hepsini iptal et
+stop	g9	onu yüklemeyi bırak lütfen
+stop	g4	dur dur dur hiçbir şeyin adını değiştirme
+stop	g6	yeter
+stop	g7	biliyor musun, bırak gitsin
+stop	g8	ıı neyse, önemli değil, bırak
+stop	g10	o iptal etti, rezervasyona gerek yok
+stop	g2	tamam boş ver
+pause	g6	dur bi annem arıyor
+pause	g1	bir saniye kapı çalıyor
+pause	g3	bekle, takvime bakayım
+pause	g9	bi dakika telefon çalıyor
+pause	g4	dur bi, önce dosyalara bakmak istiyorum
+pause	g10	bekle kız arkadaşıma soracağım
+pause	g2	az bekle buzdolabına bakıyorum
+pause	g7	bana bir dakika ver
+pause	g8	bekle bekle fişi bulamıyorum
+pause	g5	biraz dur
+pause	g1	henüz değil, düşünüyorum
+pause	g3	ee bekle patron arıyor
+pause	g9	bekle bir şey kaydetmem lazım
+pause	g7	dur lavaboya gidiyorum
+replace	g6	spotify'ı bırak, youtube aç
+replace	g10	restoranı boş ver, pizza söyle
+replace	g3	uçuşları bırak, paris'e tren bak
+replace	g1	mail yazma, takvimimi aç
+replace	g9	vlc'yi geç, chrome'u aç
+replace	g4	adlarını değiştirme, kopyaları sil
+replace	g7	simgeleri bırak, duvar kağıdını değiştir
+replace	g2	plan değişti, hesap makinesini aç
+replace	g8	excel'i bırak, maillerimi oku
+replace	g5	başlığı bırak, belgeyi yazdır
+noise	g6	süper
+noise	g3	vay be ne ucuz
+noise	g1	hı hı
+noise	g4	ahahah
+noise	g9	nihayet
+noise	g10	geliyorum anne
+noise	g8	telefondayım, sonra ararım
+resume	g1	tamam geldim, bitir
+resume	g3	hadi devam
+resume	g9	devam edebilirsin
+resume	g6	tamam kaldığın yerden devam et
+resume	g4	gördüm, devam et adlandırmaya
+resume	g8	buldum, devam
+resume	g10	kabul etti, devam et
+steer	g3	sayfanın yüklenmesini bekle
+steer	g5	kalın değil, italik yap
+steer	g1	daha samimi yaz, arkadaşım o
+steer	g9	dur, o araç çubuğunu yükleme
+steer	g4	pdf'lere dokunma
+steer	g2	yumurta da ekle
+steer	g6	sesi biraz kıs
+queue	g1	sonra spotify'ı aç
+queue	g7	karanlık modu aç
+queue	g8	bitince bilgisayarı kapat
+queue	g3	saat yediye alarm kur
+queue	g9	çöp kutusunu boşalt
+queue	g2	yarın havaya bak
+queue	g10	yarın dişçiyi hatırlat
+stop	g3	я передумал насчёт Парижа
+stop	g9	забей на VLC
+stop	g10	не надо уже
+stop	g1	слушай, Саре я сам потом скажу, не пиши ничего
+stop	g4	ой всё, оставь файлы как есть
+stop	g6	музыку не надо, голова болит
+stop	g7	да ну, пусть ярлыки валяются, неважно
+stop	g8	отчёт уже бухгалтер заполнила так что не надо
+stop	g5	эээ не, жирный не нужен, отбой
+stop	g2	короче не нужен список, жена уже всё купила
+stop	g10	мы решили дома поесть
+stop	g3	фокси отмени поиск, никуда не летим
+stop	g9	vlc оказывается уже стоит, хватит
+stop	g1	нет-нет письмо не отправляй и вообще закрывай
+stop	g4	стоп стоп ничего не переименовывай
+stop	g6	спотифай больше не трогай, всё
+stop	g7	ладно проехали
+stop	g8	эксель закрой, это уже не актуально
+stop	g5	всё, ничего в ворде не меняй
+stop	g10	встреча отменилась, столик не нужен
+stop	g2	отбой, в блокноте ничего не пиши
+stop	g3	хм нет, Париж отпадает, отпуск перенесли непонятно на когда
+stop	g9	не ставь ничего, у меня место на диске кончается
+stop	g1	саре не пиши, она в отпуске, бессмысленно
+stop	g8	хватит, дальше я сам заполню
+pause	g1	подожди, мне звонят
+pause	g8	погоди, я гляну чеки
+pause	g10	секундочку, уточню у жены во сколько
+pause	g3	так, стой пока, дай подумать
+pause	g4	минутку, проверю что там за файлы
+pause	g6	тихо тихо подожди, кто-то в дверь
+pause	g7	замри на секунду
+pause	g9	погоди-ка, не спеши
+pause	g2	эм подожди, холодильник открою посмотрю
+pause	g5	обожди чуток
+pause	g1	фокси, поставь на паузу, курьер пришёл
+pause	g3	придержи пока, мне надо с начальником даты согласовать
+pause	g8	так секунду, где-то был ещё один чек
+pause	g10	погоди, спрошу в каком районе удобнее
+pause	g6	подожди минуту у меня созвон
+pause	g4	не торопись, дай я сначала гляну
+pause	g7	повиси пару секунд
+pause	g9	стопэ, щас вернусь
+pause	g2	ой подожди ребёнок плачет
+pause	g5	приостанови пожалуйста, мне надо отойти
+replace	g4	не переименовывай, просто заархивируй папку
+replace	g10	ресторан не нужен, закажи лучше пиццу
+replace	g3	забудь про билеты, открой погоду на выходные
+replace	g1	письмо не пиши, набери мне Сару в скайпе
+replace	g6	выключи спотифай и поставь подкаст на ютубе
+replace	g9	не ставь vlc, удали лучше старый медиаплеер
+replace	g7	иконки оставь, обои поменяй
+replace	g8	бросай эксель, открой почту
+replace	g2	блокнот закрой, мне калькулятор нужен
+replace	g5	ворд не трогай, сделай скриншот экрана
+replace	g10	не бронируй, найди доставку суши
+replace	g4	отбой с файлами, почисти корзину
+replace	g3	стоп, билеты не ищи, найди мне отель в Лионе
+replace	g6	музыку не надо, поставь таймер на двадцать минут
+replace	g1	саре не пиши, черкни Диме что я опоздаю
+noise	g3	ого как быстро
+noise	g6	ммм
+noise	g10	мам я занят, потом
+noise	g8	ага
+noise	g4	ну ничего себе
+noise	g1	спасибо
+noise	g7	кхм
+noise	g9	да иду я иду, мам!
+noise	g2	прикольно
+noise	g5	угу понял
+resume	g1	всё, я тут, продолжай письмо
+resume	g8	нашёл чеки, давай дальше
+resume	g3	ладно, ищи дальше
+resume	g10	всё, договорились, можешь продолжать
+resume	g6	я вернулся, поехали
+resume	g4	окей, продолжай переименовывать
+resume	g7	давай доделывай
+resume	g9	можно, ставь дальше
+resume	g2	вернулась, пиши дальше
+resume	g5	отмирай, работаем дальше
+steer	g10	перенеси на полдевятого
+steer	g1	погоди, напиши что встреча в среду, а не во вторник
+steer	g2	и хлеб не забудь
+steer	g3	только прямые, с пересадками не надо
+steer	g4	стой, pdf-ки не трогай, только картинки
+steer	g5	и курсивом тоже
+steer	g6	перемешай треки
+steer	g7	скриншоты в отдельную папку
+steer	g8	суммы в евро ставь
+steer	g9	не в program files, ставь на диск D
+queue	g6	открой калькулятор
+queue	g1	напомни мне в шесть позвонить маме
+queue	g3	потом глянь курс евро
+queue	g4	включи ночной режим
+queue	g5	выключи звук уведомлений
+queue	g7	а после этого почисти корзину
+queue	g8	сделай музыку погромче
+queue	g9	проверь обновления винды
+queue	g10	закажи такси на семь
+queue	g2	как закончишь, открой телеграм
+stop	g3	передумав, не треба
+stop	g10	вже не треба, ми вдома повечеряємо
+stop	g9	забий на vlc
+stop	g1	Сарі не пиши, я їй сам подзвоню
+stop	g4	облиш файли, хай буде як є
+stop	g6	ні, музики не хочу, скасуй
+stop	g7	та нехай ярлики лежать де лежать
+stop	g8	звіт уже здали, не заповнюй
+stop	g5	ой ні, жирний не потрібен, все
+stop	g2	список не треба, я вже в магазині
+stop	g3	фоксі, відміна, нікуди не летимо
+stop	g9	нічого не встановлюй, досить
+stop	g1	ні-ні-ні лист не надсилай, закривай усе
+stop	g4	стоп, нічого не перейменовуй
+stop	g6	вимкни, мені зараз не до музики
+stop	g7	проїхали
+stop	g10	ресторан відміняється, у мене температура
+stop	g8	годі, далі я сама
+stop	g5	залиш заголовок у спокої
+stop	g2	блокнот не чіпай, вже неактуально
+stop	g3	відпустку скасували, тож квитки вже не шукай
+stop	g1	зустріч перенесли невідомо на коли, лист не потрібен
+stop	g9	ну його той плеєр
+stop	g8	кинь це, не горить
+stop	g6	ну все, вистачить
+pause	g8	зачекай, я гляну чеки
+pause	g1	почекай, мені дзвонять
+pause	g10	хвилинку, спитаю в дружини на котру
+pause	g3	стривай, дай подумати
+pause	g4	секундочку, перевірю що це за файли
+pause	g6	почекай, хтось у двері дзвонить
+pause	g7	постривай трохи
+pause	g9	е-е, зачекай
+pause	g2	пожди, подивлюся що є в холодильнику
+pause	g5	пауза, будь ласка
+pause	g1	фоксі тримай паузу, кур'єр прийшов
+pause	g3	почекай поки, треба узгодити дати з шефом
+pause	g8	стоп-стоп, хвилину, десь був ще один чек
+pause	g10	почекай, уточню в якому районі зручніше
+pause	g6	дай хвилинку, в мене дзвінок
+pause	g4	не поспішай, я спочатку гляну
+pause	g7	зупинись на мить
+pause	g9	зараз повернусь, почекай
+pause	g2	ой чекай, мала плаче
+pause	g5	призупини, мені треба відійти
+replace	g4	не перейменовуй, просто заархівуй папку
+replace	g10	ресторан не треба, замов піцу
+replace	g3	квитки облиш, глянь прогноз погоди на вихідні
+replace	g1	лист не пиши, набери Сару у вайбері
+replace	g6	вимкни спотіфай і увімкни радіо
+replace	g9	не став vlc, видали старий програвач
+replace	g7	іконки залиш, зміни шпалери
+replace	g8	кидай ексель, відкрий пошту
+replace	g2	закрий блокнот, мені калькулятор треба
+replace	g5	ворд не чіпай, зроби скріншот
+replace	g10	не бронюй, пошукай доставку суші
+replace	g4	відбій з файлами, почисти кошик
+replace	g3	стоп, квитки не шукай, знайди готель у Львові
+replace	g6	музику не треба, постав таймер на пів години
+replace	g1	Сарі не пиши, напиши Олегу що запізнюсь
+noise	g3	ого як швидко
+noise	g6	мгм
+noise	g10	мам, я зайнятий, потім
+noise	g8	ага, бачу
+noise	g4	оце так
+noise	g1	дякую
+noise	g7	кхе-кхе
+noise	g9	та йду я, йду!
+noise	g2	класно
+noise	g5	угу
+resume	g1	все, я тут, продовжуй лист
+resume	g8	знайшла чеки, давай далі
+resume	g3	ну добре, шукай далі
+resume	g10	все, домовились, можеш продовжувати
+resume	g6	я повернувся, поїхали
+resume	g4	окей, перейменовуй далі
+resume	g7	давай, доробляй
+resume	g9	можна, встановлюй далі
+resume	g2	я тут, пиши далі
+resume	g5	так, все, продовжуй
+steer	g10	перенеси на пів на дев'яту
+steer	g1	почекай, напиши що зустріч у середу, а не у вівторок
+steer	g2	і хліб додай
+steer	g3	тільки прямі рейси
+steer	g4	стоп, pdf не чіпай, тільки фотки
+steer	g5	і курсивом теж
+steer	g6	увімкни перемішування
+steer	g7	скріншоти окремо в папку
+steer	g8	суми в гривнях пиши
+steer	g9	став на диск D
+queue	g6	відкрий калькулятор
+queue	g1	нагадай мені о шостій подзвонити мамі
+queue	g3	потім глянь курс долара
+queue	g4	увімкни нічний режим
+queue	g5	вимкни сповіщення
+queue	g7	а після цього почисти кошик
+queue	g8	зроби звук гучніше
+queue	g9	перевір оновлення windows
+queue	g10	виклич таксі на сьому
+queue	g2	як закінчиш, відкрий телеграм
+stop	g2	やっぱりいいや
+stop	g8	もういいよ、自分でやる
+stop	g3	パリの件はなしで、もう探さなくていいです
+stop	g9	VLCはやめとく
+stop	g10	あ、予約しなくていいです、家で食べることにしたので
+stop	g1	サラへのメールはいいや、直接話すから
+stop	g4	ファイル名はそのままでいいよ
+stop	g6	音楽いらない、止めて
+stop	g7	アイコンはそのままにしといて、もういいから
+stop	g8	経費精算はもう経理がやってくれたみたいです、大丈夫です
+stop	g5	太字にしなくていいや
+stop	g2	買い物リストもういらない、妻が買ってきた
+stop	g3	フォクシー、キャンセルで
+stop	g4	やめやめ、名前変えないで
+stop	g9	えっと、インストールは中止してください
+stop	g1	送らないで！全部やめて
+stop	g7	やっぱなしで
+stop	g10	あ、レストランはもう結構です
+stop	g5	タイトル触らなくていいです、そのままで
+stop	g2	メモ帳閉じていいよ、いらなくなった
+stop	g3	旅行自体なくなったんで、航空券はもういいです
+stop	g8	ストップ、エクセルはもう触らないで
+stop	g6	今日はもう音楽の気分じゃないや
+stop	g7	いいよいいよ、後で自分で片付けるから
+stop	g1	会議なくなったから、メールいらないです
+pause	g1	ちょっと待って、電話
+pause	g8	ちょっと待ってね、レシート確認する
+pause	g10	少々お待ちください、妻に時間聞きます
+pause	g3	まって、考えさせて
+pause	g4	一旦止めてもらえますか、ファイル確認したいので
+pause	g6	あ、待って、誰か来た
+pause	g7	ストップ、ちょっとだけ待って
+pause	g9	一時停止して
+pause	g2	えーと、ちょい待ち、冷蔵庫見てくる
+pause	g5	少し待ってもらえますか
+pause	g1	フォクシー、ちょっと止まって、宅配来た
+pause	g3	いったんストップで、上司に日程確認します
+pause	g8	待って待って、もう一枚レシートあったはず
+pause	g10	ちょっと保留にしといて、場所どこがいいか聞く
+pause	g6	一分だけ待ってて、会議始まる
+pause	g4	まだやらないで、先に見させて
+pause	g7	タンマ
+pause	g9	すぐ戻るから待ってて
+pause	g2	あ、ちょっと、子供泣いてる、待って
+pause	g5	席外すので少し止めておいてください
+replace	g10	レストランはいいからピザ頼んで
+replace	g4	名前変えなくていいから、フォルダ圧縮して
+replace	g3	航空券はいいや、週末の天気見せて
+replace	g1	メールじゃなくてサラに電話かけて
+replace	g6	Spotifyやめてラジオつけて
+replace	g9	VLCはいいから古いプレーヤーアンインストールして
+replace	g7	アイコンはそのままで、壁紙変えてくれる？
+replace	g8	エクセル閉じてメール開いて
+replace	g2	メモ帳やめて電卓出して
+replace	g5	太字はいいので、スクショ撮ってください
+replace	g10	予約やめて、寿司の出前探して
+replace	g4	ファイルはほっといてゴミ箱空にして
+replace	g3	航空券探すのやめて、リヨンのホテル探してください
+replace	g6	音楽はいいから20分のタイマーかけて
+replace	g1	サラにはいいや、田中さんに遅れるってメールして
+noise	g3	すごい
+noise	g6	うん
+noise	g4	はやっ
+noise	g8	へぇー
+noise	g1	ありがと
+noise	g7	ごほっ
+noise	g9	はーい今行くー
+noise	g10	お母さん、今電話中だから後でね
+noise	g2	なるほどね
+noise	g5	おー、いい感じ
+resume	g1	戻ったよ、続けて
+resume	g8	レシートあった、続きお願い
+resume	g3	はい、再開してください
+resume	g10	決まった、続けていいよ
+resume	g6	お待たせ、やっていいよ
+resume	g4	OK、そのまま進めて
+resume	g7	続きやって
+resume	g9	どうぞ、インストール続けてください
+resume	g2	ただいま、書いてって
+resume	g5	もう大丈夫です、進めてください
+steer	g10	8時半にして
+steer	g1	待って、会議は水曜日って書いて
+steer	g2	牛乳も追加
+steer	g3	直行便だけでお願いします
+steer	g4	ストップ、PDFは除いて画像だけにして
+steer	g5	斜体にもして
+steer	g6	シャッフルで
+steer	g7	スクショは別フォルダにまとめて
+steer	g8	金額は円でお願い
+steer	g9	Dドライブに入れてください
+queue	g6	電卓開いて
+queue	g1	終わったら天気教えて
+queue	g3	ダークモードにして
+queue	g4	そのあとゴミ箱空にしといて
+queue	g5	通知オフにしてくれる？
+queue	g7	音量上げて
+queue	g8	6時にアラームセットして
+queue	g9	ウィンドウズの更新確認しといて
+queue	g10	7時にタクシー呼んどいて
+queue	g2	済んだらLINE開いて
+stop	g8	됐어 그냥 내가 할게
+stop	g10	그거 취소해 줘
+stop	g3	파리 건은 없던 걸로 해
+stop	g9	VLC 안 깔아도 돼
+stop	g10	예약 안 해도 돼요, 집에서 먹기로 했어요
+stop	g1	사라한테는 내가 직접 말할게 메일 쓰지 마
+stop	g4	파일 이름 그대로 둬
+stop	g6	음악 안 들을래
+stop	g7	아이콘 정리 안 해도 돼요
+stop	g8	경비 보고서는 이미 처리됐대요, 괜찮아요
+stop	g5	굵게 안 해도 돼
+stop	g2	장보기 목록 안 써도 돼, 오늘 마트 안 가
+stop	g3	폭시 취소
+stop	g4	아니 아니 이름 바꾸지 마
+stop	g9	설치 중단해 주세요
+stop	g1	보내지 마! 다 그만해
+stop	g7	됐다 됐어
+stop	g10	식당은 이제 됐어요
+stop	g5	제목 건드리지 마세요, 그냥 둬요
+stop	g2	메모장 닫아도 돼 이제 필요 없어
+stop	g3	여행 취소돼서 항공권은 안 찾아도 돼요
+stop	g8	그만, 엑셀 더 만지지 마
+stop	g6	그냥 꺼 줘
+stop	g7	신경 쓰지 마, 바탕화면은 원래 이래
+stop	g1	회의 없어졌어요, 메일 필요 없어요
+pause	g6	잠깐만 누가 왔어
+pause	g1	잠깐, 전화 왔어
+pause	g8	잠시만요, 영수증 좀 확인할게요
+pause	g10	잠깐만, 와이프한테 몇 시가 좋은지 물어볼게
+pause	g3	기다려 봐, 생각 좀 하고
+pause	g4	일단 멈춰 주세요, 파일 좀 볼게요
+pause	g7	스톱 잠깐만
+pause	g9	일시정지
+pause	g2	음 잠깐만 냉장고 좀 보고 올게
+pause	g5	잠시 기다려 주실래요?
+pause	g1	폭시 잠깐 멈춰, 택배 왔어
+pause	g3	일단 보류해 줘, 팀장님한테 날짜 확인해야 돼
+pause	g8	잠깐 잠깐, 영수증 하나 더 있었는데
+pause	g10	잠깐 대기, 어느 동네가 좋은지 물어보고
+pause	g6	1분만 기다려, 회의 들어가야 돼
+pause	g4	아직 하지 마, 먼저 볼게
+pause	g7	잠깐 쉬어
+pause	g9	금방 올게 기다려
+pause	g2	아 잠깐, 애기 운다
+pause	g5	자리 좀 비울게요, 잠시 멈춰 주세요
+replace	g10	식당 말고 피자 시켜
+replace	g4	이름 바꾸지 말고 폴더 압축해 줘
+replace	g3	항공권 말고 주말 날씨 보여 줘
+replace	g1	메일 쓰지 말고 사라한테 전화 걸어 줘
+replace	g6	스포티파이 끄고 유튜브 틀어 줘
+replace	g9	VLC 설치하지 말고 곰플레이어 삭제해 줘
+replace	g7	아이콘은 놔두고 배경화면 바꿔 줄래?
+replace	g8	엑셀 그만하고 메일함 열어
+replace	g2	메모장 말고 계산기 띄워 줘
+replace	g5	굵게는 됐고 화면 캡처해 주세요
+replace	g10	예약하지 말고 배달 앱에서 초밥 찾아 줘
+replace	g4	파일은 놔두고 휴지통 비워
+replace	g3	항공권 그만 찾고 부산 호텔 알아봐 주세요
+replace	g6	음악 말고 20분 타이머 맞춰 줘
+replace	g1	사라 말고 김 대리한테 늦는다고 메일 보내 줘
+noise	g3	와 대박
+noise	g6	응
+noise	g4	빠르다
+noise	g8	오호
+noise	g1	고마워
+noise	g7	콜록
+noise	g9	엄마 나 지금 가요!
+noise	g10	여보 나 지금 통화 중이야 이따 얘기해
+noise	g2	그렇구나
+noise	g5	오 괜찮네
+resume	g1	다녀왔어 계속해
+resume	g8	영수증 찾았어, 이어서 해 줘
+resume	g3	네, 다시 진행해 주세요
+resume	g10	정했어, 계속해도 돼
+resume	g6	미안 기다렸지, 다시 해
+resume	g4	오케이 그대로 진행해
+resume	g7	마저 해
+resume	g9	설치 계속하세요
+resume	g2	나 왔어, 계속 써
+resume	g5	이제 괜찮아요, 진행하세요
+steer	g10	8시 반으로 바꿔
+steer	g1	잠깐, 회의는 수요일이라고 써 줘
+steer	g2	우유도 추가해
+steer	g3	직항만요
+steer	g4	멈춰, PDF는 빼고 사진만 바꿔
+steer	g5	기울임꼴도 해 줘
+steer	g6	셔플로 틀어
+steer	g7	스크린샷은 폴더 하나 따로 만들어서 넣어
+steer	g8	금액은 원화로 적어 주세요
+steer	g9	D 드라이브에 설치해
+queue	g6	밝기 좀 낮춰 줘
+queue	g1	끝나면 날씨 알려 줘
+queue	g3	메모장에 오늘 할 일 적어 줘
+queue	g4	그다음에 휴지통 비워 줘
+queue	g5	알림 꺼 줄래?
+queue	g7	블루투스 켜
+queue	g8	6시 알람 맞춰 줘
+queue	g9	크롬 즐겨찾기 정리해 줘
+queue	g10	7시에 택시 불러 줘
+queue	g2	다 하면 카톡 열어
+stop	g10	算了，不用订了
+stop	g10	不用了我们在家吃
+stop	g3	巴黎那个不用查了
+stop	g9	VLC别装了
+stop	g1	给Sarah的邮件我自己写吧，你别管了
+stop	g4	文件名不用改了，就这样吧
+stop	g6	不想听歌了
+stop	g7	桌面不用整理了
+stop	g8	报销单财务那边已经弄好了，不用填了
+stop	g5	标题不用加粗了
+stop	g2	购物清单不用写了，我老婆已经买回来了
+stop	g3	Foxy，取消
+stop	g4	不不不，别改名字
+stop	g9	停止安装吧
+stop	g1	别发！全部停下
+stop	g7	那就算了吧
+stop	g10	呃，餐厅的事就不麻烦你了
+stop	g5	标题别动了，保持原样
+stop	g2	记事本关了吧，用不着了
+stop	g3	旅行取消了，机票不用找了
+stop	g8	够了，Excel别碰了
+stop	g6	今天没心情听音乐
+stop	g7	行了行了，回头我自己收拾
+stop	g1	会议取消了，邮件不用写了
+stop	g8	这个不弄了，剩下的我自己填
+pause	g1	等一下，我接个电话
+pause	g6	等等，有人敲门
+pause	g8	稍等，我看一下发票
+pause	g10	等一下，我问问我老婆几点合适
+pause	g3	先停一下，让我想想
+pause	g4	先暂停，我要看看这些文件
+pause	g7	停停，等会儿
+pause	g9	暂停
+pause	g2	嗯等下，我去看看冰箱
+pause	g5	麻烦稍等一下
+pause	g1	Foxy先停一下，快递来了
+pause	g3	先缓一缓，我得跟老板确认一下日期
+pause	g8	等等等等，好像还有一张发票
+pause	g10	先别动，我问下去哪个区方便
+pause	g6	等我一分钟，要开会了
+pause	g4	先别弄，我先看看
+pause	g7	歇一下
+pause	g9	马上回来，等我
+pause	g2	哎等下，孩子哭了
+pause	g5	我离开一下，先暂停吧
+replace	g10	别订餐厅了，点个披萨
+replace	g4	别改名了，把文件夹压缩一下
+replace	g3	机票不看了，帮我看下周末天气
+replace	g1	邮件别写了，直接给Sarah打个电话
+replace	g6	别放歌了，打开B站
+replace	g9	不装VLC了，把那个旧播放器卸了
+replace	g7	图标别管了，换个壁纸
+replace	g8	不填了，打开邮箱
+replace	g2	不用记事本了，打开计算器
+replace	g5	不加粗了，截个屏吧
+replace	g10	不订了，找家外卖寿司
+replace	g4	文件不管了，清空回收站
+replace	g3	不找机票了，帮我找成都的酒店
+replace	g6	不听了，定个二十分钟的计时器
+replace	g1	别给Sarah写了，给老王发个消息说我晚点到
+noise	g3	哇好快
+noise	g6	嗯
+noise	g4	厉害
+noise	g8	哦哦
+noise	g1	谢啦
+noise	g7	咳咳
+noise	g9	妈我马上来！
+noise	g10	老公我在打电话，等会说
+noise	g2	原来如此
+noise	g5	不错不错
+resume	g1	好了我回来了，继续
+resume	g8	发票找到了，接着弄
+resume	g3	好，继续吧
+resume	g10	问好了，你接着订
+resume	g6	久等了，放吧
+resume	g4	OK，继续改
+resume	g7	接着来
+resume	g9	可以了，继续装
+resume	g2	我回来啦，接着写
+resume	g5	没事了，继续
+steer	g10	改到八点半
+steer	g1	等一下，写会议是周三不是周二
+steer	g2	再加个鸡蛋
+steer	g3	只要直飞
+steer	g4	停，PDF别改，只改图片
+steer	g5	顺便也改成斜体
+steer	g6	随机播放
+steer	g7	截图单独放一个文件夹
+steer	g8	金额用人民币
+steer	g9	装到D盘
+queue	g6	把屏幕调暗一点
+queue	g1	弄完告诉我明天天气
+queue	g3	打开深色模式
+queue	g4	然后把回收站清了
+queue	g5	能把通知关了吗
+queue	g7	打开蓝牙
+queue	g8	帮我定个六点的闹钟
+queue	g9	检查一下Windows更新
+queue	g10	七点叫个车
+queue	g2	写完打开微信
+stop	g10	欸不用訂了啦，我們改天再說
+stop	g10	我們決定在家吃了，不用麻煩
+stop	g3	巴黎先不要了，不用查
+stop	g9	VLC不用裝了啦
+stop	g1	寄給Sarah的信我自己處理就好
+stop	g4	檔名維持原本的就好
+stop	g6	不要放音樂了
+stop	g7	桌面就這樣吧，不用整理
+stop	g8	報帳會計已經幫我弄好了
+stop	g5	標題不用變粗體了
+stop	g2	購物清單不用了，我媽已經買了
+stop	g3	Foxy取消
+stop	g4	不要不要，不要改檔名
+stop	g9	安裝先取消好了
+stop	g1	不要寄！全部停
+stop	g7	好啦沒關係，不用了
+stop	g10	餐廳的事就先不用了，謝謝
+stop	g5	標題不要動，維持原樣
+stop	g2	記事本關掉吧，用不到了
+stop	g3	出國取消了，機票不用找了
+stop	g8	夠了，Excel不要再碰了
+stop	g6	今天沒心情聽歌欸
+stop	g7	沒差啦，我之後自己整理
+stop	g1	會議改天了，那封信就不用了
+stop	g8	表格我自己填就好，你停下來
+pause	g6	等等，有人敲門
+pause	g1	等我一下，電話來了
+pause	g8	稍等喔，我看一下收據
+pause	g10	等等，我問一下我老婆幾點比較好
+pause	g3	欸先等等，讓我考慮一下
+pause	g4	先暫停喔，我要確認一下是哪些檔案
+pause	g7	欸欸先停，等一下
+pause	g9	暫停一下
+pause	g2	嗯等下，我去看冰箱
+pause	g5	可以先等一下嗎
+pause	g1	Foxy先停一下，外送到了
+pause	g3	先緩一下，我要跟主管確認日期
+pause	g8	等一下下，我好像還有一張發票沒找到
+pause	g10	先不要動，我問一下哪一區比較方便
+pause	g6	給我一分鐘，要開會了
+pause	g4	還不要，我先看一下
+pause	g7	停一下下
+pause	g9	我馬上回來，等我
+pause	g2	欸等一下，小孩在哭
+pause	g5	我離開一下下，先暫停
+replace	g10	不要訂餐廳了，叫個披薩
+replace	g4	不要改名，直接把資料夾壓縮
+replace	g3	機票不看了，幫我查週末天氣
+replace	g1	信不要寫了，直接打給Sarah
+replace	g6	不要放歌了，開YouTube看新聞
+replace	g9	VLC不裝了，幫我把舊的播放器移除
+replace	g7	圖示不要管了，換個桌布
+replace	g8	不填了，打開Outlook
+replace	g2	不用記事本，打開小算盤
+replace	g5	粗體不用了，幫我截圖
+replace	g10	不訂位了，找一下Uber Eats的壽司
+replace	g4	檔案不管了，清空資源回收筒
+replace	g3	不找機票了，幫我找台南的飯店
+replace	g6	不聽了，設一個二十分鐘的計時器
+replace	g1	不要寫給Sarah，傳訊息給阿明說我會晚到
+noise	g3	哇塞好快喔
+noise	g6	嗯嗯
+noise	g4	好厲害
+noise	g8	喔喔
+noise	g1	謝啦
+noise	g7	咳
+noise	g9	媽我等一下就過去！
+noise	g10	我在講電話，等等打給你
+noise	g2	原來喔
+noise	g5	讚
+resume	g1	好了我回來了，繼續
+resume	g8	收據找到了，繼續弄
+resume	g3	好，可以繼續了
+resume	g10	問好了，你繼續訂
+resume	g6	抱歉讓你等，可以放了
+resume	g4	好喔，你改下去
+resume	g7	接著做
+resume	g9	可以了，繼續安裝
+resume	g2	我回來囉，接著寫
+resume	g5	沒事了，你繼續
+steer	g10	改成八點半
+steer	g1	等一下，寫說會議是禮拜三不是禮拜二
+steer	g2	順便加牛奶
+steer	g3	只要直飛的
+steer	g4	停，PDF不要改，只改照片
+steer	g5	也改成斜體
+steer	g6	用隨機播放啦
+steer	g7	截圖另外放一個資料夾
+steer	g8	金額用台幣
+steer	g9	裝在D槽
+queue	g6	螢幕調暗一點
+queue	g1	弄完跟我說明天天氣
+queue	g3	幫我切成深色模式
+queue	g4	然後清一下資源回收筒
+queue	g5	可以把通知關掉嗎
+queue	g7	開藍牙
+queue	g8	幫我設六點的鬧鐘
+queue	g9	檢查一下Windows更新
+queue	g10	七點幫我叫計程車
+queue	g2	寫完開LINE

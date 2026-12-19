@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use foxy_brain::Client;
 use foxy_brain::interrupt::control::{Effect, HoldBy, Note, Source, View};
-use foxy_brain::interrupt::{self, Awaiting, Ctx, Intent, Side, Verdict};
+use foxy_brain::interrupt::{self, Ctx, Intent, Side, Verdict};
 use foxy_core::i18n::{Msg, t, tf};
 use foxy_core::{ControlPhase, Pose, TaskStatus};
 use foxy_face::sound::{self, Cue};
@@ -157,15 +157,14 @@ fn note(face: &Face, n: &Note) {
     }
 }
 
-/// What the user said or typed while a task runs: classified (instantly, on this PC), then applied. When the
-/// rules and the learned model are unsure (they disagree, or neither leads), the model decides with one small
-/// call while the task holds (at most [`ASK_MODEL_MAX`]).
+/// What the user said or typed while a task runs: classified on this PC, then applied. Plain commands ("stop",
+/// "wait", "continue") act at once; anything else is sorted by one small model call while the task holds (at most
+/// [`ASK_MODEL_MAX`], see [`interrupt::ask_first`]), with the local verdict as the fallback.
 pub(super) fn interject(face: &Face, shared: &Arc<Shared>, text: &str, source: Source) {
     face.send(FaceCmd::Log(format!("you: {text}")));
     let (goal, awaiting) = shared.control.with(|s| (s.goal().to_string(), s.awaiting()));
     let v = interrupt::classify(text, &Ctx { goal: &goal, awaiting });
-    if !v.sure
-        && awaiting == Awaiting::Nothing
+    if interrupt::ask_first(text, &Ctx { goal: &goal, awaiting })
         && let Some(cfg) = config::model()
     {
         shared.control.with(|s| s.hold(HoldBy::Hotkey, Instant::now()));
